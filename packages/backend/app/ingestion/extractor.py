@@ -7,8 +7,8 @@ pipeline builds one server-side computation
     filterDate -> filterBounds -> quality filter -> select
                -> map(reduceRegions over the whole ROI) -> flatten
 
-and pulls the result back with a single getInfo(). That is one round-trip per
-(dataset, chunk), not per region and certainly not per pixel.
+and pulls results back with getInfo() per image batch and reducer group.
+Sentinel-1 splits VV/water fraction and VH into separate reduction requests.
 """
 from __future__ import annotations
 
@@ -288,7 +288,7 @@ class Extractor:
             metadata_props.append(config.cloud_property)
 
         roi_fc = self.roi.feature_collection
-        scale = config.spatial_resolution
+        scale = config.reduce_scale
         id_property = self.roi.id_property
 
         region_count = max(1, len(self.roi.regions))
@@ -415,6 +415,8 @@ class Extractor:
                 for key in config.metadata_properties
                 if key in props and props[key] is not None
             }
+            if config.reduce_scale != config.spatial_resolution:
+                metadata["reduce_scale_m"] = config.reduce_scale
 
             for spec in config.bands:
                 record = self._record_from_band(

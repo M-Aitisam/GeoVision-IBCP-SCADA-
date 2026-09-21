@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from math import isfinite
 from typing import Callable, Optional
 
 
@@ -128,7 +129,7 @@ class DatasetConfig:
     metric_group: str
     cadence: Cadence
     bands: tuple[BandSpec, ...]
-    # Native resolution in metres; also the `scale` passed to reduceRegions.
+    # Native source resolution in metres, retained for provenance.
     spatial_resolution: float
     enabled: bool = True
     version: Optional[str] = None
@@ -158,6 +159,12 @@ class DatasetConfig:
     max_images_per_batch: Optional[int] = None
     # Pause between successful reduction requests; zero preserves existing pacing.
     inter_batch_delay_seconds: float = 0.0
+    # Analysis scale in metres; omitted values retain the native resolution.
+    reduce_scale: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.reduce_scale is None:
+            object.__setattr__(self, "reduce_scale", self.spatial_resolution)
 
     @property
     def all_metrics(self) -> tuple[str, ...]:
@@ -294,6 +301,7 @@ DATASETS: dict[str, DatasetConfig] = {
         metric_group="sar",
         cadence=Cadence.SCENE,
         spatial_resolution=10.0,
+        reduce_scale=30.0,
         bands=(
             # GRD values in GEE are already calibrated to dB (sigma0).
             BandSpec("VV", "backscatter_vv", "dB", Reducer.MEAN,
@@ -419,6 +427,8 @@ class RegistryError(ValueError):
 
 def validate_dataset(config: DatasetConfig) -> None:
     """Reject configurations that would silently produce wrong data."""
+    if config.reduce_scale is None or not isfinite(config.reduce_scale) or config.reduce_scale <= 0:
+        raise RegistryError(f"{config.name}: reduce_scale must be finite and positive")
     if not config.name:
         raise RegistryError("dataset name must not be empty")
     if not config.asset_id or "/" not in config.asset_id:
