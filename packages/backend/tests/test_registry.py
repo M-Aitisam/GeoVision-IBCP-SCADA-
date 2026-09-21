@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from dataclasses import replace
 
 from app.ingestion.registry import (
     DATASETS,
@@ -32,6 +33,17 @@ REQUIRED = {
 
 def test_registry_is_valid():
     validate_registry()
+
+
+def test_reduction_scale_defaults_to_native_except_sentinel1():
+    for name, config in {**DATASETS, **FUTURE_DATASETS}.items():
+        assert config.reduce_scale == (30 if name == "sentinel1" else config.spatial_resolution)
+
+
+@pytest.mark.parametrize("scale", [0, -10, float("nan"), float("inf")])
+def test_invalid_reduction_scale_rejected(scale):
+    with pytest.raises(RegistryError, match="reduce_scale"):
+        validate_dataset(replace(DATASETS["sentinel1"], reduce_scale=scale))
 
 
 @pytest.mark.parametrize("name,asset_id", REQUIRED.items())

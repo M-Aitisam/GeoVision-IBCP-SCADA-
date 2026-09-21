@@ -124,6 +124,12 @@ def test_sentinel1_reduces_separate_groups_without_duplicate_metrics(monkeypatch
     monkeypatch.setattr(ex, "_prepare_image", prepare)
     result = ex.extract_chunk(config, date(2016, 1, 1), date(2016, 1, 8))
     prepared_configs = [call.args[1] for call in prepare.call_args_list]
+    reductions = prepare.return_value.select.return_value.reduceRegions.call_args_list
+    assert len(reductions) == (2 if has_vh else 1)
+    assert all(call.kwargs["scale"] == 30 for call in reductions)
+    assert all(call.kwargs["tileScale"] == 8 for call in reductions)
+    assert all(r.acquisition_metadata["reduce_scale_m"] == 30 for r in result.records)
+    assert all(r.spatial_resolution == 10 for r in result.records)
     assert [[s.band for s in c.bands] for c in prepared_configs] == (
         [["VV"], ["VH"]] if has_vh else [["VV"]]
     )
