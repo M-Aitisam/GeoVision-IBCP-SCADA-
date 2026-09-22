@@ -186,6 +186,27 @@ async def logout():
     return {"message": "Logged out successfully"}
 
 
+@router.get("/users")
+async def list_users(
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Every account, for role management. Administrators only.
+
+    Returns the same public projection as /me: never a password hash, never a
+    Google subject id.
+    """
+    users = (await db.execute(select(User).order_by(User.created_at))).scalars().all()
+    return {
+        "count": len(users),
+        "roles": sorted(VALID_ROLES),
+        "users": [
+            {**_public_user(u), "is_active": u.is_active, "created_at": u.created_at.isoformat() if u.created_at else None}
+            for u in users
+        ],
+    }
+
+
 @router.put("/users/{user_id}/role")
 async def assign_role(
     user_id: str,

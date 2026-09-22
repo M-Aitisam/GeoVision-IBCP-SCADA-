@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from math import isfinite
 from typing import Callable, Optional
 
 
@@ -128,7 +129,7 @@ class DatasetConfig:
     metric_group: str
     cadence: Cadence
     bands: tuple[BandSpec, ...]
-    # Native resolution in metres; also the `scale` passed to reduceRegions.
+    # Native source resolution in metres, retained for provenance.
     spatial_resolution: float
     enabled: bool = True
     version: Optional[str] = None
@@ -144,6 +145,26 @@ class DatasetConfig:
     chunk_days: int = 30
     # Pixel-level mask strategy, resolved in extractor.py.
     mask_strategy: Optional[str] = None
+    # Passed to reduceRegions. GEE splits work into tileScale^2 server-side
+    # sub-tiles, which helps a dense, high-resolution collection (Sentinel)
+    # avoid "Computation timed out" over a large ROI. Left at 1 (GEE's
+    # default) for sparse/coarse products that don't need it.
+    tile_scale: int = 1
+    # Caps images-per-reduceRegions-request below what the 5000-element math
+    # alone would allow (extractor.py still takes the smaller of the two).
+    # For a computationally heavy per-pixel product (e.g. SAR despeckling)
+    # the element count is not the binding constraint - request *time* is -
+    # so this bounds batch size directly instead of only bounding elements.
+    # None means the element-based cap is the only limit.
+    max_images_per_batch: Optional[int] = None
+    # Pause between successful reduction requests; zero preserves existing pacing.
+    inter_batch_delay_seconds: float = 0.0
+    # Analysis scale in metres; omitted values retain the native resolution.
+    reduce_scale: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.reduce_scale is None:
+            object.__setattr__(self, "reduce_scale", self.spatial_resolution)
 
     @property
     def all_metrics(self) -> tuple[str, ...]:
@@ -207,6 +228,7 @@ DATASETS: dict[str, DatasetConfig] = {
         metadata_properties=("MGRS_TILE", "SENSING_ORBIT_NUMBER", "SPACECRAFT_NAME"),
         mask_strategy="s2_scl",
         chunk_days=30,
+        tile_scale=4,
     ),
     "mod13q1": DatasetConfig(
         name="mod13q1",
@@ -279,6 +301,7 @@ DATASETS: dict[str, DatasetConfig] = {
         metric_group="sar",
         cadence=Cadence.SCENE,
         spatial_resolution=10.0,
+        reduce_scale=30.0,
         bands=(
             # GRD values in GEE are already calibrated to dB (sigma0).
             BandSpec("VV", "backscatter_vv", "dB", Reducer.MEAN,
@@ -331,6 +354,19 @@ DATASETS: dict[str, DatasetConfig] = {
             ),
         ),
         chunk_days=30,
+        # SAR reduce is heavier per pixel than optical, and S1 windows carry
+        # more overlapping orbit passes than S2. The extractor reduces VV plus
+        # water_fraction separately from VH to bound work per request.
+        # Keep tileScale=8 while reducing batch work; its runtime benefit
+        # versus 4 needs a live comparison. max_images_per_batch
+        # limits request work, since the element-count cap (4500/regions)
+        # allows ~37 images/batch here, which is too much wall-clock work per
+        # request for this dataset even though it's well under 5000 elements.
+        # Two-image batches still timed out in production; try one
+        # image with the client's 180-second HTTP deadline.
+        tile_scale=8,
+        max_images_per_batch=1,
+        inter_batch_delay_seconds=5.0,
     ),
 }
 
@@ -391,6 +427,8 @@ class RegistryError(ValueError):
 
 def validate_dataset(config: DatasetConfig) -> None:
     """Reject configurations that would silently produce wrong data."""
+    if config.reduce_scale is None or not isfinite(config.reduce_scale) or config.reduce_scale <= 0:
+        raise RegistryError(f"{config.name}: reduce_scale must be finite and positive")
     if not config.name:
         raise RegistryError("dataset name must not be empty")
     if not config.asset_id or "/" not in config.asset_id:
@@ -403,6 +441,10 @@ def validate_dataset(config: DatasetConfig) -> None:
         raise RegistryError(f"{config.name}: spatial_resolution must be positive")
     if config.chunk_days <= 0:
         raise RegistryError(f"{config.name}: chunk_days must be positive")
+    if not 0 <= config.inter_batch_delay_seconds < float("inf"):
+        raise RegistryError(
+            f"{config.name}: inter_batch_delay_seconds must be finite and non-negative"
+        )
 
     metrics = [b.metric for b in config.bands] + [d.metric for d in config.derived]
     duplicates = {m for m in metrics if metrics.count(m) > 1}
