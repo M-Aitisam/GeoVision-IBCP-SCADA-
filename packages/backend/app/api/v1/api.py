@@ -2,12 +2,14 @@
 from fastapi import APIRouter
 from .endpoints import (
     auth,
+    drought,
     events,
     field_reports,
     flood,
     geovision,
     ingestion,
     intelligence,
+    ml,
     soil,
 )
 
@@ -27,3 +29,7 @@ api_router.include_router(
 )
 api_router.include_router(flood.router, prefix="/flood", tags=["Flood SCADA"])
 api_router.include_router(soil.router, prefix="/soil", tags=["Soil Monitoring"])
+api_router.include_router(ml.router, prefix="/ml", tags=["ML Prediction"])
+api_router.include_router(
+    drought.router, prefix="/features/drought", tags=["Drought Index"]
+)

@@ -7,6 +7,8 @@ unit-correct, provenance-carrying records — without touching Earth Engine.
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from dataclasses import replace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -24,7 +26,126 @@ def extractor(regions: int = 2) -> Extractor:
     return Extractor(FakeClient(), roi)
 
 
+def test_sentinel1_collection_requires_vv_but_not_vh():
+    client = MagicMock()
+    collection = client.ee.ImageCollection.return_value
+    collection.filterDate.return_value = collection
+    collection.filterBounds.return_value = collection
+    collection.filter.return_value = collection
+    ex = Extractor(client, make_roi(1))
+    ex.roi.feature_collection = MagicMock()
+    ex.build_collection(DATASETS["sentinel1"], date(2016, 1, 1), date(2016, 1, 8))
+    collection.filterDate.assert_called_once_with("2016-01-01", "2016-01-08")
+    client.ee.Filter.listContains.assert_called_once_with(
+        "transmitterReceiverPolarisation", "VV"
+    )
+
+
+@pytest.mark.parametrize("polarizations,expected_vh", [(["VV"], False), (["VV", "VH"], True)])
+def test_sentinel1_preserves_available_metrics(polarizations, expected_vh):
+    ex = extractor()
+    features = [feature("R1", ms(2016, 1, 6), "S1", {
+        "VV_mean": -18, "VV_count": 10,
+        "VH_mean": -24 if expected_vh else None,
+        "VH_count": 10 if expected_vh else 0,
+        "water_fraction_mean": 0.4,
+        "transmitterReceiverPolarisation": polarizations,
+    })]
+    records, _ = ex._normalise(DATASETS["sentinel1"], features, "__region_id")
+    metrics = {r.metric: r.value for r in records}
+    assert metrics["backscatter_vv"] == -18
+    assert metrics["water_fraction"] == 0.4
+    assert ("backscatter_vh" in metrics) == expected_vh
+
+
+@pytest.mark.parametrize("image_count,delay", [(0, 5.0), (1, 5.0), (5, 5.0), (5, 0.0)])
+@pytest.mark.parametrize("has_vh", [False, True])
+def test_reduction_pacing_only_between_batches(monkeypatch, image_count, delay, has_vh):
+    client = MagicMock()
+    events = []
+    index = {"features": [
+        {"properties": {"id": str(i), "t": ms(2026, 8, 1),
+                        "polarizations": ["VV", "VH"] if has_vh else ["VV"]}}
+        for i in range(image_count)
+    ]}
+    batch_count = ((image_count + 1) // 2) * (2 if has_vh else 1)
+    responses = iter([index] + [{"features": []}] * batch_count)
+
+    def run(operation, description=""):
+        result = next(responses)
+        events.append("index" if "image list" in description else "reduce")
+        return result
+
+    client.with_retry.side_effect = run
+    ex = Extractor(client, make_roi(2))
+    monkeypatch.setattr(ex, "build_collection", MagicMock())
+    monkeypatch.setattr("app.ingestion.extractor.time.sleep", lambda seconds: events.append(seconds))
+    config = replace(
+        DATASETS["sentinel1"], max_images_per_batch=2,
+        inter_batch_delay_seconds=delay,
+    )
+    ex.extract_chunk(config, date(2026, 8, 1), date(2026, 8, 8))
+    expected = ["index"]
+    for batch in range(batch_count):
+        if batch and delay:
+            expected.append(delay)
+        expected.append("reduce")
+    assert events == expected
+
+
 # --- timestamps -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("has_vh", [False, True])
+def test_sentinel1_reduces_separate_groups_without_duplicate_metrics(monkeypatch, has_vh):
+    client = MagicMock()
+    ex = Extractor(client, make_roi(1))
+    config = replace(DATASETS["sentinel1"], inter_batch_delay_seconds=0)
+    polarizations = ["VV", "VH"] if has_vh else ["VV"]
+    index = {"features": [{"properties": {
+        "id": "S1", "t": ms(2016, 1, 6), "polarizations": polarizations,
+    }}]}
+    vv = feature("R1", ms(2016, 1, 6), "S1", {
+        "VV_mean": -18, "VV_count": 10, "water_fraction_mean": 0.4,
+        "transmitterReceiverPolarisation": polarizations, "__sole_band": "",
+    })
+    vh = feature("R1", ms(2016, 1, 6), "S1", {
+        "mean": -24, "count": 10, "__sole_band": "VH",
+        "transmitterReceiverPolarisation": polarizations,
+    })
+    responses = [index, {"features": [vv]}]
+    if has_vh:
+        responses.append({"features": [vh]})
+    client.with_retry.side_effect = responses
+    collection = MagicMock()
+    collection.filter.return_value.map.side_effect = lambda fn: fn(MagicMock())
+    monkeypatch.setattr(ex, "build_collection", lambda *args: collection)
+    prepare = MagicMock(return_value=MagicMock())
+    monkeypatch.setattr(ex, "_prepare_image", prepare)
+    result = ex.extract_chunk(config, date(2016, 1, 1), date(2016, 1, 8))
+    prepared_configs = [call.args[1] for call in prepare.call_args_list]
+    reductions = prepare.return_value.select.return_value.reduceRegions.call_args_list
+    assert len(reductions) == (2 if has_vh else 1)
+    assert all(call.kwargs["scale"] == 30 for call in reductions)
+    assert all(call.kwargs["tileScale"] == 8 for call in reductions)
+    assert all(r.acquisition_metadata["reduce_scale_m"] == 30 for r in result.records)
+    assert all(r.spatial_resolution == 10 for r in result.records)
+    assert [[s.band for s in c.bands] for c in prepared_configs] == (
+        [["VV"], ["VH"]] if has_vh else [["VV"]]
+    )
+    assert [s.metric for s in prepared_configs[0].derived] == ["water_fraction"]
+    if has_vh:
+        assert prepared_configs[1].derived == ()
+    assert result.images_found == 1
+    assert len(result.records) == (3 if has_vh else 2)
+    assert {r.metric: r.value for r in result.records} == {
+        "backscatter_vv": -18, "water_fraction": 0.4,
+        **({"backscatter_vh": -24} if has_vh else {}),
+    }
+    descriptions = [c.kwargs["description"] for c in client.with_retry.call_args_list]
+    assert "bands=VV,water_fraction" in descriptions[1]
+    if has_vh:
+        assert "bands=VH" in descriptions[2]
 
 
 def test_epoch_millis_parsed_as_utc():
