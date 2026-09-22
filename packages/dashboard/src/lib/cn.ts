@@ -1,6 +1,19 @@
 // packages/dashboard/src/lib/cn.ts
 import { clsx, type ClassValue } from 'clsx'
-import { twMerge } from 'tailwind-merge'
+import { extendTailwindMerge } from 'tailwind-merge'
+
+// tailwind-merge only knows Tailwind's default scale. Without this, the custom
+// sizes in tailwind.config.js (`text-label`, `text-caption`, ...) are taken for
+// text COLOURS, so `cn('text-label', 'text-content-muted')` silently dropped
+// the font size and the element fell back to 16px. Keep this list in step with
+// theme.extend.fontSize.
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: {
+      'font-size': [{ text: ['micro', 'caption', 'label', 'metric', 'metric-lg', 'display', 'display-sm'] }],
+    },
+  },
+})
 
 /**
  * Merge class names, letting later Tailwind utilities win over earlier ones.

@@ -94,9 +94,16 @@ module.exports = {
         // Operational scale. Dense by design: a command centre trades
         // whitespace for information, and 11-13px is the working range for
         // labels and table cells at desk viewing distance.
-        micro: ['0.625rem', { lineHeight: '0.875rem', letterSpacing: '0.06em' }],
-        caption: ['0.6875rem', { lineHeight: '1rem' }],
-        label: ['0.75rem', { lineHeight: '1.125rem' }],
+        //
+        // The signed-in app renders at an 80% root size (see tokens.css), so
+        // every rem-based size shrinks with it. The small sizes carry a pixel
+        // floor so dense labels stay legible instead of dropping to 8px. On
+        // the landing page (16px root) the floors never bind.
+        micro: ['max(0.625rem, 10px)', { lineHeight: '0.875rem', letterSpacing: '0.06em' }],
+        caption: ['max(0.6875rem, 10.5px)', { lineHeight: '1rem' }],
+        label: ['max(0.75rem, 11.5px)', { lineHeight: '1.125rem' }],
+        xs: ['max(0.75rem, 11px)', { lineHeight: '1rem' }],
+        sm: ['max(0.875rem, 12.5px)', { lineHeight: '1.25rem' }],
         metric: ['1.75rem', { lineHeight: '2rem', letterSpacing: '-0.02em' }],
         'metric-lg': ['2.5rem', { lineHeight: '2.75rem', letterSpacing: '-0.03em' }],
         display: ['clamp(2.5rem, 6vw, 4.5rem)', { lineHeight: '1.04', letterSpacing: '-0.035em' }],

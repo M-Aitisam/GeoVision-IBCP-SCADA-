@@ -7,6 +7,7 @@ import '../styles/theme.css'
 import { AuthProvider } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
 import QueryProvider from '@/components/providers/QueryProvider'
+import { ToastProvider } from '@/components/ui/Toast'
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' })
 
@@ -26,7 +27,7 @@ export default function RootLayout({
         <ThemeProvider>
           <QueryProvider>
             <AuthProvider>
-              {children}
+              <ToastProvider>{children}</ToastProvider>
             </AuthProvider>
           </QueryProvider>
         </ThemeProvider>

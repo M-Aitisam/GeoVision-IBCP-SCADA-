@@ -82,6 +82,21 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # Module 9.2 — drought index. See docs/module-9.2-drought-index.md.
+    #
+    # LST anomaly (°C, departure from the district's monthly climatology) that
+    # maps to a scaled score of 100 (min) and 0 (max). ±5 °C spans roughly the
+    # central 90% of stored anomalies (p5 −5.3, p95 +5.0), measured against
+    # the live gv_metric_baselines; see docs/module-9.2-existing-schema.md.
+    DROUGHT_LST_ANOMALY_MIN_C: float = -5.0
+    DROUGHT_LST_ANOMALY_MAX_C: float = 5.0
+    # SPI accumulation window and the minimum number of prior years with a
+    # complete window before a gamma fit is attempted. WMO guidance is 30+
+    # years; the ingestion record starts at GEE_HISTORICAL_START (2016), which
+    # caps the reference at ~10, so 10 is the honest floor for this archive.
+    DROUGHT_SPI_WINDOW_DAYS: int = 30
+    DROUGHT_SPI_MIN_YEARS: int = 10
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -102,6 +117,18 @@ class Settings(BaseSettings):
         if v <= 0:
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive")
         return v
+
+    @model_validator(mode="after")
+    def _drought_bounds_are_valid(self) -> "Settings":
+        if self.DROUGHT_LST_ANOMALY_MIN_C >= self.DROUGHT_LST_ANOMALY_MAX_C:
+            raise ValueError(
+                "DROUGHT_LST_ANOMALY_MIN_C must be below DROUGHT_LST_ANOMALY_MAX_C"
+            )
+        if self.DROUGHT_SPI_WINDOW_DAYS <= 0 or self.DROUGHT_SPI_MIN_YEARS < 2:
+            raise ValueError(
+                "DROUGHT_SPI_WINDOW_DAYS must be positive and DROUGHT_SPI_MIN_YEARS >= 2"
+            )
+        return self
 
     @model_validator(mode="after")
     def _secret_key_is_safe(self) -> "Settings":
