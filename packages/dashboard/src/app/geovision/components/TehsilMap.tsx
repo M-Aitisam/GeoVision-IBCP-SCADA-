@@ -1,0 +1,250 @@
+// packages/dashboard/src/app/geovision/components/TehsilMap.tsx
+'use client'
+
+// F2 — district hazard map.
+//
+// Boundaries come from /geovision/regions/geometry. Values come from four
+// independent sources (drought scores, latest observations, flood hazard,
+// multi-hazard risk), joined client-side on region_id. The sources fail
+// independently: a failed flood request greys out the flood layer with its
+// error, while the other layers keep working.
+//
+// The spatial unit is the DISTRICT (FAO GAUL level 2). The project has no
+// tehsil boundaries, so nothing here is labelled a tehsil.
+import type { FeatureCollection } from 'geojson'
+import type { LatLng } from 'leaflet'
+import { AlertTriangle } from 'lucide-react'
+import { useMemo, useState } from 'react'
+
+import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
+import type { RegionProps } from '@/components/map/ChoroplethMap'
+import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
+import { useHazards, useRegionGeometry } from '@/hooks/useGeovision'
+import { useDroughtScores, useLatestRegions } from '@/hooks/useOperations'
+import { cn } from '@/lib/cn'
+import {
+  buildLayerView,
+  firstAvailableLayer,
+  HAZARD_LAYERS,
+  type HazardLayerKey,
+  type LayerData,
+  type LayerView,
+} from '@/lib/hazardLayers'
+import type { HazardRegion, RegionSummary } from '@/services/api/geovisionApi'
+import type { DroughtScoreItem } from '@/services/api/operationsApi'
+import { apiErrorMessage } from '@/utils/axios'
+import LayerSwitcher from './LayerSwitcher'
+import SeverityLegend from './SeverityLegend'
+import TehsilDetailsPanel from './TehsilDetailsPanel'
+import TehsilPopup, { type DistrictIdentity } from './TehsilPopup'
+
+function byRegion<T extends { region_id: string }>(rows: T[] | undefined): Map<string, T> | undefined {
+  if (!rows) return undefined
+  return new Map(rows.map((r) => [r.region_id, r]))
+}
+
+export default function TehsilMap() {
+  const geometry = useRegionGeometry()
+  const drought = useDroughtScores()
+  const regions = useLatestRegions()
+  const flood = useHazards('flood')
+  const heat = useHazards('heat_stress')
+  const risk = useHazards('multi_hazard')
+
+  // null until the user picks one; until then the map shows the first layer
+  // that actually has data (see below).
+  const [chosenLayer, setLayer] = useState<HazardLayerKey | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [popupAt, setPopupAt] = useState<LatLng | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+
+  const data: LayerData = useMemo(
+    () => ({
+      drought: byRegion<DroughtScoreItem>(drought.data?.items),
+      regions: byRegion<RegionSummary>(regions.data?.regions),
+      ndviBands: regions.data?.classification?.ndvi,
+      flood: byRegion<HazardRegion>(flood.data?.regions),
+      heat: byRegion<HazardRegion>(heat.data?.regions),
+      risk: byRegion<HazardRegion>(risk.data?.regions),
+    }),
+    [drought.data, regions.data, flood.data, heat.data, risk.data]
+  )
+
+  // A source that failed marks its layers unavailable with the real error.
+  const views = useMemo(() => {
+    const failures: Partial<Record<HazardLayerKey, string>> = {}
+    if (drought.isError) failures.drought = failures.spi = apiErrorMessage(drought.error)
+    if (regions.isError) failures.ndvi = failures.lst = failures.rain = apiErrorMessage(regions.error)
+    if (flood.isError) failures.flood = apiErrorMessage(flood.error)
+    if (heat.isError) failures.heat = apiErrorMessage(heat.error)
+    if (risk.isError) failures.risk = apiErrorMessage(risk.error)
+    return Object.fromEntries(
+      HAZARD_LAYERS.map(({ key }) => {
+        const view = buildLayerView(key, data)
+        const failure = failures[key]
+        return [
+          key,
+          failure
+            ? { ...view, available: false, unavailableReason: `Could not load this layer: ${failure}` }
+            : view,
+        ]
+      })
+    ) as Record<HazardLayerKey, LayerView>
+  }, [data, drought, regions, flood, heat, risk])
+
+  // Wait for the drought scores before choosing, so the map does not jump
+  // from NDVI to Drought once they arrive.
+  const layer: HazardLayerKey = chosenLayer ?? (drought.isLoading || regions.isLoading ? 'drought' : firstAvailableLayer(views))
+  const view = views[layer]
+  const layerLoading =
+    ((layer === 'drought' || layer === 'spi') && drought.isLoading) ||
+    ((layer === 'ndvi' || layer === 'lst' || layer === 'rain') && regions.isLoading) ||
+    (layer === 'flood' && flood.isLoading) ||
+    (layer === 'heat' && heat.isLoading) ||
+    (layer === 'risk' && risk.isLoading)
+
+  const features = useMemo(
+    () => (geometry.data?.features ?? []) as FeatureCollection['features'],
+    [geometry.data]
+  )
+  const identities = useMemo(() => {
+    const map = new Map<string, DistrictIdentity>()
+    for (const f of features) {
+      const p = f.properties as unknown as RegionProps
+      map.set(p.region_id, {
+        regionId: p.region_id,
+        name: p.name ?? p.district ?? p.region_id,
+        province: p.province ?? null,
+        district: p.district ?? null,
+      })
+    }
+    return map
+  }, [features])
+
+  const selected = selectedId ? identities.get(selectedId) : undefined
+
+  if (geometry.isLoading) {
+    return (
+      <div className="rounded border border-line bg-surface">
+        <p className="px-4 pt-4 text-sm text-content-muted">Loading district data…</p>
+        <PanelLoading rows={6} />
+      </div>
+    )
+  }
+  if (geometry.isError) {
+    return (
+      <div className="rounded border border-line bg-surface">
+        <ErrorState
+          title="Unable to load district data."
+          message={apiErrorMessage(geometry.error)}
+          onRetry={() => geometry.refetch()}
+        />
+      </div>
+    )
+  }
+  if (features.length === 0) {
+    return (
+      <div className="rounded border border-line bg-surface">
+        <EmptyState
+          title="No district data available."
+          description="The backend returned no district boundaries. Boundaries are exported from the same FAO GAUL source the ingestion pipeline uses."
+        />
+      </div>
+    )
+  }
+
+  const select = (id: string | null, at: LatLng | null) => {
+    setSelectedId(id)
+    setPopupAt(id ? at : null)
+    if (!id) setDetailsOpen(false)
+  }
+
+  return (
+    <div className="flex flex-col gap-3 lg:flex-row">
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LayerSwitcher active={layer} onChange={setLayer} views={views} />
+          <p className="text-caption text-content-subtle">
+            {features.length} districts · click a district for details
+          </p>
+        </div>
+
+        <div className="relative h-[60vh] min-h-[22rem] overflow-hidden rounded border border-line lg:h-[calc(100vh-25.5rem)]">
+          <ChoroplethMapLazy
+            geojson={geometry.data as unknown as FeatureCollection}
+            colourFor={view.colourFor}
+            labelFor={(p) => `${p.name ?? p.region_id}: ${view.valueText(p.region_id)}`}
+            selectedId={selectedId}
+            onSelect={select}
+            styleKey={`${layer}:${view.valueCount}:${layerLoading}`}
+            ariaLabel={`District map, ${view.label} layer`}
+            popup={
+              selected && popupAt
+                ? {
+                    at: popupAt,
+                    content: (
+                      <TehsilPopup
+                        identity={selected}
+                        layerLabel={view.label}
+                        layerValue={view.valueText(selected.regionId)}
+                        drought={data.drought?.get(selected.regionId)}
+                        flood={data.flood?.get(selected.regionId)}
+                        heat={data.heat?.get(selected.regionId)}
+                        risk={data.risk?.get(selected.regionId)}
+                        onOpenDetails={() => setDetailsOpen(true)}
+                      />
+                    ),
+                  }
+                : null
+            }
+            onPopupClose={() => setPopupAt(null)}
+          />
+
+          {(layerLoading || !view.available) && (
+            <div
+              role="status"
+              className="pointer-events-none absolute inset-x-3 top-3 z-[400] flex items-start gap-2 rounded border border-line bg-surface/95 p-2.5 text-caption text-content-muted shadow-sm"
+            >
+              {layerLoading ? (
+                <span>Loading {view.label} layer…</span>
+              ) : (
+                <>
+                  <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sev-watch" />
+                  <span>
+                    <strong className="text-content">{view.label} layer unavailable.</strong> {view.unavailableReason}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="absolute bottom-3 left-3 z-[400] max-w-[calc(100%-1.5rem)] sm:max-w-md">
+            <SeverityLegend view={view} />
+          </div>
+        </div>
+      </div>
+
+      {selected && (
+        <aside
+          className={cn(
+            'rounded border border-line bg-surface',
+            // Desktop: a column beside the map. Phones: a bottom sheet, shown
+            // once the user asks for details from the popup.
+            'lg:static lg:block lg:h-[calc(100vh-23.5rem)] lg:w-[22rem] lg:shrink-0',
+            detailsOpen
+              ? 'fixed inset-x-0 bottom-0 z-drawer block max-h-[75vh] rounded-b-none shadow-xl lg:max-h-none lg:rounded-b lg:shadow-none'
+              : 'hidden'
+          )}
+        >
+          <TehsilDetailsPanel
+            identity={selected}
+            flood={data.flood?.get(selected.regionId)}
+            heat={data.heat?.get(selected.regionId)}
+            risk={data.risk?.get(selected.regionId)}
+            onClose={() => select(null, null)}
+          />
+        </aside>
+      )}
+    </div>
+  )
+}

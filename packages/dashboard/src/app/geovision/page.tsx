@@ -1,8 +1,8 @@
 // packages/dashboard/src/app/geovision/page.tsx
 'use client'
 
-import { Database, LayoutGrid, Siren } from 'lucide-react'
-import { useState } from 'react'
+import { Database, LayoutGrid, Map as MapIcon, Siren } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 import AppShell from '@/components/shell/AppShell'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
@@ -18,6 +18,7 @@ import SituationCenter from '@/components/geovision/SituationCenter'
 import SystemStatusBar from '@/components/geovision/SystemStatusBar'
 import TrendPanel from '@/components/geovision/TrendPanel'
 import VegetationTable from '@/components/geovision/VegetationTable'
+import TehsilMap from './components/TehsilMap'
 import { EmptyState, ErrorState, errorMessage } from '@/components/geovision/primitives'
 import {
   useHierarchy,
@@ -48,7 +49,12 @@ function GeoVisionContent() {
   // Two views over one filter state, rather than a second page: the existing
   // monitoring dashboard is unchanged and the operational view sits beside it,
   // so nothing that already worked is disturbed.
-  const [view, setView] = useState<'monitoring' | 'situation'>('monitoring')
+  const [view, setView] = useState<'monitoring' | 'situation' | 'map'>('monitoring')
+
+  // /geovision#map (the navigation's "District map" entry) opens that view.
+  useEffect(() => {
+    if (window.location.hash === '#map') setView('map')
+  }, [])
 
   async function handleRefresh() {
     setRefreshing(true)
@@ -93,6 +99,7 @@ function GeoVisionContent() {
             [
               ['monitoring', 'Monitoring', LayoutGrid],
               ['situation', 'Situation Center', Siren],
+              ['map', 'District map', MapIcon],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
@@ -116,6 +123,8 @@ function GeoVisionContent() {
 
       <div className="max-w-[1600px] mx-auto px-4 py-4 space-y-4">
         {view === 'situation' && <SituationCenter />}
+
+        {view === 'map' && <TehsilMap />}
 
         {view === 'monitoring' && overview.isError && (
           <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-lg">
@@ -160,10 +169,12 @@ function GeoVisionContent() {
 
         {/* The map stays visible in BOTH views: an operator reading the
             situation summary still needs to see where the regions are. */}
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
-          <GisMapPanel />
-          <RegionDetailPanel />
-        </div>
+        {view !== 'map' && (
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
+            <GisMapPanel />
+            <RegionDetailPanel />
+          </div>
+        )}
 
         {view === 'monitoring' && (
           <>

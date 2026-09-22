@@ -19,6 +19,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, require_operator
+from app.databases.timestampdb.events import RegionGeometryStats
 from app.databases.timestampdb.intelligence import (
     Alert,
     AuditLog,
@@ -728,7 +729,32 @@ async def lineage(
 
 
 async def _region_geography(db: AsyncSession) -> dict[str, dict[str, Any]]:
-    """region_id -> {name, province, district}, from the observation store."""
+    """region_id -> {name, province, district}.
+
+    Read from the 119-row region registry, which holds the same names as the
+    observation store (verified 2026-09-22). DISTINCT ON over ~1M observations
+    took ~100 s and made every hazard request time out. The observation store
+    remains the fallback while the registry is empty.
+    """
+    registry = (
+        await db.execute(
+            select(
+                RegionGeometryStats.region_id,
+                RegionGeometryStats.province,
+                RegionGeometryStats.district,
+            )
+        )
+    ).all()
+    if registry:
+        return {
+            r.region_id: {
+                "province": r.province,
+                "district": r.district,
+                "tehsil": None,
+                "name": r.district or r.region_id,
+            }
+            for r in registry
+        }
     rows = (
         await db.execute(
             select(
