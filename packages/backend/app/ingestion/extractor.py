@@ -7,13 +7,14 @@ pipeline builds one server-side computation
     filterDate -> filterBounds -> quality filter -> select
                -> map(reduceRegions over the whole ROI) -> flatten
 
-and pulls the result back with a single getInfo(). That is one round-trip per
-(dataset, chunk), not per region and certainly not per pixel.
+and pulls results back with getInfo() per image batch and reducer group.
+Sentinel-1 splits VV/water fraction and VH into separate reduction requests.
 """
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -83,14 +84,12 @@ class Extractor:
                 )
             collection = collection.filter(filter_fn(prop, value))
 
-        # Sentinel-1 carries VV/VH in separate scenes depending on
-        # polarisation; require both bands so reduceRegions never sees a
-        # missing band.
+        # Historical IW scenes can be VV-only. VV supports both backscatter
+        # and water_fraction; missing VH must not discard those observations.
         if config.name == "sentinel1":
-            for band in ("VV", "VH"):
-                collection = collection.filter(
-                    ee.Filter.listContains("transmitterReceiverPolarisation", band)
-                )
+            collection = collection.filter(
+                ee.Filter.listContains("transmitterReceiverPolarisation", "VV")
+            )
 
         return collection
 
@@ -115,6 +114,15 @@ class Extractor:
         """Mask, then select the bands to reduce plus any derived band."""
         ee = self.client.ee
         masked = self._apply_mask(image, config)
+
+        if config.name == "sentinel1" and any(s.band == "VH" for s in config.bands):
+            # Keep a consistent reduction schema without inventing VH pixels.
+            # The placeholder is fully masked; real dual-pol VH is untouched.
+            masked = ee.Image(ee.Algorithms.If(
+                masked.bandNames().contains("VH"),
+                masked,
+                masked.addBands(ee.Image.constant(0).rename("VH").updateMask(0)),
+            ))
 
         band_names = [spec.band for spec in config.bands]
         prepared = masked.select(band_names)
@@ -203,6 +211,16 @@ class Extractor:
     # Extraction
     # ------------------------------------------------------------------
 
+    # GEE hard-caps any single query at ~5000 accumulated elements
+    # ("Collection query aborted after accumulating over 5000 elements").
+    # Mapping reduceRegions over every image in the window and flattening the
+    # result in one request accumulates (images_in_window * regions)
+    # elements, so a dense collection like Sentinel-1/2 over a large ROI can
+    # blow the cap even with a short date chunk - the limit is per-request
+    # size, not time span, so shrinking chunk_days further would not help.
+    # Batching images so each request stays under the cap fixes it directly.
+    MAX_ELEMENTS_PER_REQUEST = 4500
+
     def extract_chunk(
         self, config: DatasetConfig, start: date, end: date
     ) -> ChunkResult:
@@ -210,10 +228,31 @@ class Extractor:
         ee = self.client.ee
         collection = self.build_collection(config, start, end)
 
-        images_found = self.client.with_retry(
-            lambda: collection.size().getInfo(),
-            description=f"{config.name} count {start}..{end}",
+        # A cheap probe first: two small properties per image, never the
+        # reduced bands, so this call itself never risks the element cap no
+        # matter how many images are in the window.
+        index_fc = ee.FeatureCollection(
+            collection.map(
+                lambda image: ee.Feature(
+                    None,
+                    {
+                        "id": image.get("system:index"),
+                        "t": image.get("system:time_start"),
+                        **({"polarizations": image.get("transmitterReceiverPolarisation")}
+                           if config.name == "sentinel1" else {}),
+                    },
+                )
+            )
         )
+        index_info = self.client.with_retry(
+            lambda: index_fc.getInfo(),
+            description=f"{config.name} image list {start}..{end}",
+        )
+        images = [
+            (f["properties"]["id"], f["properties"]["t"])
+            for f in index_info.get("features", [])
+        ]
+        images_found = len(images)
         if not images_found:
             logger.info(
                 "dataset=%s window=%s..%s images=0 (no source observations)",
@@ -230,52 +269,105 @@ class Extractor:
         for spec in config.derived:
             groups.setdefault(spec.reducer, []).append(spec.metric)
 
+        reduction_groups = list(groups.items())
+        if config.name == "sentinel1":
+            reduction_groups = []
+            for reducer_group, names in groups.items():
+                vv_names = [name for name in names if name != "VH"]
+                if vv_names:
+                    reduction_groups.append((reducer_group, vv_names))
+                if "VH" in names:
+                    reduction_groups.append((reducer_group, ["VH"]))
+        vh_ids = {
+            f["properties"]["id"] for f in index_info.get("features", [])
+            if "VH" in (f["properties"].get("polarizations") or [])
+        }
+
         metadata_props = list(config.metadata_properties)
         if config.cloud_property:
             metadata_props.append(config.cloud_property)
 
         roi_fc = self.roi.feature_collection
-        scale = config.spatial_resolution
+        scale = config.reduce_scale
         id_property = self.roi.id_property
 
+        region_count = max(1, len(self.roi.regions))
+        batch_size = max(1, self.MAX_ELEMENTS_PER_REQUEST // region_count)
+        if config.max_images_per_batch is not None:
+            # The element-count cap alone is not always the binding
+            # constraint - a computationally heavy per-pixel reduce can time
+            # out well under 5000 elements. Take the smaller of the two.
+            batch_size = min(batch_size, config.max_images_per_batch)
         all_features: list[dict] = []
-        for reducer_group, band_names in groups.items():
-            reducer = self._reducer_for(reducer_group)
-
-            def _reduce_image(image, band_names=band_names, reducer=reducer):
-                prepared = self._prepare_image(image, config).select(band_names)
-                reduced = prepared.reduceRegions(
-                    collection=roi_fc,
-                    reducer=reducer,
-                    scale=scale,
-                )
-                # Stamp image-level provenance onto every region feature so the
-                # flattened result is self-describing.
-                # reduceRegions names its outputs "<band>_<stat>" for a
-                # multi-band image but bare "<stat>" for a single-band one.
-                # Record which case this group is so the parser is never
-                # guessing, and so two single-band groups cannot collide.
-                sole_band = band_names[0] if len(band_names) == 1 else ""
-                stamped = reduced.map(
-                    lambda feature: feature.set(
-                        {
-                            "__image_id": image.get("system:index"),
-                            "__time_start": image.get("system:time_start"),
-                            "__sole_band": sole_band,
-                        }
-                    ).copyProperties(image, metadata_props)
-                )
-                return stamped
-
-            reduced_fc = ee.FeatureCollection(
-                collection.map(_reduce_image)
-            ).flatten()
-
-            info = self.client.with_retry(
-                lambda fc=reduced_fc: fc.getInfo(),
-                description=f"{config.name} reduce {reducer_group.value} {start}..{end}",
+        completed_batch = False
+        for reducer_group, band_names in reduction_groups:
+            group_config = replace(
+                config,
+                bands=tuple(s for s in config.bands if s.band in band_names),
+                derived=tuple(s for s in config.derived if s.metric in band_names),
+            ) if config.name == "sentinel1" else config
+            group_images = (
+                [image for image in images if image[0] in vh_ids]
+                if config.name == "sentinel1" and band_names == ["VH"] else images
             )
-            all_features.extend(info.get("features", []))
+            group_batches = [
+                group_images[i:i + batch_size]
+                for i in range(0, len(group_images), batch_size)
+            ]
+            reducer = self._reducer_for(reducer_group)
+            # reduceRegions names its outputs "<band>_<stat>" for a
+            # multi-band image but bare "<stat>" for a single-band one.
+            # Record which case this group is so the parser is never
+            # guessing, and so two single-band groups cannot collide.
+            sole_band = band_names[0] if len(band_names) == 1 else ""
+
+            for batch_num, batch in enumerate(group_batches):
+                # Pace successful reductions, including reducer-group boundaries.
+                # Retry backoff remains owned by the client.
+                if completed_batch and config.inter_batch_delay_seconds > 0:
+                    time.sleep(config.inter_batch_delay_seconds)
+                batch_ids = [image_id for image_id, _ in batch]
+                batch_collection = collection.filter(
+                    ee.Filter.inList("system:index", batch_ids)
+                )
+
+                def _reduce_image(
+                    image, band_names=band_names, reducer=reducer, sole_band=sole_band,
+                    group_config=group_config,
+                ):
+                    prepared = self._prepare_image(image, group_config).select(band_names)
+                    reduced = prepared.reduceRegions(
+                        collection=roi_fc,
+                        reducer=reducer,
+                        scale=scale,
+                        tileScale=config.tile_scale,
+                    )
+                    # Stamp image-level provenance onto every region feature
+                    # so the flattened result is self-describing.
+                    return reduced.map(
+                        lambda feature: feature.set(
+                            {
+                                "__image_id": image.get("system:index"),
+                                "__time_start": image.get("system:time_start"),
+                                "__sole_band": sole_band,
+                            }
+                        ).copyProperties(image, metadata_props)
+                    )
+
+                reduced_fc = ee.FeatureCollection(
+                    batch_collection.map(_reduce_image)
+                ).flatten()
+
+                info = self.client.with_retry(
+                    lambda fc=reduced_fc: fc.getInfo(),
+                    description=(
+                        f"{config.name} reduce {reducer_group.value} {start}..{end} "
+                        f"batch {batch_num + 1}/{len(group_batches)}"
+                        + (f" bands={','.join(band_names)}" if config.name == "sentinel1" else "")
+                    ),
+                )
+                all_features.extend(info.get("features", []))
+                completed_batch = True
 
         records, latest = self._normalise(config, all_features, id_property)
         logger.info(
@@ -323,6 +415,8 @@ class Extractor:
                 for key in config.metadata_properties
                 if key in props and props[key] is not None
             }
+            if config.reduce_scale != config.spatial_resolution:
+                metadata["reduce_scale_m"] = config.reduce_scale
 
             for spec in config.bands:
                 record = self._record_from_band(
@@ -346,6 +440,10 @@ class Extractor:
         self, config, spec: BandSpec, props, region, timestamp, observation_date,
         image_id, cloud_pct, metadata,
     ) -> Optional[ObservationRecord]:
+        if (config.name == "sentinel1" and spec.band == "VH"
+                and "transmitterReceiverPolarisation" in metadata
+                and "VH" not in metadata["transmitterReceiverPolarisation"]):
+            return None
         stats = _collect_stats(props, spec.band, spec.reducer)
         if stats is None:
             return None
@@ -452,6 +550,10 @@ class Extractor:
                 .filterBounds(geometry)
                 .filterDate(start, end)
             )
+            if config.name == "sentinel1":
+                collection = self.build_collection(
+                    config, date.fromisoformat(start), ceiling + timedelta(days=1)
+                )
 
             millis = self.client.with_retry(
                 lambda c=collection: c.aggregate_max("system:time_start").getInfo(),

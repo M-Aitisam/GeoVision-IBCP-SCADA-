@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional, Protocol, Sequence
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,7 @@ from app.databases.timestampdb.models import (
     IngestionCheckpoint,
     IngestionLock,
     IngestionRun,
+    GeeBackfillProgress,
     SatelliteObservation,
     build_observation_key,
     utcnow,
@@ -39,7 +40,17 @@ logger = logging.getLogger(__name__)
 # How long a lock survives without renewal. Long enough that a slow GEE chunk
 # never loses its lease, short enough that a crashed run frees the dataset the
 # same night rather than blocking the next cron.
-DEFAULT_LOCK_LEASE_SECONDS = 3600
+DEFAULT_LOCK_LEASE_SECONDS = 300
+
+# How long a backfill chunk may sit "running" before it is presumed stranded
+# (its worker process was killed - e.g. a GitHub Actions job cancellation -
+# without reaching the finally/except that calls finish_backfill). This is
+# deliberately larger than DEFAULT_LOCK_LEASE_SECONDS: a chunk that is merely
+# slow (heavy GEE reduce, backoff retries) must not be reclaimed and
+# double-processed by another worker while it is still genuinely in flight.
+# Sized to comfortably exceed one chunk's worst-case runtime within a single
+# CI job timeout, not to match the lock lease.
+STRANDED_BACKFILL_SECONDS = 2400
 
 # Rows per INSERT ... ON CONFLICT statement. Keeps parameter counts well under
 # the Postgres 65535-bind limit given ~30 columns per row.
@@ -368,6 +379,109 @@ class TimestampRepository:
         if reaped:
             logger.info("marked %d abandoned ingestion run(s)", len(reaped))
         return len(reaped)
+
+    # ---------------- automated backfill queue ----------------
+
+    async def plan_backfill(self, rows: Sequence[dict[str, Any]]) -> int:
+        if not rows:
+            return 0
+        stmt = pg_insert(GeeBackfillProgress).values(rows).on_conflict_do_nothing(
+            index_elements=["dataset", "chunk_start"]
+        )
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return result.rowcount or 0
+
+    async def backfill_progress(
+        self, dataset: Optional[str] = None
+    ) -> list[GeeBackfillProgress]:
+        stmt = select(GeeBackfillProgress).order_by(
+            GeeBackfillProgress.chunk_start, GeeBackfillProgress.dataset
+        )
+        if dataset:
+            stmt = stmt.where(GeeBackfillProgress.dataset == dataset)
+        return list((await self.session.execute(stmt)).scalars().all())
+
+    async def claim_next_backfill(self) -> Optional[GeeBackfillProgress]:
+        stranded_cutoff = utcnow() - timedelta(seconds=STRANDED_BACKFILL_SECONDS)
+        eligible = or_(
+            GeeBackfillProgress.status == "pending",
+            (GeeBackfillProgress.status == "failed")
+            & (GeeBackfillProgress.attempts < 3),
+            # A worker died mid-chunk (SIGKILL, OOM, a cancelled CI job) before
+            # it could call finish_backfill. Reclaiming it here - rather than
+            # requiring a manual reset - is what stops one dead runner from
+            # blocking a dataset indefinitely. attempts is incremented and
+            # started_at reset by the claim below, exactly as for any other
+            # row, so a chunk that is genuinely unprocessable still exhausts
+            # its attempts instead of being reclaimed forever. The attempts
+            # cap applies here too, so a chunk that reliably kills its
+            # worker stops being retried rather than looping indefinitely.
+            (GeeBackfillProgress.status == "running")
+            & (GeeBackfillProgress.started_at < stranded_cutoff)
+            & (GeeBackfillProgress.attempts < 3),
+        )
+        row = await self.session.scalar(
+            select(GeeBackfillProgress)
+            .where(eligible)
+            .order_by(GeeBackfillProgress.chunk_start, GeeBackfillProgress.dataset)
+            .with_for_update(skip_locked=True)
+        )
+        if row is None:
+            await self.session.rollback()
+            return None
+        row.status = "running"
+        row.attempts += 1
+        row.started_at = utcnow()
+        row.error = None
+        await self.session.commit()
+        return row
+
+    async def finish_backfill(
+        self,
+        progress_id: int,
+        *,
+        status: str,
+        records_inserted: int = 0,
+        error: Optional[str] = None,
+    ) -> None:
+        row = await self.session.get(GeeBackfillProgress, progress_id)
+        if row is None:
+            raise ValueError(f"unknown backfill progress id {progress_id}")
+        row.status = status
+        row.records_inserted = records_inserted
+        row.error = error
+        row.finished_at = utcnow()
+        await self.session.commit()
+
+    async def requeue_backfill(self, progress_id: int) -> None:
+        """Undo a claim that never got a real attempt (lock contention).
+
+        claim_next_backfill unconditionally increments attempts and marks the
+        row running, on the assumption the caller will actually run it. When
+        the dataset-level lock is held by another worker (e.g. two matrix
+        jobs racing for the same dataset) no GEE work happened at all, so
+        counting that against the 3-attempt budget would exhaust it on pure
+        contention rather than real failures. This puts the row back exactly
+        as claim_next_backfill found it.
+        """
+        row = await self.session.get(GeeBackfillProgress, progress_id)
+        if row is None:
+            raise ValueError(f"unknown backfill progress id {progress_id}")
+        row.status = "pending"
+        row.attempts = max(0, row.attempts - 1)
+        row.started_at = None
+        row.finished_at = None
+        row.error = None
+        await self.session.commit()
+
+    async def reset_backfill(self, dataset: Optional[str] = None) -> int:
+        stmt = sa_delete(GeeBackfillProgress)
+        if dataset:
+            stmt = stmt.where(GeeBackfillProgress.dataset == dataset)
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return result.rowcount or 0
 
     # ---------------- run log ----------------
 
