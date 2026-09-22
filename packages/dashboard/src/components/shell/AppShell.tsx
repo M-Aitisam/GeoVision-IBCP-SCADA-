@@ -103,7 +103,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   )
 
   return (
-    <div className="flex min-h-screen bg-canvas text-content">
+    <div className="gv-app flex min-h-screen bg-canvas text-content">
       {/* Desktop rail */}
       <aside
         className={cn(

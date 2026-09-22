@@ -10,7 +10,9 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, PathOptions, LeafletMouseEvent } from 'leaflet'
 import { useEffect, useMemo, useRef } from 'react'
-import { GeoJSON, MapContainer, TileLayer, useMap } from 'react-leaflet'
+import { GeoJSON, MapContainer, useMap } from 'react-leaflet'
+
+import Basemap from '@/components/map/Basemap'
 
 import type { RegionsResponse, RegionSummary } from '@/services/api/geovisionApi'
 import { useGeovisionFilters, type MapLayer } from '@/store/geovisionFilters'
@@ -297,13 +299,7 @@ export default function GisMap({
       style={{ height: '100%', width: '100%', background: 'transparent' }}
       className="z-0"
     >
-      <TileLayer
-        // CARTO Positron: a muted basemap, so the thematic fill carries the
-        // information rather than competing with road and label colour.
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        maxZoom={19}
-      />
+      <Basemap />
       <GeoJSON
         key={layerKey}
         data={safeGeojson}

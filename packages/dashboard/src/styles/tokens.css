@@ -282,6 +282,58 @@
   }
 }
 
+/* ---------------------------------------------------------------------------
+ * Application density
+ *
+ * The signed-in app (anything inside AppShell, marked .gv-app) renders at 80%
+ * of the browser's root size: the layout the operators chose by zooming to
+ * 80%, without asking every user to zoom. Everything sized in rem scales with
+ * it; the smallest text sizes carry pixel floors in tailwind.config.js. The
+ * public landing page keeps the full root size.
+ * ------------------------------------------------------------------------- */
+
+html:has(.gv-app) {
+  font-size: 80%;
+}
+
+/* Leaflet paints popups and tooltips white regardless of theme, while their
+ * content uses the theme's text colour: in dark mode that was light text on a
+ * white card. Both follow the tokens instead, scoped under .leaflet-container
+ * to outrank leaflet.css, which loads after this file. */
+.leaflet-container .leaflet-popup-content-wrapper,
+.leaflet-container .leaflet-popup-tip,
+.leaflet-container .leaflet-tooltip {
+  background: hsl(var(--gv-surface));
+  color: hsl(var(--gv-text));
+  border-color: hsl(var(--gv-border));
+  box-shadow: var(--gv-shadow-lg);
+}
+
+.leaflet-container .leaflet-tooltip-top::before {
+  border-top-color: hsl(var(--gv-surface));
+}
+
+.leaflet-container .leaflet-tooltip-bottom::before {
+  border-bottom-color: hsl(var(--gv-surface));
+}
+
+.leaflet-container .leaflet-tooltip-left::before {
+  border-left-color: hsl(var(--gv-surface));
+}
+
+.leaflet-container .leaflet-tooltip-right::before {
+  border-right-color: hsl(var(--gv-surface));
+}
+
+.leaflet-container a.leaflet-popup-close-button {
+  color: hsl(var(--gv-text-muted));
+}
+
+.leaflet-container .leaflet-control-attribution {
+  background: hsl(var(--gv-surface) / 0.8) !important;
+  color: hsl(var(--gv-text-subtle));
+}
+
 /* Focus ring, applied globally so keyboard navigation is never invisible. */
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid hsl(var(--gv-ring));
