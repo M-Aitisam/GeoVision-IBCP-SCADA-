@@ -1,0 +1,191 @@
+// packages/dashboard/src/components/map/ChoroplethMap.tsx
+'use client'
+
+// Generic district choropleth: the shared map infrastructure for the drought
+// map (F2) and the risk map (F5). It knows nothing about hazards. Callers pass
+// a colour function and get click/select/popup behaviour for free.
+//
+// Leaflet, not Google Maps: the project already ships Leaflet (react-leaflet,
+// shared Esri basemap in Basemap.tsx) for the GIS command centre, no Google Maps key exists in any
+// environment, and a second map library would double the map code to maintain.
+// Boundaries come from the backend (/geovision/regions/geometry, the same GAUL
+// source the ingestion ROI uses). Nothing geographic is hardcoded here.
+//
+// Load through ChoroplethMapLazy: Leaflet touches `window` at import time and
+// this app is a static export.
+import 'leaflet/dist/leaflet.css'
+
+import type { Feature, FeatureCollection, Geometry } from 'geojson'
+import type { Layer, LatLng, LeafletMouseEvent, PathOptions } from 'leaflet'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { GeoJSON, MapContainer, Popup, useMap } from 'react-leaflet'
+
+import Basemap from '@/components/map/Basemap'
+
+import { STEP_COLOURS } from '@/lib/severity'
+
+const PAKISTAN_CENTER: [number, number] = [30.4, 69.3]
+const PAKISTAN_ZOOM = 5
+// Outline for hover and selection: brand cyan reads on both the light and the
+// dark basemap, where the old near-black outline vanished.
+const HIGHLIGHT = '#0ea5e9'
+
+const RENDERABLE = new Set([
+  'Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon',
+])
+
+export interface RegionProps {
+  region_id: string
+  name?: string
+  province?: string | null
+  district?: string | null
+}
+
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/** Screen out geometry Leaflet cannot render. A bad feature must cost one
+ *  district, not the whole page (see GisMap for the incident this prevents). */
+export function renderableFeatures(geojson: FeatureCollection | undefined): FeatureCollection {
+  const features = (geojson?.features ?? []).filter((f) => {
+    const type = (f?.geometry as { type?: string } | null)?.type
+    return Boolean(type && RENDERABLE.has(type))
+  })
+  return { type: 'FeatureCollection', features }
+}
+
+/** Fit the view to every district once the boundaries arrive, so the country
+ *  fills the map at any container size instead of a fixed zoom leaving it a
+ *  small shape in a large frame. Runs once per boundary set; after that the
+ *  user owns the view. */
+function FitCountry({ geojson }: { geojson: FeatureCollection }) {
+  const map = useMap()
+  const fitted = useRef<number>(0)
+  useEffect(() => {
+    const n = geojson.features.length
+    if (n === 0 || fitted.current === n) return
+    void import('leaflet').then((L) => {
+      const bounds = L.geoJSON(geojson as FeatureCollection).getBounds()
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [16, 16] })
+        fitted.current = n
+      }
+    })
+  }, [geojson, map])
+  return null
+}
+
+function FocusRegion({ geojson, regionId }: { geojson: FeatureCollection; regionId: string | null }) {
+  const map = useMap()
+  const last = useRef<string | null>(null)
+  useEffect(() => {
+    if (!regionId || last.current === regionId) return
+    const feature = geojson.features.find(
+      (f) => (f.properties as RegionProps | null)?.region_id === regionId
+    )
+    if (!feature) return
+    void import('leaflet').then((L) => {
+      const bounds = L.geoJSON(feature as Feature).getBounds()
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 8 })
+        last.current = regionId
+      }
+    })
+  }, [geojson, regionId, map])
+  return null
+}
+
+export interface ChoroplethMapProps {
+  geojson: FeatureCollection
+  /** Fill for a region; null = no data (grey). */
+  colourFor: (regionId: string) => string | null
+  /** One-line hover label (plain text; escaped here). */
+  labelFor?: (props: RegionProps) => string
+  selectedId: string | null
+  onSelect: (regionId: string | null, at: LatLng | null) => void
+  /** Popup content for the selected region, anchored where it was clicked. */
+  popup?: { at: LatLng; content: ReactNode } | null
+  onPopupClose?: () => void
+  /** Changes whenever colours change; forces the layer to restyle. */
+  styleKey: string
+  /** Regions outside the active filter recede instead of vanishing. */
+  dimmed?: (regionId: string) => boolean
+  ariaLabel: string
+}
+
+export default function ChoroplethMap({
+  geojson,
+  colourFor,
+  labelFor,
+  selectedId,
+  onSelect,
+  popup,
+  onPopupClose,
+  styleKey,
+  dimmed,
+  ariaLabel,
+}: ChoroplethMapProps) {
+  const safe = useMemo(() => renderableFeatures(geojson), [geojson])
+
+  function style(feature?: Feature<Geometry, Record<string, unknown>>): PathOptions {
+    const id = String(feature?.properties?.region_id ?? '')
+    const isDimmed = dimmed?.(id) ?? false
+    const selected = id === selectedId
+    return {
+      fillColor: colourFor(id) ?? STEP_COLOURS.unknown,
+      fillOpacity: isDimmed ? 0.15 : 0.78,
+      color: selected ? HIGHLIGHT : '#64748b',
+      weight: selected ? 2.5 : 0.6,
+      opacity: isDimmed ? 0.35 : 1,
+    }
+  }
+
+  function onEachFeature(feature: Feature<Geometry, Record<string, unknown>>, layer: Layer) {
+    const props = feature.properties as unknown as RegionProps
+    const id = String(props.region_id ?? '')
+    const label = labelFor?.(props) ?? props.name ?? id
+    layer.bindTooltip(escapeHtml(label), { sticky: true, direction: 'auto', opacity: 0.95 })
+    layer.on({
+      click: (e: LeafletMouseEvent) => onSelect(id === selectedId ? null : id, e.latlng),
+      mouseover: (e: LeafletMouseEvent) =>
+        (e.target as { setStyle?: (o: PathOptions) => void }).setStyle?.({ weight: 2, color: HIGHLIGHT }),
+      mouseout: (e: LeafletMouseEvent) =>
+        (e.target as { setStyle?: (o: PathOptions) => void }).setStyle?.(style(feature)),
+    })
+  }
+
+  return (
+    <div role="region" aria-label={ariaLabel} className="h-full w-full">
+      <MapContainer
+        center={PAKISTAN_CENTER}
+        zoom={PAKISTAN_ZOOM}
+        scrollWheelZoom
+        zoomSnap={0.25}
+        style={{ height: '100%', width: '100%', background: 'transparent' }}
+        className="z-0"
+      >
+        <Basemap />
+        <GeoJSON
+          // react-leaflet does not diff styles; remounting re-runs style().
+          key={`${styleKey}:${selectedId ?? ''}:${safe.features.length}`}
+          data={safe}
+          style={style}
+          onEachFeature={onEachFeature}
+        />
+        <FitCountry geojson={safe} />
+        <FocusRegion geojson={safe} regionId={selectedId} />
+        {popup && (
+          <Popup position={popup.at} eventHandlers={{ remove: () => onPopupClose?.() }}>
+            {popup.content}
+          </Popup>
+        )}
+      </MapContainer>
+    </div>
+  )
+}

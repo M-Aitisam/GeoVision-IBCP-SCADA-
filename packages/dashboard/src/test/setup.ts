@@ -3,7 +3,9 @@ import '@testing-library/jest-dom/vitest'
 
 // jsdom implements neither of these, and Leaflet/Recharts both reach for them
 // during render. Stubbing here keeps every component test from having to.
-if (!window.matchMedia) {
+// Guarded: a test may opt into the node environment (the PDF render test),
+// where there is no window at all.
+if (typeof window !== 'undefined' && !window.matchMedia) {
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
