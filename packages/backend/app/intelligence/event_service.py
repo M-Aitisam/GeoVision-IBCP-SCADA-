@@ -697,6 +697,19 @@ async def _window_extreme(
 
 
 async def _region_geography(db: AsyncSession) -> dict[str, tuple]:
+    # The 119-row region registry carries the same names as the observations
+    # (verified 2026-09-22); DISTINCT ON over ~1M observations cost ~100 s.
+    registry = (
+        await db.execute(
+            select(
+                RegionGeometryStats.region_id,
+                RegionGeometryStats.province,
+                RegionGeometryStats.district,
+            )
+        )
+    ).all()
+    if registry:
+        return {r.region_id: (r.province, r.district) for r in registry}
     rows = (
         await db.execute(
             select(

@@ -1,9 +1,20 @@
 # packages/backend/app/db/models.py
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -50,3 +61,65 @@ class ExchangeCode(Base):
     code: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class DroughtScore(Base):
+    """Module 9.2 — weekly composite Drought Score for one district.
+
+    `region_id` is the GAUL level-2 (district) code the whole observation
+    store is keyed by. The project has no tehsil table; see
+    docs/module-9.2-existing-schema.md for why this is not called tehsil_id.
+
+    `drought_score` is the RAW weekly score. `severity` is the tier AFTER
+    two-week hysteresis, so the two can disagree for one week; the raw tier
+    of any past week is recoverable as classify_severity(drought_score),
+    which is what the hysteresis reads instead of a candidate column.
+
+    The raw inputs and their dates are stored beside the scaled components so
+    any score can be traced back to the observations behind it.
+    """
+
+    __tablename__ = "drought_scores"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    region_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("gv_region_geometry_stats.region_id"), nullable=False
+    )
+    # Week-ending Sunday; the weekly grid the hysteresis counts in.
+    score_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    drought_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    severity: Mapped[str] = mapped_column(String(20), nullable=False)
+    previous_severity: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+
+    ndvi_scaled: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    spi_scaled: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    lst_scaled: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    # Provenance: raw inputs and where they came from.
+    ndvi_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ndvi_observation_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    spi_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    spi_reference_years: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    lst_anomaly_c: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    lst_observation_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    calculation_version: Mapped[str] = mapped_column(String(16), nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        # The upsert key, and the only index needed: per-district history and
+        # "latest per district" (DISTINCT ON region_id ORDER BY score_date
+        # DESC) are both served by scanning this btree.
+        UniqueConstraint("region_id", "score_date", name="uq_drought_region_score_date"),
+        CheckConstraint("drought_score BETWEEN 0 AND 100", name="ck_drought_score_range"),
+        CheckConstraint(
+            "severity IN ('Normal','Watch','Moderate','Severe','Extreme')",
+            name="ck_drought_severity_label",
+        ),
+    )
