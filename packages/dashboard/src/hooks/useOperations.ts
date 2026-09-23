@@ -21,6 +21,7 @@ import {
   notificationsApi,
   type AlertQuery,
   type AuditLogQuery,
+  type NewAdminUser,
   type SubscriptionInput,
 } from '@/services/api/operationsApi'
 
@@ -220,6 +221,30 @@ export function useAdminUsers(enabled: boolean) {
     queryKey: [ROOT, 'admin', 'users'],
     queryFn: () => adminApi.users(),
     enabled,
+  })
+}
+
+/**
+ * Create an account as an administrator (POST /auth/users).
+ *
+ * Invalidates the account list rather than pushing the new row in by hand, so
+ * what the table shows is what the server stored.
+ */
+export function useCreateUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: NewAdminUser) => adminApi.createUser(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
+  })
+}
+
+/** Enable or disable an account (PUT /auth/users/{id}/status). */
+export function useSetUserStatus() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ userId, isActive }: { userId: string; isActive: boolean }) =>
+      adminApi.setStatus(userId, isActive),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
   })
 }
 

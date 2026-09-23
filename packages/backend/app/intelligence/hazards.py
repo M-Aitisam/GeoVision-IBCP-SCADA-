@@ -37,6 +37,7 @@ HAZARD_DROUGHT = "drought"
 HAZARD_HEAT = "heat_stress"
 HAZARD_CROP = "crop_stress"
 HAZARD_FLOOD = "flood"
+HAZARD_DAMAGE = "building_damage"
 HAZARD_MULTI = "multi_hazard"
 
 # --- severity levels ------------------------------------------------------
@@ -61,12 +62,39 @@ DROUGHT_BANDS: tuple[tuple[float, str], ...] = (
     (0.0, LEVEL_NORMAL),
 )
 
+# Module 6 classification boundaries, as specified:
+#   80-100 Critical | 60-79 High | 40-59 Medium | 0-39 Low
+#
+# These replaced an earlier 75/50/25 split. The boundaries are a policy choice,
+# not a measurement, so they are stated in one place and every consumer reads
+# them from here: the alert severity map, the ranking table and the API's
+# vocabulary endpoint all classify off RISK_BANDS rather than restating numbers.
 RISK_BANDS: tuple[tuple[float, str], ...] = (
-    (75.0, RISK_CRITICAL),
-    (50.0, RISK_HIGH),
-    (25.0, RISK_MEDIUM),
+    (80.0, RISK_CRITICAL),
+    (60.0, RISK_HIGH),
+    (40.0, RISK_MEDIUM),
     (0.0, RISK_LOW),
 )
+
+# The action each level implies. Returned as structured metadata on every risk
+# result so the wording lives in one place instead of being restated in each
+# frontend component (and drifting between them).
+RECOMMENDED_ACTIONS: dict[str, str] = {
+    RISK_CRITICAL: "Immediate intervention required",
+    RISK_HIGH: "Priority monitoring and pre-positioning",
+    RISK_MEDIUM: "Regular monitoring; standby readiness",
+    RISK_LOW: "Standard monitoring protocols",
+}
+
+
+def recommended_action(level: str) -> Optional[str]:
+    """The action for a risk level, or None for a level that is not a risk band.
+
+    Returns None rather than a default for INSUFFICIENT_DATA: recommending
+    "standard monitoring" for a district nobody has assessed would present a
+    gap in coverage as an all-clear.
+    """
+    return RECOMMENDED_ACTIONS.get(level)
 
 # Below this many contributing components a score is not reported at all.
 # Averaging one input and calling it a multi-hazard index would be a
@@ -124,6 +152,10 @@ class HazardResult:
             "reason": self.reason,
             "status": self.status,
             "calculation_version": self.version,
+            # Only ever populated for the fused index, whose levels are the
+            # risk vocabulary. A drought result's level is SEVERE, which is not
+            # a risk band and carries no Module 6 action.
+            "recommended_action": recommended_action(self.level),
         }
 
 
@@ -476,6 +508,24 @@ MULTI_HAZARD_WEIGHTS = {
     HAZARD_FLOOD: 0.30,
     HAZARD_CROP: 0.20,
     HAZARD_HEAT: 0.15,
+}
+
+# Module 6 asks for drought + flood + building damage in the fused index.
+# Damage is an *impact* measured after an event, not a hazard forecast, so it
+# is offered as an explicit alternative weighting rather than folded into the
+# default: adding it to every cycle would drag the index down for months after
+# a flood, long after the hazard itself had passed.
+#
+# No weight here is derived from a published study. They are a documented,
+# configurable starting point — `multi_hazard(..., weights=...)` overrides them
+# per call, and the chosen set is echoed back in the result's contributors so a
+# reader can see what produced the number.
+MULTI_HAZARD_WEIGHTS_WITH_DAMAGE = {
+    HAZARD_DROUGHT: 0.30,
+    HAZARD_FLOOD: 0.25,
+    HAZARD_DAMAGE: 0.20,
+    HAZARD_CROP: 0.15,
+    HAZARD_HEAT: 0.10,
 }
 
 

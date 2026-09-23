@@ -10,7 +10,14 @@
 // Note the direction: these intelligence-layer hazard scores run 0–100 with
 // HIGHER = MORE SEVERE, the opposite of the Module 9.2 drought score.
 import type { HazardRegion } from '@/services/api/geovisionApi'
-import { FLOOD_LEVELS, HAZARD_LEVELS, RISK_LEVELS, riskAction } from './severity'
+import {
+  DAMAGE_LEVELS,
+  FLOOD_LEVELS,
+  HAZARD_LEVELS,
+  RISK_LEVELS,
+  riskAction,
+} from './severity'
+import type { RiskBand } from '@/services/api/geovisionApi'
 
 export interface RiskRow {
   regionId: string
@@ -26,14 +33,30 @@ export interface RiskRow {
   droughtLevel: string | null
   floodScore: number | null
   floodLevel: string | null
-  /** Proposal §9.6 action for the backend's level; null when not scored. */
+  /** Module 5 area-level damage index, when a damage cycle has run. */
+  damageScore: number | null
+  damageLevel: string | null
+  /**
+   * The action for this district's risk level.
+   *
+   * Taken from the backend's `classification` block when the response carried
+   * one, so the wording lives in `intelligence/hazards.py` and not in each
+   * component that renders it. Null when the district is not scored.
+   */
   action: string | null
 }
 
 export const NOT_SCORED = 'INSUFFICIENT_DATA'
 
 /** Hazards the risk index can show, in tab order. */
-export const RISK_HAZARDS = ['multi_hazard', 'drought', 'flood', 'heat_stress', 'crop_stress'] as const
+export const RISK_HAZARDS = [
+  'multi_hazard',
+  'drought',
+  'flood',
+  'building_damage',
+  'heat_stress',
+  'crop_stress',
+] as const
 export type RiskHazard = (typeof RISK_HAZARDS)[number]
 
 /**
@@ -44,6 +67,9 @@ export type RiskHazard = (typeof RISK_HAZARDS)[number]
 export function levelsFor(hazard: string): readonly string[] {
   if (hazard === 'multi_hazard') return RISK_LEVELS
   if (hazard === 'flood') return FLOOD_LEVELS
+  // Module 5 has its own three-class vocabulary; using the five-band hazard
+  // scale would invent two levels the damage engine never assigns.
+  if (hazard === 'building_damage') return DAMAGE_LEVELS
   return HAZARD_LEVELS
 }
 
@@ -76,13 +102,17 @@ export function driverSummary(rows: RiskRow[], limit = 5): Array<{ driver: strin
 export function buildRiskRows(
   multi: HazardRegion[] = [],
   drought: HazardRegion[] = [],
-  flood: HazardRegion[] = []
+  flood: HazardRegion[] = [],
+  damage: HazardRegion[] = [],
+  bands?: RiskBand[] | null
 ): RiskRow[] {
   const droughtBy = new Map(drought.map((r) => [r.region_id, r]))
   const floodBy = new Map(flood.map((r) => [r.region_id, r]))
+  const damageBy = new Map(damage.map((r) => [r.region_id, r]))
   return multi.map((r) => {
     const d = droughtBy.get(r.region_id)
     const f = floodBy.get(r.region_id)
+    const dm = damageBy.get(r.region_id)
     const scored = r.score !== null && r.score !== undefined
     return {
       regionId: r.region_id,
@@ -98,7 +128,9 @@ export function buildRiskRows(
       droughtLevel: d?.level ?? null,
       floodScore: f?.score ?? null,
       floodLevel: f?.level ?? null,
-      action: scored ? riskAction(r.level) : null,
+      damageScore: dm?.score ?? null,
+      damageLevel: dm?.level ?? null,
+      action: scored ? riskAction(r.level, bands) : null,
     }
   })
 }
