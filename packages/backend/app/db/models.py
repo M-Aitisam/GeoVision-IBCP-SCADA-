@@ -42,6 +42,12 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     google_id: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    # Null until the account signs in for the first time. Written by the two
+    # paths that mint a token (/auth/token and /auth/google/exchange), so it
+    # means "last successful sign-in", not "last request".
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class OAuthState(Base):

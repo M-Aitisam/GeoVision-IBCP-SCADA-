@@ -169,6 +169,22 @@ class Extractor:
             .rename(spec.metric)
         )
 
+    #: SRTM 1 Arc-Second Global. Used only to derive slope for the terrain
+    #: filter below — it is never ingested as an observation series, because
+    #: terrain does not change on the cadence this pipeline runs at.
+    SRTM_ASSET = "USGS/SRTMGL1_003"
+
+    def _terrain_mask(self, max_slope_degrees: float) -> Any:
+        """Flat-ground mask from the SRTM DEM, computed server-side.
+
+        Slope is derived once per request and thresholded; the result is a 0/1
+        image the caller ANDs into a classification. Kept separate from the
+        water mask so the terrain rule is testable on its own and reusable by
+        any future mask that also needs "only where it is flat".
+        """
+        ee = self.client.ee
+        return ee.Terrain.slope(ee.Image(self.SRTM_ASSET)).lt(max_slope_degrees)
+
     def _water_mask_band(self, masked: Any, spec: DerivedSpec) -> Any:
         """Binary open-water mask from SAR backscatter, computed server-side.
 
@@ -177,6 +193,12 @@ class Extractor:
         the region classified as water — the whole per-pixel classification
         collapses to one number inside Earth Engine, so no imagery crosses the
         wire.
+
+        When the spec sets `max_slope_degrees`, the mask additionally requires
+        flat ground (SRTM slope below that value). Radar shadow behind a ridge
+        and smooth dry rock are both dark in VV; neither holds standing water,
+        and excluding steep terrain removes that whole class of false positive
+        before it ever reaches the flood engine.
 
         Casting to float matters: an ee.Image of booleans reduces to a mask
         rather than a mean on some code paths, which would silently give 0/1
@@ -187,12 +209,10 @@ class Extractor:
                 f"{spec.metric}: water_mask requires a threshold in the registry"
             )
         band = spec.bands[0]
-        return (
-            masked.select(band)
-            .lt(spec.threshold)
-            .rename(spec.metric)
-            .toFloat()
-        )
+        water = masked.select(band).lt(spec.threshold)
+        if spec.max_slope_degrees is not None:
+            water = water.And(self._terrain_mask(spec.max_slope_degrees))
+        return water.rename(spec.metric).toFloat()
 
     def _reducer_for(self, group: Reducer) -> Any:
         """Primary reducer combined with the descriptive stats we always store."""

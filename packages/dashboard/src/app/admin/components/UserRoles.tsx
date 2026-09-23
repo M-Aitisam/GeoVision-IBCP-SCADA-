@@ -1,8 +1,9 @@
 // packages/dashboard/src/app/admin/components/UserRoles.tsx
 'use client'
 
-// User list and role assignment. Admin only (GET /auth/users and
-// PUT /auth/users/{id}/role both require_admin on the server).
+// User list, role assignment and enable/disable. Admin only — GET /auth/users,
+// PUT /auth/users/{id}/role and PUT /auth/users/{id}/status are all
+// require_admin on the server, which is what actually enforces this.
 //
 // `rows` lets the caller supply an already-filtered list (the /admin/users page
 // does the searching and filtering). Omitted, the component shows every account
@@ -11,14 +12,14 @@ import { useState } from 'react'
 
 import Button from '@/components/ui/Button'
 import { Panel, PanelHeader } from '@/components/ui/Card'
-import { Modal } from '@/components/ui/Dialog'
+import { ConfirmDialog, Modal } from '@/components/ui/Dialog'
 import { Field, Input, Select } from '@/components/ui/Field'
 import SortableTable from '@/components/ui/SortableTable'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
-import { useAdminUsers, useSetRole } from '@/hooks/useOperations'
-import { formatDay } from '@/lib/dateRange'
+import { useAdminUsers, useSetRole, useSetUserStatus } from '@/hooks/useOperations'
+import { formatDateTime, formatDay } from '@/lib/dateRange'
 import type { AdminUser } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -26,8 +27,10 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
   const { user: me } = useAuth()
   const users = useAdminUsers(true)
   const setRole = useSetRole()
+  const setStatus = useSetUserStatus()
   const toast = useToast()
   const [editing, setEditing] = useState<AdminUser | null>(null)
+  const [toggling, setToggling] = useState<AdminUser | null>(null)
   const [role, setRoleValue] = useState('user')
   const [team, setTeam] = useState('')
 
@@ -48,11 +51,33 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
     }
   }
 
+  async function confirmToggle() {
+    if (!toggling) return
+    const next = !toggling.is_active
+    try {
+      await setStatus.mutateAsync({ userId: toggling.id, isActive: next })
+      toast.success(
+        next ? 'Account enabled' : 'Account disabled',
+        next
+          ? `${toggling.username} can sign in again.`
+          : `${toggling.username} is signed out everywhere and cannot sign in.`
+      )
+    } catch (error) {
+      // The server refuses to disable the last administrator, and to disable
+      // the caller's own account. Both arrive as a 400 with the reason.
+      toast.error('Status change failed', apiErrorMessage(error))
+      throw error
+    }
+  }
+
   const demotingSelf = editing?.id === me?.id && role !== 'admin'
 
   return (
     <Panel flush>
-      <PanelHeader title="Users and roles" subtitle="Roles take effect at the user's next sign-in (they are carried in the token)." />
+      <PanelHeader
+        title="Users and roles"
+        subtitle="A role change takes effect at the user's next sign-in (it is carried in the token). Disabling takes effect immediately."
+      />
       {users.isLoading ? (
         <PanelLoading rows={4} />
       ) : users.isError ? (
@@ -69,23 +94,93 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
           caption="User accounts"
           initialSort={{ key: 'created', direction: 'asc' }}
           columns={[
-            { key: 'username', header: 'Username', render: (u) => <span className="font-medium">{u.username}</span>, sortValue: (u) => u.username },
+            {
+              key: 'username',
+              header: 'Username',
+              render: (u) => (
+                <>
+                  <span className="font-medium">{u.username}</span>
+                  {u.id === me?.id && (
+                    <span className="ml-1.5 text-micro text-content-subtle">you</span>
+                  )}
+                  <span className="block text-micro text-content-subtle">
+                    {u.auth_method === 'google' ? 'Google sign-in' : 'Password'}
+                  </span>
+                </>
+              ),
+              sortValue: (u) => u.username,
+            },
             { key: 'name', header: 'Name', render: (u) => u.full_name ?? '—', sortValue: (u) => u.full_name },
             { key: 'email', header: 'Email', render: (u) => u.email, sortValue: (u) => u.email },
             { key: 'role', header: 'Role', render: (u) => u.role, sortValue: (u) => u.role },
             { key: 'team', header: 'Team', render: (u) => u.team ?? '—', sortValue: (u) => u.team },
-            { key: 'active', header: 'Active', render: (u) => (u.is_active ? 'Yes' : 'No') },
+            {
+              key: 'active',
+              header: 'Status',
+              render: (u) => (
+                <span className={u.is_active ? 'text-content' : 'text-sev-critical'}>
+                  {u.is_active ? 'Active' : 'Disabled'}
+                </span>
+              ),
+              sortValue: (u) => (u.is_active ? 1 : 0),
+            },
+            {
+              key: 'last_login',
+              header: 'Last sign-in',
+              // Never signed in is a fact worth stating, not an em dash: it is
+              // the difference between a dormant account and a never-used one.
+              render: (u) =>
+                u.last_login_at ? (
+                  formatDateTime(u.last_login_at)
+                ) : (
+                  <span className="text-content-subtle">Never</span>
+                ),
+              sortValue: (u) => u.last_login_at,
+            },
             { key: 'created', header: 'Created', render: (u) => formatDay(u.created_at), sortValue: (u) => u.created_at },
             {
               key: 'edit',
               header: '',
               render: (u) => (
-                <Button size="sm" variant="secondary" onClick={() => open(u)}>
-                  Change role
-                </Button>
+                <div className="flex justify-end gap-1.5">
+                  <Button size="sm" variant="secondary" onClick={() => open(u)}>
+                    Change role
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={u.is_active ? 'danger' : 'secondary'}
+                    // Disabling yourself is refused by the server too; the
+                    // disabled button explains it before the round trip.
+                    disabled={u.id === me?.id && u.is_active}
+                    title={
+                      u.id === me?.id && u.is_active
+                        ? 'You cannot disable your own account'
+                        : undefined
+                    }
+                    onClick={() => setToggling(u)}
+                  >
+                    {u.is_active ? 'Disable' : 'Enable'}
+                  </Button>
+                </div>
               ),
             },
           ]}
+        />
+      )}
+
+      {toggling && (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setToggling(null)}
+          title={toggling.is_active ? `Disable ${toggling.username}?` : `Enable ${toggling.username}?`}
+          description={
+            toggling.is_active
+              ? 'They are signed out immediately: every request re-checks the account, so an existing session stops working too. Nothing is deleted, and the account can be enabled again.'
+              : 'They will be able to sign in again with their existing password.'
+          }
+          confirmLabel={toggling.is_active ? 'Disable account' : 'Enable account'}
+          tone={toggling.is_active ? 'danger' : 'primary'}
+          onConfirm={confirmToggle}
         />
       )}
 
