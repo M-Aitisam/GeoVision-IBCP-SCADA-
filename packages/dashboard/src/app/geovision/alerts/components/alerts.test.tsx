@@ -9,7 +9,13 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ToastProvider } from '@/components/ui/Toast'
-import { alertOpsApi, type AlertRecord } from '@/services/api/operationsApi'
+import {
+  alertOpsApi,
+  notificationsApi,
+  type AlertRecord,
+  type NotificationSubscription,
+  type SubscriptionResponse,
+} from '@/services/api/operationsApi'
 import AlertCard from './AlertCard'
 import AlertSubscription from './AlertSubscription'
 
@@ -92,14 +98,104 @@ describe('AlertCard acknowledgement', () => {
   })
 })
 
+// §9.7 — the subscription panel now reads and writes real preferences. Its
+// contract is that it never overstates what the server can deliver: a channel
+// with no credentials says so, and saving reports the limitation back.
+const CHANNELS_READY = {
+  email: { provider: 'SendGrid', configured: true, missing_configuration: [] },
+  push: {
+    provider: 'Firebase Cloud Messaging (HTTP v1)',
+    configured: true,
+    missing_configuration: [],
+  },
+}
+
+const SUBSCRIPTION: NotificationSubscription = {
+  email_enabled: true,
+  push_enabled: false,
+  min_severity: 'WARNING',
+  hazards: null,
+  provinces: null,
+  exists: true,
+  updated_at: '2026-09-22T10:00:00Z',
+}
+
+function subscriptionResponse(overrides: Partial<SubscriptionResponse> = {}): SubscriptionResponse {
+  return {
+    status: 'success',
+    subscription: SUBSCRIPTION,
+    email: 'operator@example.org',
+    severities: ['CRITICAL', 'WARNING', 'ADVISORY', 'WATCH'],
+    hazards: ['drought', 'flood', 'heat_stress', 'crop_stress', 'multi_hazard', 'drought_forecast'],
+    channels: CHANNELS_READY,
+    ...overrides,
+  }
+}
+
 describe('AlertSubscription', () => {
-  it('states that notifications are unavailable and cannot be saved', async () => {
+  it('loads the saved preferences of the calling user', async () => {
+    vi.spyOn(notificationsApi, 'getSubscription').mockResolvedValue(subscriptionResponse())
     wrap(<AlertSubscription />)
-    expect(screen.getByText('Notifications are not available yet.')).toBeInTheDocument()
-    // Every control is disabled: nothing can pretend to be saved.
-    await waitFor(() => {
-      for (const box of screen.getAllByRole('checkbox')) expect(box).toBeDisabled()
+
+    const email = await screen.findByRole('checkbox', { name: /email/i })
+    expect(email).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /push/i })).not.toBeChecked()
+    expect(await screen.findByDisplayValue('Warning')).toBeInTheDocument()
+  })
+
+  it('says which credentials are missing instead of looking functional', async () => {
+    vi.spyOn(notificationsApi, 'getSubscription').mockResolvedValue(
+      subscriptionResponse({
+        channels: {
+          ...CHANNELS_READY,
+          email: {
+            provider: 'SendGrid',
+            configured: false,
+            missing_configuration: ['SENDGRID_API_KEY'],
+          },
+        },
+      })
+    )
+    wrap(<AlertSubscription />)
+
+    expect(await screen.findByText('SENDGRID_API_KEY')).toBeInTheDocument()
+    expect(screen.getAllByText('Not configured').length).toBeGreaterThan(0)
+  })
+
+  it('reports server limitations after saving rather than a bare success', async () => {
+    vi.spyOn(notificationsApi, 'getSubscription').mockResolvedValue(subscriptionResponse())
+    const save = vi.spyOn(notificationsApi, 'saveSubscription').mockResolvedValue({
+      status: 'success',
+      subscription: SUBSCRIPTION,
+      warnings: ['Email delivery is not configured on the server, so email alerts will be recorded as skipped rather than sent.'],
     })
-    expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
+
+    wrap(<AlertSubscription />)
+    await userEvent.click(await screen.findByRole('button', { name: /save preferences/i }))
+
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(await screen.findByText('Saved, with limitations:')).toBeInTheDocument()
+  })
+
+  it('warns when no alert type is selected, rather than silently meaning all', async () => {
+    vi.spyOn(notificationsApi, 'getSubscription').mockResolvedValue(
+      subscriptionResponse({ subscription: { ...SUBSCRIPTION, hazards: [] } })
+    )
+    wrap(<AlertSubscription />)
+
+    expect(
+      await screen.findByText('No alert type selected, so nothing will be delivered.')
+    ).toBeInTheDocument()
+  })
+
+  it('does not claim a save succeeded when the request fails', async () => {
+    vi.spyOn(notificationsApi, 'getSubscription').mockResolvedValue(subscriptionResponse())
+    vi.spyOn(notificationsApi, 'saveSubscription').mockRejectedValue(new Error('boom'))
+
+    wrap(<AlertSubscription />)
+    await userEvent.click(await screen.findByRole('button', { name: /save preferences/i }))
+
+    expect(await screen.findByText('Could not save your preferences.')).toBeInTheDocument()
+    expect(screen.queryByText('Saved, with limitations:')).not.toBeInTheDocument()
   })
 })

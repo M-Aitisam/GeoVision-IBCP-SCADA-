@@ -11,7 +11,8 @@
 // The page computes only counts and orderings.
 import type { FeatureCollection } from 'geojson'
 import { AlertTriangle, Info } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
@@ -51,8 +52,19 @@ function RiskIndex() {
     crop_stress: useHazards('crop_stress'),
   } satisfies Record<RiskHazard, ReturnType<typeof useHazards>>
   const geometry = useRegionGeometry()
-  const [chosen, setChosen] = useState<RiskHazard | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const params = useSearchParams()
+  // ?hazard= opens a specific tab and ?region= opens a district's drill-down, so
+  // the map and the alert feed can link straight to what the operator was
+  // looking at. Unknown values are ignored rather than shown as an empty tab.
+  const [chosen, setChosen] = useState<RiskHazard | null>(() => {
+    const requested = params.get('hazard')
+    return requested && (RISK_HAZARDS as readonly string[]).includes(requested)
+      ? (requested as RiskHazard)
+      : null
+  })
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => params.get('region') || null
+  )
 
   const counts = Object.fromEntries(
     RISK_HAZARDS.map((h) => [h, scoredCount(queries[h].data?.regions)])
@@ -259,7 +271,10 @@ function RiskIndex() {
 export default function RiskIndexPage() {
   return (
     <ProtectedRoute>
-      <RiskIndex />
+      {/* useSearchParams needs a Suspense boundary in a static export. */}
+      <Suspense fallback={null}>
+        <RiskIndex />
+      </Suspense>
     </ProtectedRoute>
   )
 }

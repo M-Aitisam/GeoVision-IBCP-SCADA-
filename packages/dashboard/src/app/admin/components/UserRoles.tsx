@@ -3,6 +3,10 @@
 
 // User list and role assignment. Admin only (GET /auth/users and
 // PUT /auth/users/{id}/role both require_admin on the server).
+//
+// `rows` lets the caller supply an already-filtered list (the /admin/users page
+// does the searching and filtering). Omitted, the component shows every account
+// it loaded, so it still works standalone.
 import { useState } from 'react'
 
 import Button from '@/components/ui/Button'
@@ -18,7 +22,7 @@ import { formatDay } from '@/lib/dateRange'
 import type { AdminUser } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
-export default function UserRoles() {
+export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
   const { user: me } = useAuth()
   const users = useAdminUsers(true)
   const setRole = useSetRole()
@@ -55,7 +59,12 @@ export default function UserRoles() {
         <ErrorState title="Unable to load users." message={apiErrorMessage(users.error)} onRetry={() => users.refetch()} />
       ) : (
         <SortableTable
-          rows={users.data?.users ?? []}
+          rows={rows ?? users.data?.users ?? []}
+          empty={
+            <p className="p-4 text-caption text-content-muted">
+              No account matches these filters.
+            </p>
+          }
           rowKey={(u) => u.id}
           caption="User accounts"
           initialSort={{ key: 'created', direction: 'asc' }}

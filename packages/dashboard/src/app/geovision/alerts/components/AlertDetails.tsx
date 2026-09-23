@@ -8,6 +8,8 @@
 // `evidence` is an open dict whose keys depend on the rule that fired, so it
 // is rendered as a generic key/value list. No "threshold" or "previous value"
 // field is invented when the rule did not record one.
+import Link from 'next/link'
+import { ArrowRight } from 'lucide-react'
 import { useState } from 'react'
 
 import Button from '@/components/ui/Button'
@@ -18,17 +20,11 @@ import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useRegionHazards } from '@/hooks/useGeovision'
 import { useAlertHistory, useTransitionAlert } from '@/hooks/useOperations'
-import { formatDay } from '@/lib/dateRange'
+import { formatDateTime, formatDay } from '@/lib/dateRange'
 import { hazardLabel, severityLabel } from '@/lib/severity'
 import { ALERT_TRANSITIONS, type AlertRecord } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 import { alertTitle } from './AlertCard'
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -110,6 +106,28 @@ export default function AlertDetails({
               {alert.acknowledged_at ? `${formatDateTime(alert.acknowledged_at)} by ${alert.acknowledged_by ?? 'unknown'}` : 'No'}
             </Item>
           </dl>
+          {/* The operator's next question is almost always "what has this
+              district been doing", so the answer is one click away. */}
+          <nav aria-label="This district in other modules" className="mt-3 flex flex-wrap gap-3 text-caption">
+            <Link
+              href={`/geovision/trends/?region=${encodeURIComponent(alert.region_id)}`}
+              className="inline-flex items-center gap-1 text-brand hover:underline"
+            >
+              Trends <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+            <Link
+              href={`/geovision/risk-index/?region=${encodeURIComponent(alert.region_id)}`}
+              className="inline-flex items-center gap-1 text-brand hover:underline"
+            >
+              Risk index <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+            <Link
+              href={`/geovision/reports/?region=${encodeURIComponent(alert.region_id)}&type=district`}
+              className="inline-flex items-center gap-1 text-brand hover:underline"
+            >
+              Report <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          </nav>
         </section>
 
         <section className="space-y-5">
