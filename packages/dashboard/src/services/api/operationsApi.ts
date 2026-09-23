@@ -327,6 +327,19 @@ export interface AdminUser {
   team: string | null
   is_active: boolean
   created_at: string | null
+  /** Last successful sign-in; null if the account has never signed in. */
+  last_login_at: string | null
+  /** Which flow the account signs in through. Never a credential. */
+  auth_method: 'password' | 'google'
+}
+
+export interface NewAdminUser {
+  username: string
+  email: string
+  password: string
+  full_name: string | null
+  role: string
+  team: string | null
 }
 
 export interface IngestionStatus {
@@ -474,6 +487,19 @@ export const adminApi = {
   users: async () => {
     const { data } = await apiClient.get<{ count: number; roles: string[]; users: AdminUser[] }>(
       '/auth/users'
+    )
+    return data
+  },
+
+  createUser: async (input: NewAdminUser) => {
+    const { data } = await apiClient.post<AdminUser>('/auth/users', input)
+    return data
+  },
+
+  setStatus: async (userId: string, isActive: boolean) => {
+    const { data } = await apiClient.put<AdminUser>(
+      `/auth/users/${encodeURIComponent(userId)}/status`,
+      { is_active: isActive }
     )
     return data
   },
