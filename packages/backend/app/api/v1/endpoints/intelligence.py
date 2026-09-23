@@ -34,11 +34,14 @@ from app.databases.timestampdb.models import SatelliteObservation, utcnow
 from app.db.database import get_db
 from app.db.models import User
 from app.intelligence import alerts as alert_rules
+from app.intelligence import damage as damage_engine
 from app.intelligence import baselines as baseline_engine
 from app.intelligence import hazards as hazard_engine
 from app.intelligence import orchestrator
 from app.intelligence import registry_service
 from app.intelligence.analytics_service import FEATURE_VERSION
+from app.services import built_up as built_up_service
+from app.services import flood_extent as flood_extent_service
 from app.ingestion.registry import DATASETS
 
 router = APIRouter()
@@ -229,8 +232,40 @@ async def list_hazards(
             "hazard": [b[1] for b in hazard_engine.DROUGHT_BANDS],
             "risk": [b[1] for b in hazard_engine.RISK_BANDS],
         },
+        # Module 6 classification, served rather than restated client-side.
+        # The bands and the action wording live in app/intelligence/hazards.py;
+        # a frontend that hardcoded either would drift from the engine that
+        # assigned the level.
+        "classification": _risk_classification(),
         "calculation_version": hazard_engine.HAZARD_VERSION,
         "disclaimer": DISCLAIMER,
+    }
+
+
+def _risk_classification() -> dict[str, Any]:
+    """The risk bands, their ranges and the action each implies."""
+    bands = list(hazard_engine.RISK_BANDS)  # descending by threshold
+    entries = []
+    for index, (threshold, level) in enumerate(bands):
+        upper = 100.0 if index == 0 else bands[index - 1][0] - 1
+        entries.append(
+            {
+                "level": level,
+                "min_score": threshold,
+                "max_score": upper,
+                "recommended_action": hazard_engine.RECOMMENDED_ACTIONS[level],
+            }
+        )
+    return {
+        "bands": entries,
+        "weights": hazard_engine.MULTI_HAZARD_WEIGHTS,
+        "min_components": hazard_engine.MIN_COMPONENTS,
+        "note": (
+            "Weights are a documented, configurable starting point, not a "
+            "published calibration. Missing hazards are excluded and the "
+            "remaining weights renormalised, so an unassessed hazard is never "
+            "scored as zero."
+        ),
     }
 
 
@@ -389,6 +424,320 @@ async def acknowledge_alert(
 # ---------------------------------------------------------------------------
 # Audit log (F7 admin)
 # ---------------------------------------------------------------------------
+
+
+@router.get("/flood/extent")
+async def flood_extent(
+    region_id: Optional[str] = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Module 3 — where the detected flood water is, as GeoJSON.
+
+    Distinct from `GET /hazards?hazard=flood`, which says how bad it is per
+    district. A choropleth over district boundaries cannot show a river
+    spilling across one corner of a district; these polygons can.
+
+    Geometry is already vectorised and simplified inside Earth Engine, so the
+    payload is bounded by tolerance rather than by the 10 m source resolution.
+    """
+    rows = await flood_extent_service.latest_extents(
+        db, limit=limit, region_id=region_id
+    )
+    if not rows:
+        return {
+            "status": "success",
+            "data_source": "no_data",
+            "count": 0,
+            "features": [],
+            "detail": (
+                "no flood extent has been vectorised. Extents are produced for "
+                "districts the flood engine has already flagged; run "
+                "POST /intelligence/flood/extent after a cycle that detected "
+                "flooding."
+            ),
+        }
+
+    geography = await _region_geography(db)
+    features: list[dict[str, Any]] = []
+    for row in rows:
+        for feature in ((row.geometry or {}).get("features") or []):
+            properties = dict(feature.get("properties") or {})
+            properties.update(
+                {
+                    "region_id": row.region_id,
+                    **geography.get(row.region_id, {}),
+                    "observation_date": row.observation_date.isoformat(),
+                    "severity": row.severity,
+                }
+            )
+            features.append(
+                {
+                    "type": "Feature",
+                    "geometry": feature.get("geometry"),
+                    "properties": properties,
+                }
+            )
+
+    return {
+        "status": "success",
+        "data_source": "timestampdb",
+        "count": len(features),
+        "regions": [
+            {
+                "region_id": row.region_id,
+                **geography.get(row.region_id, {}),
+                "observation_date": row.observation_date.isoformat(),
+                "severity": row.severity,
+                "water_area_km2": row.water_area_km2,
+                "new_water_area_km2": row.new_water_area_km2,
+                "polygon_count": row.polygon_count,
+            }
+            for row in rows
+        ],
+        "geojson": {"type": "FeatureCollection", "features": features},
+        "provenance": {
+            "threshold_db": rows[0].threshold_db,
+            "max_slope_degrees": rows[0].max_slope_degrees,
+            "simplify_metres": rows[0].simplify_metres,
+            "source": rows[0].source,
+            "calculation_version": rows[0].calculation_version,
+            "note": (
+                "Polygons show all standing water detected by the mask. "
+                "new_water_area_km2 is the part above the district's seasonal "
+                "baseline, which is the actual flood signal."
+            ),
+        },
+        "disclaimer": DISCLAIMER,
+    }
+
+
+@router.post("/flood/extent", status_code=202)
+async def vectorise_flood_extent(
+    reference_date: Optional[date] = Query(None),
+    window_days: int = Query(12, ge=1, le=60),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_operator),
+):
+    """Vectorise flood water for districts this cycle flagged. Operators only.
+
+    Opt-in rather than part of every cycle because vectorising is materially
+    more expensive per scene than reducing to a mean, and drawing polygons for
+    119 unflooded districts every night would spend quota to show nothing.
+    """
+    target = reference_date or await _latest_scored_date(db, "flood")
+    if target is None:
+        raise HTTPException(
+            status_code=409,
+            detail="no flood scores have been computed; run a cycle first",
+        )
+
+    rows = (
+        await db.execute(
+            select(HazardScore).where(
+                HazardScore.hazard == "flood",
+                HazardScore.reference_date == target,
+                HazardScore.level.in_(flood_extent_service.DEFAULT_SEVERITIES),
+            )
+        )
+    ).scalars().all()
+
+    if not rows:
+        return {
+            "status": "success",
+            "reference_date": target.isoformat(),
+            "regions_requested": 0,
+            "detail": "no district reached a flood severity worth vectorising",
+        }
+
+    targets = [
+        (
+            r.region_id,
+            r.level,
+            ((r.contributors or {}).get("assessment") or {}).get(
+                "new_flooded_area_km2"
+            ),
+        )
+        for r in rows
+    ]
+
+    try:
+        result = await flood_extent_service.vectorise_and_store(
+            db,
+            regions=targets,
+            window_start=target - timedelta(days=window_days),
+            window_end=target,
+        )
+    except flood_extent_service.ExtentUnavailable as exc:
+        # Earth Engine failing is a 503, not a 500: it is an upstream
+        # dependency being unavailable, and the caller may usefully retry.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    db.add(
+        AuditLog(
+            actor=user.username,
+            actor_role=user.role,
+            action="flood.extent_vectorised",
+            entity_type="flood_extent",
+            entity_id=target.isoformat(),
+            detail=result.to_json(),
+        )
+    )
+    await db.commit()
+    return {"status": "success", "reference_date": target.isoformat(), **result.to_json()}
+
+
+@router.get("/damage")
+async def building_damage(
+    reference_date: Optional[date] = Query(None),
+    province: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Module 5 — area-level building damage per district, plus the totals.
+
+    `GET /hazards?hazard=building_damage` returns the same scores in the shape
+    every hazard uses. This adds what is specific to damage: built-up and
+    damaged areas in km², damage density, and the explicit nulls for building
+    counts and affected population with the reason each is unavailable.
+
+    Nothing here is a building count. The unit of assessment is area, stated in
+    every payload, because Sentinel-1 GRD cannot support a per-building verdict.
+    """
+    target = reference_date or await _latest_scored_date(db, "building_damage")
+    if target is None:
+        return {
+            "status": "success",
+            "data_source": "no_data",
+            "reference_date": None,
+            "count": 0,
+            "regions": [],
+            "detail": (
+                "no damage assessment has been computed. It needs Sentinel-1 "
+                "passes on both sides of an event date and a stored built-up "
+                "fraction per district."
+            ),
+        }
+
+    rows = (
+        await db.execute(
+            select(HazardScore)
+            .where(
+                HazardScore.hazard == "building_damage",
+                HazardScore.reference_date == target,
+            )
+            .order_by(desc(HazardScore.score))
+        )
+    ).scalars().all()
+
+    geography = await _region_geography(db)
+    if province:
+        rows = [
+            r for r in rows
+            if geography.get(r.region_id, {}).get("province") == province
+        ]
+
+    regions: list[dict[str, Any]] = []
+    totals = {
+        "built_up_area_km2": 0.0,
+        "damaged_area_km2": 0.0,
+        "destroyed_equivalent_area_km2": 0.0,
+        "partial_damage_area_km2": 0.0,
+        "safe_area_km2": 0.0,
+    }
+    by_level: dict[str, int] = {}
+
+    for row in rows:
+        assessment = ((row.contributors or {}).get("assessment") or {})
+        by_level[row.level] = by_level.get(row.level, 0) + 1
+        for key in totals:
+            value = assessment.get(key)
+            if isinstance(value, (int, float)):
+                totals[key] += value
+        regions.append(
+            {
+                "region_id": row.region_id,
+                **geography.get(row.region_id, {}),
+                "level": row.level,
+                "damage_index": row.score,
+                "confidence": row.confidence,
+                "change_db": assessment.get("change_db"),
+                "built_up_area_km2": assessment.get("built_up_area_km2"),
+                "damaged_area_km2": assessment.get("damaged_area_km2"),
+                "damage_density": assessment.get("damage_density"),
+                "pre_event_date": assessment.get("pre_event_date"),
+                "post_event_date": assessment.get("post_event_date"),
+                "reason": row.reason,
+                "status": row.status,
+            }
+        )
+
+    return {
+        "status": "success",
+        "data_source": "timestampdb" if rows else "no_data",
+        "reference_date": target.isoformat(),
+        "count": len(regions),
+        "unit_of_assessment": "area",
+        "levels": list(damage_engine.DAMAGE_LEVELS),
+        "districts_by_level": by_level,
+        "totals": {k: round(v, 3) for k, v in totals.items()},
+        "regions": regions,
+        "building_counts": None,
+        "building_counts_unavailable_reason": (
+            "Counts of destroyed, partially damaged and safe buildings require "
+            "ingested building footprints (Google Open Buildings or Microsoft "
+            "Building Footprints). None are stored."
+        ),
+        "affected_population": None,
+        "affected_population_unavailable_reason": (
+            "No authoritative population raster (WorldPop, GHS-POP or GPWv4) is "
+            "ingested, so an affected-population estimate cannot be produced "
+            "without inventing it."
+        ),
+        "parameters": damage_engine.DEFAULT_PARAMETERS.__dict__,
+        "limitations": [
+            "Area-level index over built-up surface, not a per-building "
+            "classification.",
+            "Sentinel-1 GRD amplitude change is a weaker damage proxy than "
+            "InSAR coherence change, which requires SLC products this project "
+            "does not ingest.",
+        ],
+        "calculation_version": damage_engine.DAMAGE_VERSION,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+@router.post("/built-up/sync", status_code=202)
+async def sync_built_up_surface(
+    epoch: int = Query(built_up_service.DEFAULT_EPOCH, ge=1975, le=2020),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_operator),
+):
+    """Refresh built-up surface per district from GHSL. Operators only.
+
+    Damage assessment cannot run without this: a backscatter change over a
+    district says nothing about buildings unless the built-up area is known.
+    GHSL publishes at five-year epochs, so this is run when a new epoch lands,
+    not on the ingestion cadence.
+    """
+    try:
+        result = await built_up_service.sync_built_up(db, epoch=epoch)
+    except built_up_service.BuiltUpUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    db.add(
+        AuditLog(
+            actor=user.username,
+            actor_role=user.role,
+            action="built_up.sync",
+            entity_type="region_geometry_stats",
+            entity_id=str(epoch),
+            detail=result.to_json(),
+        )
+    )
+    await db.commit()
+    return {"status": "success", **result.to_json()}
 
 
 @router.get("/audit-logs")

@@ -49,6 +49,7 @@ export default function TehsilMap() {
   const regions = useLatestRegions()
   const flood = useHazards('flood')
   const heat = useHazards('heat_stress')
+  const damage = useHazards('building_damage')
   const risk = useHazards('multi_hazard')
 
   // null until the user picks one; until then the map shows the first layer
@@ -65,9 +66,10 @@ export default function TehsilMap() {
       ndviBands: regions.data?.classification?.ndvi,
       flood: byRegion<HazardRegion>(flood.data?.regions),
       heat: byRegion<HazardRegion>(heat.data?.regions),
+      damage: byRegion<HazardRegion>(damage.data?.regions),
       risk: byRegion<HazardRegion>(risk.data?.regions),
     }),
-    [drought.data, regions.data, flood.data, heat.data, risk.data]
+    [drought.data, regions.data, flood.data, heat.data, damage.data, risk.data]
   )
 
   // A source that failed marks its layers unavailable with the real error.
@@ -77,6 +79,7 @@ export default function TehsilMap() {
     if (regions.isError) failures.ndvi = failures.lst = failures.rain = apiErrorMessage(regions.error)
     if (flood.isError) failures.flood = apiErrorMessage(flood.error)
     if (heat.isError) failures.heat = apiErrorMessage(heat.error)
+    if (damage.isError) failures.damage = apiErrorMessage(damage.error)
     if (risk.isError) failures.risk = apiErrorMessage(risk.error)
     return Object.fromEntries(
       HAZARD_LAYERS.map(({ key }) => {
@@ -90,7 +93,7 @@ export default function TehsilMap() {
         ]
       })
     ) as Record<HazardLayerKey, LayerView>
-  }, [data, drought, regions, flood, heat, risk])
+  }, [data, drought, regions, flood, heat, damage, risk])
 
   // Wait for the drought scores before choosing, so the map does not jump
   // from NDVI to Drought once they arrive.
