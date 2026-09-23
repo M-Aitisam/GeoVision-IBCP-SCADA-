@@ -1,0 +1,311 @@
+// packages/dashboard/src/app/admin/admin.test.tsx
+//
+// F7 contract tests. Two things matter more than markup here:
+//
+//   1. an unauthorised user must not be shown admin content, and
+//   2. an unavailable metric must not be rendered as a number.
+//
+// Both are properties an admin panel gets wrong quietly.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { ThemeProvider } from '@/context/ThemeContext'
+import { ToastProvider } from '@/components/ui/Toast'
+import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
+import { adminApi, type AuditLogResponse, type ModelInfo } from '@/services/api/operationsApi'
+import { countByRole, filterUsers } from '@/lib/adminUsers'
+import type { AdminUser } from '@/services/api/operationsApi'
+import AuditLogsPage from './audit-logs/page'
+import ModelPerformancePage from './model-performance/page'
+
+// AuthContext reads /auth/me through the shared axios client; the role is the
+// only part these tests care about, so it is stubbed at the context boundary.
+const authState = { user: { role: 'admin', username: 'root', id: 'u1' }, isAuthenticated: true, loading: false }
+vi.mock('@/context/AuthContext', () => ({
+  useAuth: () => authState,
+}))
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/admin/audit-logs',
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+
+function wrap(ui: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  // AppShell renders the theme toggle, so a page-level test needs the theme
+  // provider as well as the query client and toasts.
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider>
+        <ToastProvider>{ui}</ToastProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  )
+}
+
+afterEach(() => {
+  authState.user = { role: 'admin', username: 'root', id: 'u1' }
+  vi.restoreAllMocks()
+})
+
+// ---------------------------------------------------------------------------
+// Authorisation
+// ---------------------------------------------------------------------------
+
+describe('admin navigation visibility', () => {
+  const names = (role: string | null | undefined) =>
+    visibleSections(role).flatMap((s) => s.items.map((i) => i.name))
+
+  it('shows the admin-only sections to an admin', () => {
+    expect(names('admin')).toContain('Users')
+    expect(names('admin')).toContain('Audit logs')
+  })
+
+  it('hides accounts and the audit log from an operator', () => {
+    // An operator runs pipelines; reading colleagues' actions is a separate
+    // privilege, and the backend enforces it with require_admin.
+    expect(names('operator')).not.toContain('Users')
+    expect(names('operator')).not.toContain('Audit logs')
+    expect(names('operator')).toContain('Data quality')
+  })
+
+  it.each([null, undefined, 'user', 'viewer'])('hides every admin entry from %p', (role) => {
+    const visible = names(role as string | null | undefined)
+    for (const item of ADMIN_ITEMS) {
+      expect(visible).not.toContain(item.name)
+    }
+  })
+
+  it('gives every admin entry a route under /admin', () => {
+    expect(ADMIN_ITEMS.every((i) => i.href.startsWith('/admin'))).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Users: filtering (the CSV export and the table read from this)
+// ---------------------------------------------------------------------------
+
+const USERS: AdminUser[] = [
+  { id: '1', username: 'ayesha', full_name: 'Ayesha Khan', email: 'a@ndma.gov.pk', role: 'admin', team: 'NDMA', is_active: true, created_at: '2026-01-01T00:00:00Z' },
+  { id: '2', username: 'bilal', full_name: 'Bilal Ahmed', email: 'b@pdma.gov.pk', role: 'operator', team: 'PDMA Sindh', is_active: true, created_at: '2026-02-01T00:00:00Z' },
+  { id: '3', username: 'chand', full_name: null, email: 'c@example.org', role: 'user', team: null, is_active: false, created_at: '2026-03-01T00:00:00Z' },
+]
+
+describe('filterUsers', () => {
+  const none = { search: '', role: '', status: '' }
+
+  it('returns everything with no filters', () => {
+    expect(filterUsers(USERS, none)).toHaveLength(3)
+  })
+
+  it('matches on username, name, email and team', () => {
+    expect(filterUsers(USERS, { ...none, search: 'ayesha' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, search: 'Bilal Ahmed' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, search: 'pdma.gov' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, search: 'PDMA Sindh' })).toHaveLength(1)
+  })
+
+  it('is case insensitive', () => {
+    expect(filterUsers(USERS, { ...none, search: 'AYESHA' })).toHaveLength(1)
+  })
+
+  it('does not crash on accounts with a null name or team', () => {
+    expect(filterUsers(USERS, { ...none, search: 'chand' })).toHaveLength(1)
+  })
+
+  it('filters by role and by status', () => {
+    expect(filterUsers(USERS, { ...none, role: 'operator' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, status: 'inactive' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, status: 'active' })).toHaveLength(2)
+  })
+
+  it('combines filters conjunctively', () => {
+    expect(filterUsers(USERS, { search: 'a', role: 'admin', status: 'active' })).toHaveLength(1)
+    expect(filterUsers(USERS, { search: 'a', role: 'admin', status: 'inactive' })).toHaveLength(0)
+  })
+})
+
+describe('countByRole', () => {
+  it('counts each role present and omits roles with none', () => {
+    expect(countByRole(USERS)).toEqual({ admin: 1, operator: 1, user: 1 })
+    expect(countByRole([])).toEqual({})
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Model performance: never present a target as an achieved result
+// ---------------------------------------------------------------------------
+
+function modelInfo(overrides: Partial<NonNullable<ModelInfo['model']>> = {}): ModelInfo {
+  return {
+    status: 'ok',
+    model: {
+      version: 'v1',
+      trained_at: '2026-09-01T00:00:00Z',
+      f1_score: 0.812,
+      r2_score: 0.744,
+      rmse: 0.51,
+      meets_target: true,
+      lead_time_weeks: 2,
+      features: ['ndvi_t1', 'spi_30d'],
+      classes: ['Normal', 'Watch', 'Moderate', 'Severe', 'Extreme'],
+      registered_in_db: false,
+      confusion_matrix: [[3, 1], [0, 4]],
+      n_test: 120,
+      metrics_not_computed: ['accuracy', 'precision', 'recall', 'mae'],
+      registered: null,
+      ...overrides,
+    },
+  }
+}
+
+describe('ModelPerformancePage', () => {
+  it('says no evaluation data when no model is trained', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue({
+      status: 'not_implemented',
+      detail: 'no trained model at .../drought_xgboost_v1.pkl',
+      model: null,
+    })
+    wrap(<ModelPerformancePage />)
+
+    expect(await screen.findByText('No evaluation data available.')).toBeInTheDocument()
+    // The proposal's target numbers must not appear as if achieved.
+    expect(screen.queryByText('0.70')).not.toBeInTheDocument()
+  })
+
+  it('shows the real metrics when a model exists', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(modelInfo())
+    wrap(<ModelPerformancePage />)
+
+    expect(await screen.findByText('0.81')).toBeInTheDocument()
+    expect(screen.getByText('120')).toBeInTheDocument()
+    expect(screen.getByText('Met')).toBeInTheDocument()
+  })
+
+  it('names the metrics the training script does not compute', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(modelInfo())
+    wrap(<ModelPerformancePage />)
+
+    expect(
+      await screen.findByText(/accuracy, precision, recall, mae/i)
+    ).toBeInTheDocument()
+  })
+
+  it('reports an unmet target as unmet', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(
+      modelInfo({ meets_target: false, f1_score: 0.41 })
+    )
+    wrap(<ModelPerformancePage />)
+    expect(await screen.findByText('Not met')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit logs
+// ---------------------------------------------------------------------------
+
+function auditResponse(overrides: Partial<AuditLogResponse> = {}): AuditLogResponse {
+  return {
+    status: 'success',
+    count: 2,
+    total: 2,
+    limit: 100,
+    offset: 0,
+    actions: ['alert.acknowledge', 'user.role_change'],
+    actors: ['ayesha', 'bilal'],
+    entries: [
+      {
+        id: 2,
+        occurred_at: '2026-09-23T09:15:00Z',
+        actor: 'ayesha',
+        actor_role: 'admin',
+        action: 'user.role_change',
+        entity_type: 'user',
+        entity_id: 'u3',
+        outcome: 'success',
+        detail: { from_role: 'user', to_role: 'operator' },
+      },
+      {
+        id: 1,
+        occurred_at: '2026-09-23T08:00:00Z',
+        actor: 'bilal',
+        actor_role: 'operator',
+        action: 'alert.acknowledge',
+        entity_type: 'alert',
+        entity_id: 'GV-DROUGHT-20260923-abc123',
+        outcome: 'success',
+        detail: null,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe('AuditLogsPage', () => {
+  // Action names also appear in the filter dropdown, so every table assertion
+  // is scoped to the table rather than the whole page.
+  const table = () => within(screen.getByRole('table'))
+
+  it('renders the recorded entries with actor, action and resource', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+    await screen.findByRole('table')
+
+    expect(table().getByText('user.role_change')).toBeInTheDocument()
+    expect(table().getByText('alert.acknowledge')).toBeInTheDocument()
+    expect(table().getByText('GV-DROUGHT-20260923-abc123')).toBeInTheDocument()
+    expect(table().getByText('ayesha')).toBeInTheDocument()
+  })
+
+  it('renders an open detail dict generically rather than assuming its shape', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+    await screen.findByRole('table')
+
+    expect(table().getByText('from_role')).toBeInTheDocument()
+    expect(table().getByText('to_role')).toBeInTheDocument()
+    // The value, rendered generically from the dict rather than a known shape.
+    expect(table().getAllByText('operator').length).toBeGreaterThan(0)
+  })
+
+  it('passes the chosen filters to the server rather than filtering a page', async () => {
+    const spy = vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+    await screen.findByRole('table')
+
+    await userEvent.selectOptions(screen.getByLabelText('Actor'), 'ayesha')
+
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ actor: 'ayesha', offset: 0 }))
+    )
+  })
+
+  it('states the empty case instead of showing a blank table', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(
+      auditResponse({ count: 0, total: 0, entries: [] })
+    )
+    wrap(<AuditLogsPage />)
+    expect(await screen.findByText('No entries match these filters.')).toBeInTheDocument()
+  })
+
+  it('surfaces a failure with a retry rather than an empty log', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockRejectedValue(new Error('boom'))
+    wrap(<AuditLogsPage />)
+    expect(await screen.findByText('Unable to load the audit log.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
+  it('blocks a non-admin, because the log names who did what', async () => {
+    authState.user = { role: 'operator', username: 'bilal', id: 'u2' }
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+
+    expect(await screen.findByText('Access restricted')).toBeInTheDocument()
+    expect(screen.queryByText('user.role_change')).not.toBeInTheDocument()
+  })
+})

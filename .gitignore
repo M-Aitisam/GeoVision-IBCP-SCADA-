@@ -78,3 +78,5 @@ packages/dashboard/out/
 
 # GitHub Pages
 .github/pages/
+
+.gee/
