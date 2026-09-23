@@ -165,6 +165,10 @@ export const HAZARD_LABELS: Record<string, string> = {
   heat_stress: 'Heat stress',
   crop_stress: 'Crop stress',
   multi_hazard: 'Multi-hazard risk',
+  // §9.7 ML-predicted escalation. A separate hazard key, not a flag on drought,
+  // because a district can be Moderate now and predicted Severe in two weeks —
+  // two alerts an operator needs to tell apart at a glance.
+  drought_forecast: 'Drought forecast',
 }
 
 export function hazardLabel(hazard: string | null | undefined): string {

@@ -23,6 +23,7 @@ from app.core.security import (
     get_password_hash,
     verify_password,
 )
+from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
 from app.db.models import ExchangeCode, OAuthState, User
 
@@ -214,13 +215,34 @@ async def assign_role(
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    """Set a user's role and team. Administrators only."""
+    """Set a user's role and team. Administrators only. Audited."""
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
 
+    previous_role, previous_team = user.role, user.team
     user.role = payload.role
     user.team = payload.team
+
+    # Granting or removing a privilege is the action an audit trail exists for.
+    # It was the only privileged mutation in the API that recorded nothing, which
+    # made the audit log actively misleading about user administration.
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.role_change",
+            entity_type="user",
+            entity_id=user_id,
+            detail={
+                "username": user.username,
+                "from_role": previous_role,
+                "to_role": payload.role,
+                "from_team": previous_team,
+                "to_team": payload.team,
+            },
+        )
+    )
     await db.commit()
     await db.refresh(user)
     return _public_user(user)

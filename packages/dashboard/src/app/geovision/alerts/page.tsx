@@ -6,8 +6,15 @@
 // Feed of alerts raised by the backend alert engine (GET /intelligence/alerts),
 // with the filters that endpoint supports, "load more" via its `limit`
 // parameter (max 500), acknowledgement, lifecycle transitions and history.
+//
+// Filters seed from the query string (?severity=, ?hazard=, ?status=) so another
+// screen can link here already narrowed — the risk index links in by hazard, and
+// a link pasted into a handover note reopens the same view. Only the initial
+// state is read: after that the selects own it, so changing a filter does not
+// fight the URL.
 import { BellRing } from 'lucide-react'
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
@@ -31,7 +38,14 @@ const MAX = 500 // backend limit ceiling
 
 function AlertCenter() {
   const { user } = useAuth()
-  const [filters, setFilters] = useState<AlertFilterState>(DEFAULT_ALERT_FILTERS)
+  const params = useSearchParams()
+  const [filters, setFilters] = useState<AlertFilterState>(() => ({
+    status: params.get('status') ?? DEFAULT_ALERT_FILTERS.status,
+    // Upper-cased because the engine's vocabulary is upper-case and a link
+    // written as ?severity=critical should still work.
+    severity: (params.get('severity') ?? '').toUpperCase(),
+    hazard: params.get('hazard') ?? '',
+  }))
   const [limit, setLimit] = useState(PAGE)
   const [openAlert, setOpenAlert] = useState<AlertRecord | null>(null)
   const operator = canOperate(user?.role)
@@ -162,7 +176,10 @@ function AlertCenter() {
 export default function AlertsPage() {
   return (
     <ProtectedRoute>
-      <AlertCenter />
+      {/* useSearchParams needs a Suspense boundary in a static export. */}
+      <Suspense fallback={null}>
+        <AlertCenter />
+      </Suspense>
     </ProtectedRoute>
   )
 }
