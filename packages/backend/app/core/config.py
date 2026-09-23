@@ -1,37 +1,80 @@
 # packages/backend/app/core/config.py
-from pydantic import field_validator
-from pydantic_settings import BaseSettings
+import warnings
 from typing import Optional
 
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Placeholder shipped in .env.example. Refused outright when ENVIRONMENT is
+# "production" so a deployment cannot inherit a publicly known signing key.
+INSECURE_DEFAULT_SECRET = "your-secret-key-change-in-production-12345"
+
+
 class Settings(BaseSettings):
-    # Database (async driver — SQLAlchemy's asyncio engine requires postgresql+asyncpg://).
-    # Providers (Vercel Postgres, Supabase, Neon, ...) hand out plain postgresql:// /
-    # postgres:// URLs, so that scheme is normalized to +asyncpg below.
+    ENVIRONMENT: str = "development"
+
+    # Database (async driver — SQLAlchemy's asyncio engine requires
+    # postgresql+asyncpg://). Providers (Vercel Postgres, Supabase, Neon, ...)
+    # hand out plain postgresql:// / postgres:// URLs, normalised below.
     DATABASE_URL: str = "postgresql+asyncpg://user:password@localhost:5432/ibcp_scada"
 
     @field_validator("DATABASE_URL")
     @classmethod
     def _use_asyncpg_driver(cls, v: str) -> str:
+        for prefix in ("postgresql+asyncpg://", "postgresql+psycopg://"):
+            if v.startswith(prefix):
+                return v
         if v.startswith("postgres://"):
-            return "postgresql+asyncpg://" + v[len("postgres://"):]
+            v = "postgresql://" + v[len("postgres://") :]
         if v.startswith("postgresql://"):
-            return "postgresql+asyncpg://" + v[len("postgresql://"):]
+            v = "postgresql+asyncpg://" + v[len("postgresql://") :]
+        # asyncpg rejects libpq-style query params that providers often append.
+        if "?" in v and "sslmode=" in v:
+            base, _, query = v.partition("?")
+            kept = [
+                p for p in query.split("&") if not p.startswith(("sslmode=", "channel_binding="))
+            ]
+            v = f"{base}?{'&'.join(kept)}" if kept else base
         return v
-    
-    # Redis
+
     REDIS_URL: str = "redis://localhost:6379"
-    
-    # MQTT
+
     MQTT_BROKER: str = "localhost"
     MQTT_PORT: int = 1883
-    
+
     # JWT
-    SECRET_KEY: str = "your-secret-key-change-in-production-12345"
+    SECRET_KEY: str = INSECURE_DEFAULT_SECRET
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    
+
+    # CORS. Comma-separated exact origins, plus an optional regex for preview
+    # deployments (Starlette matches allow_origins literally, never as globs).
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    CORS_ORIGIN_REGEX: Optional[str] = r"^https://[a-z0-9-]+\.vercel\.app$"
+
+    ENABLE_DOCS: bool = True
+
     # GEE
     GEE_PROJECT: Optional[str] = None
+
+    # Ingestion control.
+    #
+    # The API never runs ingestion in-process: the backend deploys as a Vercel
+    # serverless function with a seconds-long execution budget, and a backfill
+    # runs for hours. Triggering instead dispatches the GitHub Actions workflow
+    # that already owns the nightly schedule, so there is one execution path
+    # rather than two that can disagree.
+    #
+    # Unset is a valid state: the trigger endpoints then report that remote
+    # dispatch is not configured and hand back the CLI command, which is more
+    # useful than a generic 500.
+    GITHUB_REPOSITORY: Optional[str] = None  # "owner/repo"
+    GITHUB_DISPATCH_TOKEN: Optional[str] = None  # PAT with `actions: write`
+    GITHUB_WORKFLOW_FILE: str = "gee-daily-ingestion.yml"
+    GITHUB_WORKFLOW_REF: str = "main"
+    # Same dispatch mechanism, separate workflow: retraining the drought model
+    # is CPU/IO-bound and takes minutes, well outside a Vercel function budget.
+    ML_TRAINING_WORKFLOW_FILE: str = "ml-training.yml"
 
     # Google OAuth
     GOOGLE_CLIENT_ID: Optional[str] = None
@@ -39,8 +82,146 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
+    # ---------------------------------------------------------------
+    # Section 9.7 — alert notification delivery
+    # ---------------------------------------------------------------
+    #
+    # Every value here is optional, and unset is a supported state: the alert
+    # engine still raises, stores and displays alerts, and the delivery stage
+    # records each unconfigured channel as skipped with the reason. A missing
+    # key must never look like a successful send.
+    #
+    # Email: SendGrid's v3 Mail Send API over httpx, which is already a
+    # dependency. The official SDK would add one for a single POST.
+    SENDGRID_API_KEY: Optional[str] = None
+    # SendGrid rejects a send whose From address is not a verified sender, so
+    # this has no safe default to guess.
+    SENDGRID_FROM_EMAIL: Optional[str] = None
+    SENDGRID_FROM_NAME: str = "GeoVision AI"
+
+    # Push: Firebase Cloud Messaging HTTP v1. Needs the Firebase project id and
+    # a service-account key with the cloudmessaging scope; the access token is
+    # minted with google-auth, already a dependency for Earth Engine.
+    #
+    # The legacy FCM server key is deliberately not supported: Google shut that
+    # endpoint down in 2024, so accepting one would be accepting a credential
+    # that cannot work.
+    FCM_PROJECT_ID: Optional[str] = None
+    # Raw service-account JSON, a path to the .json file, or base64 of either
+    # (CI secret stores mangle embedded newlines). Same three shapes the GEE
+    # loader accepts, for one convention across the project.
+    FCM_CREDENTIALS: Optional[str] = None
+
+    # A failed delivery is retried in place on later cycles up to this many
+    # attempts, then left alone. Without a ceiling, one permanently bad address
+    # is retried every night forever.
+    NOTIFICATION_MAX_ATTEMPTS: int = 3
+    # Alerts older than this are never notified, so a backfill or a long
+    # outage cannot flood recipients with history the moment delivery is
+    # configured.
+    NOTIFICATION_MAX_AGE_DAYS: int = 3
+
+    @field_validator("SENDGRID_FROM_EMAIL")
+    @classmethod
+    def _sender_looks_like_an_address(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        v = v.strip()
+        if "@" not in v or v.startswith("@") or v.endswith("@"):
+            raise ValueError(
+                "SENDGRID_FROM_EMAIL must be a verified sender address, "
+                f"not {v!r}"
+            )
+        return v
+
+    @field_validator("NOTIFICATION_MAX_ATTEMPTS", "NOTIFICATION_MAX_AGE_DAYS")
+    @classmethod
+    def _positive_notification_bounds(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("notification bounds must be at least 1")
+        return v
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.SENDGRID_API_KEY and self.SENDGRID_FROM_EMAIL)
+
+    @property
+    def push_configured(self) -> bool:
+        return bool(self.FCM_PROJECT_ID and self.FCM_CREDENTIALS)
+
+    # Module 9.2 — drought index. See docs/module-9.2-drought-index.md.
+    #
+    # LST anomaly (°C, departure from the district's monthly climatology) that
+    # maps to a scaled score of 100 (min) and 0 (max). ±5 °C spans roughly the
+    # central 90% of stored anomalies (p5 −5.3, p95 +5.0), measured against
+    # the live gv_metric_baselines; see docs/module-9.2-existing-schema.md.
+    DROUGHT_LST_ANOMALY_MIN_C: float = -5.0
+    DROUGHT_LST_ANOMALY_MAX_C: float = 5.0
+    # SPI accumulation window and the minimum number of prior years with a
+    # complete window before a gamma fit is attempted. WMO guidance is 30+
+    # years; the ingestion record starts at GEE_HISTORICAL_START (2016), which
+    # caps the reference at ~10, so 10 is the honest floor for this archive.
+    DROUGHT_SPI_WINDOW_DAYS: int = 30
+    DROUGHT_SPI_MIN_YEARS: int = 10
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @field_validator("ALGORITHM")
+    @classmethod
+    def _supported_algorithm(cls, v: str) -> str:
+        # "none" would make every token trivially forgeable.
+        if v not in {"HS256", "HS384", "HS512"}:
+            raise ValueError(f"unsupported JWT algorithm: {v}")
+        return v
+
+    @field_validator("ACCESS_TOKEN_EXPIRE_MINUTES")
+    @classmethod
+    def _positive_expiry(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive")
+        return v
+
+    @model_validator(mode="after")
+    def _drought_bounds_are_valid(self) -> "Settings":
+        if self.DROUGHT_LST_ANOMALY_MIN_C >= self.DROUGHT_LST_ANOMALY_MAX_C:
+            raise ValueError(
+                "DROUGHT_LST_ANOMALY_MIN_C must be below DROUGHT_LST_ANOMALY_MAX_C"
+            )
+        if self.DROUGHT_SPI_WINDOW_DAYS <= 0 or self.DROUGHT_SPI_MIN_YEARS < 2:
+            raise ValueError(
+                "DROUGHT_SPI_WINDOW_DAYS must be positive and DROUGHT_SPI_MIN_YEARS >= 2"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _secret_key_is_safe(self) -> "Settings":
+        is_production = self.ENVIRONMENT.lower() in {"production", "prod"}
+        if self.SECRET_KEY == INSECURE_DEFAULT_SECRET or len(self.SECRET_KEY) < 32:
+            if is_production:
+                raise ValueError(
+                    "SECRET_KEY must be set to a strong random value (32+ chars) "
+                    "in production. Generate one with: "
+                    "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+                )
+            warnings.warn(
+                "SECRET_KEY is the insecure default or too short. Fine for local "
+                "development; must be replaced before deploying.",
+                stacklevel=2,
+            )
+        return self
+
+    @property
+    def cors_origins(self) -> list[str]:
+        origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",")]
+        return [o for o in origins if o]
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() in {"production", "prod"}
+
 
 settings = Settings()
