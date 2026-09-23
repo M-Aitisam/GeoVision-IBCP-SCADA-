@@ -111,8 +111,15 @@ it and names what is required — that is the whole reason this file exists.
 * **Expected request:** `{ username, email, full_name, role, team, password? }`.
 * **Expected response:** the same public projection as `GET /auth/users`.
 * **Authentication:** admin.
-* **Current status:** **Gap.** `POST /auth/register` is public self-signup and
-  always creates a `user`. There is no admin-side create. `/admin/users` says so.
+* **Current status:** **Closed (2026-09-23).** Implemented in
+  `app/api/v1/endpoints/auth.py` as `create_user`. `CreateUserRequest` extends
+  the self-signup model and additionally accepts `role` and `team`, which is
+  safe only because `require_admin` has already proven the caller;
+  `POST /auth/register` still ignores both. The password is hashed with the
+  same `get_password_hash` the register endpoint uses, never stored or echoed
+  in plaintext, and the creation writes a `user.created` row to
+  `gv_audit_logs`. Driven from `/admin/users` → "New account".
+  Tests: `tests/test_admin_user_admin.py`.
 * **Not covered by the bootstrap script.**
   `packages/backend/scripts/create_admin.py` exists to solve a different
   problem — the *first* administrator, which the API cannot produce because the
@@ -130,9 +137,17 @@ it and names what is required — that is the whole reason this file exists.
   account and with it the audit trail's references to them.
 * **Expected request:** `{ is_active: boolean, reason?: string }`.
 * **Authentication:** admin. Should write `gv_audit_logs`.
-* **Current status:** **Gap.** `users.is_active` exists and is *returned* by
-  `GET /auth/users`, so the column is readable but not writable over the API.
-  `/admin/users` shows the status and offers no control.
+* **Current status:** **Closed (2026-09-23).** Implemented as `set_user_status`
+  and audited as `user.status_change`. `reason` was not implemented: nothing
+  would read it, and an unread free-text field invites the explanation to go
+  there instead of anywhere it is seen.
+
+  Two refusals, both 400, because neither is recoverable through an API whose
+  every route back in is `require_admin`: an administrator cannot disable their
+  own account, and the last active administrator cannot be disabled at all.
+  Disabling takes effect immediately rather than at the next sign-in, because
+  `get_current_user` re-reads the row on every request.
+  Driven from `/admin/users` → "Disable" / "Enable".
 
 ### Last sign-in time
 
@@ -141,8 +156,17 @@ it and names what is required — that is the whole reason this file exists.
   `POST /auth/token` and the Google OAuth callback, and returned by
   `GET /auth/users`.
 * **Purpose:** Identify dormant accounts.
-* **Current status:** **Gap.** The `users` table has `created_at` only. The user
-  table shows "Created" and does not pretend to show last activity.
+* **Current status:** **Closed (2026-09-23).** `users.last_login_at`, added by
+  migration `0010_user_last_login` (additive, nullable, reversible). Written by
+  `_record_login` from the only two paths that mint a token —
+  `POST /auth/token` and `POST /auth/google/exchange` — and only after the
+  credentials have been accepted, so a failed attempt never moves it. Returned
+  by `GET /auth/users` and shown as "Last sign-in", with "Never" for an account
+  that has not signed in.
+
+  **This migration must be applied before the code is deployed.** The column is
+  part of the `users` model, so `SELECT` includes it and every authentication
+  query fails against a database that does not have it. `alembic upgrade head`.
 
 ### Per-class precision and recall for the model
 

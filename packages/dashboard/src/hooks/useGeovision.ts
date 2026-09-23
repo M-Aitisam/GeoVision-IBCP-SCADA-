@@ -212,6 +212,28 @@ export function useRefreshAll() {
  * one request serving the map, the ranking and the counts, instead of three
  * that could disagree about which cycle they describe.
  */
+/**
+ * Module 3 — vectorised flood extent polygons.
+ *
+ * Separate from useHazards('flood'), which gives per-district severity: this
+ * is the geometry of where the water is, and a district is either in the
+ * result or it has not been vectorised.
+ */
+export function useFloodExtent() {
+  return useQuery({
+    queryKey: [ROOT, 'intel', 'flood-extent'],
+    queryFn: () => intelligenceApi.floodExtent(),
+  })
+}
+
+/** Module 5 — area-level damage totals and per-district rows. */
+export function useDamage() {
+  return useQuery({
+    queryKey: [ROOT, 'intel', 'damage'],
+    queryFn: () => intelligenceApi.damage(),
+  })
+}
+
 export function useHazards(hazard: HazardKey = 'multi_hazard') {
   const poll = usePollInterval()
   return useQuery({
