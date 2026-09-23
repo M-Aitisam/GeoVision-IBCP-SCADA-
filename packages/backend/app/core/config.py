@@ -82,6 +82,73 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # ---------------------------------------------------------------
+    # Section 9.7 — alert notification delivery
+    # ---------------------------------------------------------------
+    #
+    # Every value here is optional, and unset is a supported state: the alert
+    # engine still raises, stores and displays alerts, and the delivery stage
+    # records each unconfigured channel as skipped with the reason. A missing
+    # key must never look like a successful send.
+    #
+    # Email: SendGrid's v3 Mail Send API over httpx, which is already a
+    # dependency. The official SDK would add one for a single POST.
+    SENDGRID_API_KEY: Optional[str] = None
+    # SendGrid rejects a send whose From address is not a verified sender, so
+    # this has no safe default to guess.
+    SENDGRID_FROM_EMAIL: Optional[str] = None
+    SENDGRID_FROM_NAME: str = "GeoVision AI"
+
+    # Push: Firebase Cloud Messaging HTTP v1. Needs the Firebase project id and
+    # a service-account key with the cloudmessaging scope; the access token is
+    # minted with google-auth, already a dependency for Earth Engine.
+    #
+    # The legacy FCM server key is deliberately not supported: Google shut that
+    # endpoint down in 2024, so accepting one would be accepting a credential
+    # that cannot work.
+    FCM_PROJECT_ID: Optional[str] = None
+    # Raw service-account JSON, a path to the .json file, or base64 of either
+    # (CI secret stores mangle embedded newlines). Same three shapes the GEE
+    # loader accepts, for one convention across the project.
+    FCM_CREDENTIALS: Optional[str] = None
+
+    # A failed delivery is retried in place on later cycles up to this many
+    # attempts, then left alone. Without a ceiling, one permanently bad address
+    # is retried every night forever.
+    NOTIFICATION_MAX_ATTEMPTS: int = 3
+    # Alerts older than this are never notified, so a backfill or a long
+    # outage cannot flood recipients with history the moment delivery is
+    # configured.
+    NOTIFICATION_MAX_AGE_DAYS: int = 3
+
+    @field_validator("SENDGRID_FROM_EMAIL")
+    @classmethod
+    def _sender_looks_like_an_address(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        v = v.strip()
+        if "@" not in v or v.startswith("@") or v.endswith("@"):
+            raise ValueError(
+                "SENDGRID_FROM_EMAIL must be a verified sender address, "
+                f"not {v!r}"
+            )
+        return v
+
+    @field_validator("NOTIFICATION_MAX_ATTEMPTS", "NOTIFICATION_MAX_AGE_DAYS")
+    @classmethod
+    def _positive_notification_bounds(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("notification bounds must be at least 1")
+        return v
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.SENDGRID_API_KEY and self.SENDGRID_FROM_EMAIL)
+
+    @property
+    def push_configured(self) -> bool:
+        return bool(self.FCM_PROJECT_ID and self.FCM_CREDENTIALS)
+
     # Module 9.2 — drought index. See docs/module-9.2-drought-index.md.
     #
     # LST anomaly (°C, departure from the district's monthly climatology) that

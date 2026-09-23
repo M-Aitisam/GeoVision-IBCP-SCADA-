@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Optional
 
+from app.intelligence import flood as flood_engine
 from app.intelligence.hazards import (
     HAZARD_CROP,
     HAZARD_DROUGHT,
@@ -38,6 +39,7 @@ from app.intelligence.hazards import (
     HazardResult,
     LEVEL_EXTREME,
     LEVEL_MODERATE,
+    LEVEL_NORMAL,
     LEVEL_SEVERE,
     LEVEL_WATCH,
     RISK_CRITICAL,
@@ -77,6 +79,41 @@ LEVEL_TO_SEVERITY: dict[str, str] = {
     RISK_CRITICAL: SEVERITY_CRITICAL,
 }
 
+# Flood has its own five-band vocabulary (`intelligence/flood.py`):
+# NONE < MINOR < MODERATE < MAJOR < SEVERE. Two of those bands — MINOR and
+# MAJOR — do not exist in the single-hazard scale, so a shared table left them
+# unmapped, and an unmapped level is read as "below the alerting floor". The
+# effect was that a MAJOR flood, the second-worst band there is, raised no alert
+# at all and closed any alert already open as "returned to normal".
+#
+# A separate table rather than new entries in the shared one, because the two
+# vocabularies disagree about what SEVERE means: it is the top flood band
+# (CRITICAL) but only the second-worst drought band (WARNING, with EXTREME above
+# it). Merging them would have to pick one, and would silently change every
+# drought, heat and crop alert's severity.
+FLOOD_LEVEL_TO_SEVERITY: dict[str, str] = {
+    flood_engine.MINOR: SEVERITY_WATCH,
+    flood_engine.MODERATE: SEVERITY_ADVISORY,
+    flood_engine.MAJOR: SEVERITY_WARNING,
+    flood_engine.SEVERE: SEVERITY_CRITICAL,
+}
+
+# ML forecast alerts are a distinct hazard key, not drought with a flag. They
+# have to dedupe separately: a district can be MODERATE now and predicted SEVERE
+# in two weeks, and those are two situations an operator needs to see at once.
+# Sharing the drought key would make each overwrite the other every cycle.
+HAZARD_DROUGHT_FORECAST = "drought_forecast"
+
+# Ordering of the single-hazard levels, for deciding whether a forecast is an
+# escalation over the present.
+LEVEL_RANK: dict[str, int] = {
+    LEVEL_NORMAL: 0,
+    LEVEL_WATCH: 1,
+    LEVEL_MODERATE: 2,
+    LEVEL_SEVERE: 3,
+    LEVEL_EXTREME: 4,
+}
+
 # Cycles a level must hold before it alerts. Flood is 1 because flood onset is
 # genuinely sudden and waiting a second cycle could mean waiting a day too
 # long; the slow-onset hazards can afford confirmation.
@@ -86,6 +123,10 @@ PERSISTENCE_REQUIRED: dict[str, int] = {
     HAZARD_HEAT: 2,
     HAZARD_FLOOD: 1,
     HAZARD_MULTI: 2,
+    # A forecast's whole value is lead time. Holding a two-week-ahead warning
+    # back for a confirmation cycle spends a day of the warning to buy
+    # confidence the confidence floor below already buys more cheaply.
+    HAZARD_DROUGHT_FORECAST: 1,
 }
 
 # Score must fall this far BELOW the band boundary before an alert steps down.
@@ -160,7 +201,15 @@ def build_alert_id(hazard: str, region_id: str, first_detected: date) -> str:
     return f"GV-{hazard.upper().replace('_', '')}-{first_detected:%Y%m%d}-{digest}"
 
 
-def severity_for(level: str) -> Optional[str]:
+def severity_for(level: str, hazard: Optional[str] = None) -> Optional[str]:
+    """Alert severity for a hazard level, or None when the level does not alert.
+
+    `hazard` selects the vocabulary. Only flood needs its own; every other
+    hazard speaks the single-hazard or risk scale and reads the shared table, so
+    omitting the argument keeps the original behaviour exactly.
+    """
+    if hazard == HAZARD_FLOOD:
+        return FLOOD_LEVEL_TO_SEVERITY.get(level)
     return LEVEL_TO_SEVERITY.get(level)
 
 
@@ -188,7 +237,7 @@ def evaluate(
             reason="hazard not scored this cycle", suppressed_by="insufficient_data",
         )
 
-    severity = severity_for(result.level)
+    severity = severity_for(result.level, hazard)
 
     # --- below the alerting floor ---
     if severity is None:
@@ -289,6 +338,155 @@ def evaluate(
         score=result.score, confidence=result.confidence, evidence=evidence,
         reason=result.reason, rule_id=rule,
     )
+
+
+# --- ML-predicted escalation ---------------------------------------------
+#
+# A forecast alert answers a different question from every other alert here:
+# not "is this district in trouble" but "is it about to be". That makes two
+# extra gates necessary, because the cost of being wrong is different.
+
+# A model's own max-class probability, not a data-coverage confidence, so the
+# floor is higher than MIN_ALERT_CONFIDENCE: a near-coin-flip between Moderate
+# and Severe is not a warning, it is an admission that the model cannot tell.
+MIN_FORECAST_CONFIDENCE = 0.55
+
+# The mildest severity a forecast may alert at. A predicted step from NORMAL to
+# WATCH is inside the model's own error bars and would fill the board with
+# two-week-ahead nothing; escalation into MODERATE or worse is what an operator
+# can act on.
+MIN_FORECAST_SEVERITY = SEVERITY_ADVISORY
+
+
+def evaluate_forecast(
+    *,
+    region_id: str,
+    reference_date: date,
+    predicted_level: str,
+    current_level: Optional[str],
+    confidence: Optional[float],
+    lead_time_weeks: Optional[int] = None,
+    forecast_target_date: Optional[date] = None,
+    model_version: Optional[str] = None,
+    contributing_factors: Optional[list[dict[str, Any]]] = None,
+    existing_severity: Optional[str] = None,
+    existing_status: Optional[str] = None,
+    last_resolved_on: Optional[date] = None,
+) -> AlertDecision:
+    """Decide whether a model forecast is worth alerting on.
+
+    Consumes the existing predictor's output only — `predicted_level` is the
+    model's own class name, upper-cased to the hazard vocabulary by the caller.
+    Nothing here re-derives, re-weights or second-guesses the prediction.
+
+    An alert is raised only when the forecast is an **escalation over the
+    present state**. A model that predicts SEVERE for a district already SEVERE
+    is confirming the current alert, not adding information, and a second alert
+    saying the same thing is exactly the noise the rest of this module exists to
+    prevent.
+    """
+    hazard = HAZARD_DROUGHT_FORECAST
+
+    predicted_rank = LEVEL_RANK.get(predicted_level)
+    if predicted_rank is None:
+        return AlertDecision(
+            action="none", hazard=hazard, region_id=region_id,
+            reason=f"predicted level {predicted_level!r} is not a known hazard level",
+            suppressed_by="insufficient_data",
+        )
+
+    # An unknown current level is treated as NORMAL rather than as "no
+    # comparison possible": a district with no drought score at all and a
+    # predicted SEVERE is precisely the case worth warning about.
+    current_rank = LEVEL_RANK.get(current_level or LEVEL_NORMAL, 0)
+
+    if predicted_rank <= current_rank:
+        return AlertDecision(
+            action="none", hazard=hazard, region_id=region_id,
+            reason=(
+                f"forecast {predicted_level} is not an escalation over the "
+                f"current {current_level or LEVEL_NORMAL}"
+            ),
+            suppressed_by="no_predicted_escalation",
+        )
+
+    severity = severity_for(predicted_level)
+    if severity is None or SEVERITY_RANK[severity] < SEVERITY_RANK[MIN_FORECAST_SEVERITY]:
+        return AlertDecision(
+            action="none", hazard=hazard, region_id=region_id,
+            severity=severity,
+            reason=(
+                f"predicted {predicted_level} is below the "
+                f"{MIN_FORECAST_SEVERITY} floor for forecast alerts"
+            ),
+            suppressed_by="below_forecast_floor",
+        )
+
+    if confidence is not None and confidence < MIN_FORECAST_CONFIDENCE:
+        return AlertDecision(
+            action="none", hazard=hazard, region_id=region_id,
+            severity=severity, confidence=confidence,
+            reason=(
+                f"model confidence {confidence:.2f} below the "
+                f"{MIN_FORECAST_CONFIDENCE:.2f} forecast alerting floor"
+            ),
+            suppressed_by="low_confidence",
+        )
+
+    lead = f"{lead_time_weeks} week(s)" if lead_time_weeks else "the model horizon"
+    parts = [
+        f"Model predicts drought escalation from {current_level or LEVEL_NORMAL} "
+        f"to {predicted_level} within {lead}"
+    ]
+    if forecast_target_date:
+        parts.append(f", by {forecast_target_date.isoformat()}")
+    parts.append(".")
+    if confidence is not None:
+        parts.append(f" Model confidence {confidence:.0%}.")
+    reason = "".join(parts)
+
+    # Reuse the whole raise/escalate/update/deescalate, cooldown and dedupe
+    # machinery rather than restating it: a forecast alert's lifecycle is not
+    # special, only its entry conditions are.
+    outcome = HazardResult(
+        hazard=hazard,
+        # The forecast's "score" is the predicted band expressed on the same
+        # 0-100 scale the hazard levels are banded on, so the UI's existing
+        # score rendering stays meaningful. It is not a model output.
+        score=float(predicted_rank) / float(max(LEVEL_RANK.values())) * 100.0,
+        level=predicted_level,
+        confidence=confidence,
+        contributors=[],
+        primary_driver="Model-predicted severity escalation",
+        reason=reason,
+        status="ok",
+    )
+
+    decision = evaluate(
+        outcome,
+        region_id=region_id,
+        reference_date=reference_date,
+        consecutive_periods=PERSISTENCE_REQUIRED[hazard],
+        existing_severity=existing_severity,
+        existing_status=existing_status,
+        last_resolved_on=last_resolved_on,
+    )
+
+    if decision.should_write:
+        decision.rule_id = f"{hazard}.predicted_escalation"
+        decision.evidence = {
+            "predicted_level": predicted_level,
+            "current_level": current_level,
+            "model_confidence": confidence,
+            "model_version": model_version,
+            "lead_time_weeks": lead_time_weeks,
+            "forecast_target_date": (
+                forecast_target_date.isoformat() if forecast_target_date else None
+            ),
+            "contributing_factors": contributing_factors or [],
+            "is_forecast": True,
+        }
+    return decision
 
 
 def should_deescalate(

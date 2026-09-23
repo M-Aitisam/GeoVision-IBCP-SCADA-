@@ -38,7 +38,7 @@ map, legend, badges, tables, alerts, risk and PDF.
 | Module | Route | Endpoints |
 |---|---|---|
 | F2 District map | `/geovision` → "District map" tab (also `/geovision#map`) | `GET /geovision/regions/geometry`, `GET /features/drought/`, `GET /features/drought/{id}`, `GET /geovision/regions?range=3m`, `GET /geovision/region/{id}`, `GET /intelligence/hazards` for `flood`, `heat_stress` and `multi_hazard` |
-| F3 Alert Center | `/geovision/alerts` | `GET /intelligence/alerts` (`status`, `severity`, `hazard`, `limit`), `POST /intelligence/alerts/{id}/acknowledge`, `POST /field/alerts/{id}/transition`, `GET /field/alerts/{id}/history`, `GET /intelligence/hazards/{id}` |
+| F3 Alert Center | `/geovision/alerts` | `GET /intelligence/alerts` (`status`, `severity`, `hazard`, `limit`), `POST /intelligence/alerts/{id}/acknowledge`, `POST /field/alerts/{id}/transition`, `GET /field/alerts/{id}/history`, `GET /intelligence/hazards/{id}`, `GET`/`PUT /notifications/subscription` |
 | F4 Trends | `/geovision/trends` (`?region=`) | `GET /geovision/trends` (NDVI, LST, rainfall), `GET /features/drought/{id}/history` (drought score, SPI), `GET /geovision/regions/hierarchy` |
 | F5 Risk index | `/geovision/risk-index` | `GET /intelligence/hazards` for `multi_hazard`, `drought`, `flood`, `heat_stress` and `crop_stress`, plus geometry |
 | F6 Reports | `/geovision/reports` (`?region=&type=district`) | All of the above; the PDF is generated in the browser |
@@ -54,12 +54,41 @@ map, legend, badges, tables, alerts, risk and PDF.
 
 | Feature | What is shown | What is needed |
 |---|---|---|
-| Alert subscriptions, email and push (FCM) | Preferences panel with every control disabled, plus a notice | `GET`/`PUT /alerts/subscriptions` and a delivery worker |
 | Alert filters by province, district, date range or acknowledged state | Not offered | Query parameters on `GET /intelligence/alerts` (filtering one page in the browser would hide matches beyond it) |
 | Actual vs predicted drought series | Actual only, with a note | A stored prediction series (`gv_predictions` is empty; `/ml/predict` is a single on-demand call) |
 | Scheduled reports | Notice in the report builder | A report scheduler and delivery endpoint |
 | Audit log viewer, alert threshold settings | Listed as unavailable on `/admin` | Read endpoints; thresholds are code constants today |
 | Backfill trigger | Deliberately omitted | Backfills run for hours and spend GEE quota; they are started from the CLI or backfill queue |
+
+## Section 9.7 — alert notifications (2026-09-23)
+
+The subscription panel is no longer a placeholder. It reads and writes
+`GET`/`PUT /notifications/subscription`, and delivery is a stage of the analytics
+cascade (`app/services/notifications/`).
+
+What it will and will not claim:
+
+| Situation | What the panel shows |
+|---|---|
+| Channel configured on the server | "Available" beside the checkbox |
+| No `SENDGRID_API_KEY` / FCM credentials | "Not configured", the missing variable named, and a note that deliveries will be recorded as skipped rather than sent |
+| Push enabled with no registered device | Saved, with a warning that there is nowhere to send to |
+| No alert type selected | "No alert type selected, so nothing will be delivered" — an empty filter means none, not all |
+| Save fails | An error toast; never "Saved" |
+
+Preferences are **opt-in**: a user who has never saved any receives nothing, and
+the panel says so.
+
+**Mobile push has no client in this repository.** There is no Flutter project
+here (no `pubspec.yaml` anywhere), so `POST /notifications/devices` is the
+registration point a mobile client would call, and the server-side send path is
+complete and tested against a stubbed FCM transport. Nothing claims a device has
+been reached.
+
+Alert types now include **Drought forecast** (`drought_forecast`), the
+ML-predicted escalation hazard. It is a separate hazard key from `drought` so a
+current-state alert and a two-week-ahead one can be open at once, and it can be
+unsubscribed from separately.
 
 ## Real-data integration pass (2026-09-22)
 
@@ -85,7 +114,15 @@ Other fixes made in the same pass:
 - Module 9.2 drought scores: **0**. CHIRPS covers only 2016 (150 days), 2024 (60 days) and 2026 (49 days). SPI needs at least 10 years for the same 30-day window, so SPI, and therefore drought scores, cannot be computed until the backfill fills 2017–2025.
 - Multi-hazard, drought and crop-stress hazards: all 119 districts are `INSUFFICIENT_DATA`. Flood: 3 districts assessed, none scored. Alerts: 0.
 - **Real now:** heat-stress scores (119 districts: 27 Normal, 63 Watch, 29 Moderate), NDVI, LST, 90-day rainfall totals, vegetation status and crop condition.
-- **No user has the admin role** (all 7 accounts are `user`). The first admin must be promoted directly in the database, because the role endpoint itself requires an admin. For example, in Supabase: `update users set role = 'admin' where username = '<you>';`
+- **One account holds the admin role**, created 2026-09-23 with
+  `packages/backend/scripts/create_admin.py`; the other 7 are `user`. The first
+  admin cannot be made through the API — `POST /auth/register` always assigns
+  `user` and `PUT /auth/users/{id}/role` is itself `require_admin` — so that
+  script is the supported bootstrap. It hashes with the same
+  `app.core.security.get_password_hash` the register endpoint uses and records a
+  `user.created` / `user.role_change` row in `gv_audit_logs`, so the first grant
+  of admin is not the one privilege change with no trail. Run it with
+  `ADMIN_PASSWORD` set, or let it prompt; it never defaults or prints a password.
 
 ## PDF
 

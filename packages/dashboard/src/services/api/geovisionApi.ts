@@ -814,6 +814,52 @@ export interface FreshnessResponse {
   }>
 }
 
+/**
+ * `GET /intelligence/datasets` — the dataset registry the cascade maintains.
+ *
+ * Distinct from `/geovision/datasets` (CatalogResponse), which describes what
+ * each dataset IS. This one is its measured runtime state, and is the only place
+ * quality_score, coverage_pct and failure_count come from.
+ */
+export interface DatasetRegistryEntry {
+  dataset_id: string
+  name: string | null
+  gee_collection: string | null
+  satellite: string | null
+  provider: string | null
+  spatial_resolution_m: number | null
+  temporal_resolution: string | null
+  expected_update_days: number | null
+  earliest_observation: string | null
+  latest_observation: string | null
+  latest_available_at_source: string | null
+  last_attempted_ingestion: string | null
+  last_successful_ingestion: string | null
+  status: string | null
+  freshness_state: string | null
+  lag_days: number | null
+  processing_method: string | null
+  cloud_filter: string | null
+  bands: string[]
+  derived_indices: string[]
+  region_count: number | null
+  record_count: number | null
+  /** Percentage of expected region-days actually stored. */
+  coverage_pct: number | null
+  /** 0–1 composite from app/intelligence/quality.py. */
+  quality_score: number | null
+  failure_count: number | null
+  last_error: string | null
+  metadata: Record<string, unknown> | null
+  updated_at: string | null
+}
+
+export interface DatasetRegistryResponse {
+  status: string
+  count: number
+  datasets: DatasetRegistryEntry[]
+}
+
 export const intelligenceApi = {
   hazards: async (hazard: HazardKey = 'multi_hazard', query: GeovisionQuery = {}) => {
     const { data } = await apiClient.get<HazardListResponse>('/intelligence/hazards', {
@@ -859,6 +905,12 @@ export const intelligenceApi = {
 
   freshness: async () => {
     const { data } = await apiClient.get<FreshnessResponse>('/intelligence/freshness')
+    return data
+  },
+
+  /** Dataset registry: measured coverage, quality and failure counts. */
+  registry: async () => {
+    const { data } = await apiClient.get<DatasetRegistryResponse>('/intelligence/datasets')
     return data
   },
 

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, require_operator
+from app.core.deps import get_current_user, require_admin, require_operator
 from app.databases.timestampdb.events import RegionGeometryStats
 from app.databases.timestampdb.intelligence import (
     Alert,
@@ -384,6 +384,116 @@ async def acknowledge_alert(
     )
     await db.commit()
     return {"status": "success", "alert": _alert_json(alert)}
+
+
+# ---------------------------------------------------------------------------
+# Audit log (F7 admin)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/audit-logs")
+async def list_audit_logs(
+    actor: Optional[str] = Query(None, description="Exact username"),
+    action: Optional[str] = Query(None, description="Prefix, e.g. 'alert.'"),
+    entity_type: Optional[str] = Query(None),
+    entity_id: Optional[str] = Query(None),
+    outcome: Optional[str] = Query(None),
+    since: Optional[date] = Query(None),
+    until: Optional[date] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """The recorded operator and system actions, newest first.
+
+    `gv_audit_logs` has been written since Phase 28 but never served, so the
+    admin panel had no audit viewer. This is a read endpoint over rows that
+    already exist — it adds no new recording and changes no behaviour.
+
+    Administrators only, not operators: the log names who did what, and an
+    operator being able to read their colleagues' actions is a different
+    decision from being able to run a pipeline.
+
+    `total` is returned alongside the page so the UI can page honestly rather
+    than guessing whether a full page means there is more.
+    """
+    filters = []
+    if actor:
+        filters.append(AuditLog.actor == actor)
+    if action:
+        # Prefix match: actions are namespaced ("alert.acknowledge",
+        # "analytics.run_cycle"), so a prefix is how you ask for a whole family.
+        filters.append(AuditLog.action.startswith(action))
+    if entity_type:
+        filters.append(AuditLog.entity_type == entity_type)
+    if entity_id:
+        filters.append(AuditLog.entity_id == entity_id)
+    if outcome:
+        filters.append(AuditLog.outcome == outcome)
+    if since:
+        filters.append(
+            AuditLog.occurred_at
+            >= datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc)
+        )
+    if until:
+        # Inclusive of the whole `until` day, which is what a date range means to
+        # the person typing it.
+        filters.append(
+            AuditLog.occurred_at
+            < datetime.combine(until, datetime.min.time(), tzinfo=timezone.utc)
+            + timedelta(days=1)
+        )
+
+    total = await db.scalar(select(func.count()).select_from(AuditLog).where(*filters))
+
+    rows = (
+        await db.execute(
+            select(AuditLog)
+            .where(*filters)
+            .order_by(desc(AuditLog.occurred_at), desc(AuditLog.id))
+            .limit(limit)
+            .offset(offset)
+        )
+    ).scalars().all()
+
+    # Distinct values actually present, so the UI's filter dropdowns offer what
+    # exists rather than a hardcoded list that drifts from the data.
+    actions = (
+        await db.execute(select(AuditLog.action).distinct().order_by(AuditLog.action))
+    ).scalars().all()
+    actors = (
+        await db.execute(
+            select(AuditLog.actor)
+            .where(AuditLog.actor.isnot(None))
+            .distinct()
+            .order_by(AuditLog.actor)
+        )
+    ).scalars().all()
+
+    return {
+        "status": "success",
+        "count": len(rows),
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+        "actions": list(actions),
+        "actors": list(actors),
+        "entries": [
+            {
+                "id": r.id,
+                "occurred_at": _iso(r.occurred_at),
+                "actor": r.actor,
+                "actor_role": r.actor_role,
+                "action": r.action,
+                "entity_type": r.entity_type,
+                "entity_id": r.entity_id,
+                "outcome": r.outcome,
+                "detail": r.detail,
+            }
+            for r in rows
+        ],
+    }
 
 
 # ---------------------------------------------------------------------------

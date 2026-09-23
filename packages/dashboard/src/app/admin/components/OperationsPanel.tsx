@@ -21,7 +21,7 @@ import SeverityBadge from '@/components/ui/SeverityBadge'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAdminIngestion, useInvalidateOperational, useModelInfo } from '@/hooks/useOperations'
-import { formatDay } from '@/lib/dateRange'
+import { formatDateTime, formatDay } from '@/lib/dateRange'
 import { adminApi, droughtApi } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -186,7 +186,7 @@ export default function OperationsPanel({ admin }: { admin: boolean }) {
             </div>
             <p className="text-caption text-content-subtle">
               {ingestion.data!.in_flight.length > 0
-                ? `In flight: ${ingestion.data!.in_flight.map((l) => `${l.dataset} (${l.mode ?? 'run'}, lease until ${new Date(l.lease_expires_at).toLocaleString()})`).join(', ')}.`
+                ? `In flight: ${ingestion.data!.in_flight.map((l) => `${l.dataset} (${l.mode ?? 'run'}, lease until ${formatDateTime(l.lease_expires_at)})`).join(', ')}.`
                 : 'Nothing in flight.'}{' '}
               Daily ingestion {ingestion.data!.configuration.daily_enabled ? 'enabled' : 'disabled'} · remote dispatch{' '}
               {ingestion.data!.configuration.remote_dispatch_configured ? 'configured' : 'not configured'}.

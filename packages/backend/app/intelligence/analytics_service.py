@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.databases.timestampdb.events import AlertHistory
 from app.databases.timestampdb.intelligence import (
     Alert,
     DailyBrief,
@@ -548,6 +549,134 @@ async def _previous_levels(
 # ---------------------------------------------------------------------------
 
 
+def _expiry(reference_date: date) -> datetime:
+    return datetime.combine(
+        alert_rules.expiry_for(reference_date), datetime.min.time(), tzinfo=timezone.utc
+    )
+
+
+def apply_decision(
+    db: AsyncSession,
+    decision: alert_rules.AlertDecision,
+    *,
+    existing: Optional[Alert],
+    reference_date: date,
+    province: Optional[str] = None,
+    district: Optional[str] = None,
+    region_name: Optional[str] = None,
+    event_id: Optional[str] = None,
+) -> str:
+    """Write one actionable decision to `gv_alerts`, and record the transition.
+
+    Shared by the hazard-score stage and the forecast stage. Separated out when
+    the second caller appeared rather than copied: two write paths that have to
+    agree on dedupe keys, expiry and escalation counting will not stay in
+    agreement for long.
+
+    Returns the action taken, so the caller can keep its own tallies. Does not
+    commit — the caller owns the transaction boundary, because one cycle is one
+    commit.
+
+    Every automated move also writes `gv_alert_history`. Before this, only
+    operator transitions did, so an alert's own biography opened at whatever
+    state a human first found it in, and a raise that later resolved itself left
+    no trace of either event.
+    """
+    hazard = decision.hazard
+    region_id = decision.region_id
+    now = utcnow()
+
+    if decision.action == "deescalate" and existing is not None:
+        from_severity = existing.severity
+        existing.status = alert_rules.STATUS_RESOLVED
+        existing.resolved_at = now
+        existing.reason = decision.reason
+        existing.updated_at = now
+        db.add(
+            AlertHistory(
+                alert_id=existing.alert_id,
+                from_status=alert_rules.STATUS_ACTIVE,
+                to_status=alert_rules.STATUS_RESOLVED,
+                from_severity=from_severity,
+                to_severity=None,
+                actor="system",
+                note=decision.reason,
+                detail={"rule_id": decision.rule_id, "action": decision.action},
+            )
+        )
+        return "deescalate"
+
+    if existing is not None:
+        from_severity = existing.severity
+        existing.previous_severity = existing.severity
+        existing.severity = decision.severity or existing.severity
+        existing.score = decision.score
+        existing.confidence = decision.confidence
+        existing.reason = decision.reason
+        existing.evidence = decision.evidence
+        existing.rule_id = decision.rule_id
+        existing.reference_date = reference_date
+        existing.occurrence_count += 1
+        existing.updated_at = now
+        existing.expires_at = _expiry(reference_date)
+        existing.dedupe_key = alert_rules.dedupe_key(hazard, region_id, existing.severity)
+        if decision.action == "escalate":
+            existing.escalation_count += 1
+            db.add(
+                AlertHistory(
+                    alert_id=existing.alert_id,
+                    from_status=existing.status,
+                    to_status=existing.status,
+                    from_severity=from_severity,
+                    to_severity=existing.severity,
+                    actor="system",
+                    note=decision.reason,
+                    detail={"rule_id": decision.rule_id, "action": "escalate"},
+                )
+            )
+            return "escalate"
+        # A refresh at the same severity is deliberately NOT written to history:
+        # a three-month drought would otherwise add ninety identical rows and
+        # bury the transitions that matter.
+        return "update"
+
+    alert = Alert(
+        alert_id=alert_rules.build_alert_id(hazard, region_id, reference_date),
+        hazard=hazard,
+        region_id=region_id,
+        region_name=region_name or district or region_id,
+        province=province,
+        district=district,
+        severity=decision.severity or alert_rules.SEVERITY_WATCH,
+        status=alert_rules.STATUS_ACTIVE,
+        score=decision.score,
+        confidence=decision.confidence,
+        reason=decision.reason,
+        rule_id=decision.rule_id,
+        evidence=decision.evidence,
+        dedupe_key=alert_rules.dedupe_key(hazard, region_id, decision.severity or ""),
+        first_detected=reference_date,
+        reference_date=reference_date,
+        expires_at=_expiry(reference_date),
+        event_id=event_id,
+        calculation_version=alert_rules.ALERT_VERSION,
+    )
+    db.add(alert)
+    db.add(
+        AlertHistory(
+            alert_id=alert.alert_id,
+            from_status=None,
+            to_status=alert_rules.STATUS_ACTIVE,
+            from_severity=None,
+            to_severity=alert.severity,
+            actor="system",
+            note=decision.reason,
+            detail={"rule_id": decision.rule_id, "action": "raise"},
+        )
+    )
+    return "raise"
+
+
 async def evaluate_alerts(
     db: AsyncSession, *, reference_date: Optional[date] = None
 ) -> StageResult:
@@ -627,69 +756,22 @@ async def evaluate_alerts(
             continue
 
         province, district = names.get(row.region_id, (None, None))
-
-        if decision.action == "deescalate" and existing is not None:
-            existing.status = alert_rules.STATUS_RESOLVED
-            existing.resolved_at = utcnow()
-            existing.reason = decision.reason
-            existing.updated_at = utcnow()
-            closed += 1
-            continue
-
-        if existing is not None:
-            existing.previous_severity = existing.severity
-            existing.severity = decision.severity or existing.severity
-            existing.score = decision.score
-            existing.confidence = decision.confidence
-            existing.reason = decision.reason
-            existing.evidence = decision.evidence
-            existing.rule_id = decision.rule_id
-            existing.reference_date = reference_date
-            existing.occurrence_count += 1
-            existing.updated_at = utcnow()
-            existing.expires_at = datetime.combine(
-                alert_rules.expiry_for(reference_date),
-                datetime.min.time(),
-                tzinfo=timezone.utc,
-            )
-            existing.dedupe_key = alert_rules.dedupe_key(
-                row.hazard, row.region_id, existing.severity
-            )
-            if decision.action == "escalate":
-                existing.escalation_count += 1
-                escalated += 1
-            else:
-                updated += 1
-            continue
-
-        alert = Alert(
-            alert_id=alert_rules.build_alert_id(row.hazard, row.region_id, reference_date),
-            hazard=row.hazard,
-            region_id=row.region_id,
-            region_name=district or row.region_id,
+        action = apply_decision(
+            db,
+            decision,
+            existing=existing,
+            reference_date=reference_date,
             province=province,
             district=district,
-            severity=decision.severity or alert_rules.SEVERITY_WATCH,
-            status=alert_rules.STATUS_ACTIVE,
-            score=decision.score,
-            confidence=decision.confidence,
-            reason=decision.reason,
-            rule_id=decision.rule_id,
-            evidence=decision.evidence,
-            dedupe_key=alert_rules.dedupe_key(
-                row.hazard, row.region_id, decision.severity or ""
-            ),
-            first_detected=reference_date,
-            reference_date=reference_date,
-            expires_at=datetime.combine(
-                alert_rules.expiry_for(reference_date),
-                datetime.min.time(),
-                tzinfo=timezone.utc,
-            ),
-            calculation_version=alert_rules.ALERT_VERSION,
         )
-        db.add(alert)
-        raised += 1
+        if action == "deescalate":
+            closed += 1
+        elif action == "escalate":
+            escalated += 1
+        elif action == "update":
+            updated += 1
+        else:
+            raised += 1
 
     await db.commit()
 
