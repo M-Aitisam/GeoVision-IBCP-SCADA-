@@ -9,12 +9,19 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 
-import geovisionApi, { type MetricKey, type RangeKey } from '@/services/api/geovisionApi'
+import geovisionApi, {
+  intelligenceApi,
+  type MetricKey,
+  type RangeKey,
+} from '@/services/api/geovisionApi'
 import {
   adminApi,
   alertOpsApi,
   droughtApi,
+  notificationsApi,
   type AlertQuery,
+  type AuditLogQuery,
+  type SubscriptionInput,
 } from '@/services/api/operationsApi'
 
 const ROOT = 'geovision'
@@ -166,6 +173,46 @@ export function useTransitionAlert() {
   })
 }
 
+// --- alert notifications (§9.7) -----------------------------------------------
+
+/**
+ * The caller's own delivery preferences, plus what the server can actually
+ * send. Both come from one request so the panel cannot render preferences
+ * without the channel availability that qualifies them.
+ */
+export function useNotificationSubscription() {
+  return useQuery({
+    queryKey: [ROOT, 'notifications', 'subscription'],
+    queryFn: () => notificationsApi.getSubscription(),
+  })
+}
+
+/**
+ * Server-side delivery capability: which channels have credentials at all.
+ * Separate from the subscription so the admin alert-config page can report what
+ * the server can do without loading anyone's preferences.
+ */
+export function useNotificationStatus() {
+  return useQuery({
+    queryKey: [ROOT, 'notifications', 'status'],
+    queryFn: () => notificationsApi.status(),
+  })
+}
+
+/**
+ * Save preferences. Not optimistic, for the same reason acknowledgement is not:
+ * a panel that shows "Saved" before the server agreed would let someone leave
+ * believing they are subscribed when they are not.
+ */
+export function useSaveNotificationSubscription() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: SubscriptionInput) => notificationsApi.saveSubscription(input),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: [ROOT, 'notifications'] }),
+  })
+}
+
 // --- admin --------------------------------------------------------------------
 
 export function useAdminUsers(enabled: boolean) {
@@ -197,6 +244,60 @@ export function useModelInfo(enabled: boolean) {
   return useQuery({
     queryKey: [ROOT, 'admin', 'model'],
     queryFn: () => adminApi.modelInfo(),
+    enabled,
+  })
+}
+
+/**
+ * Audit trail. `keepPreviousData` so paging does not blank the table between
+ * pages — an audit log you have to re-find your place in is hard to read.
+ */
+export function useAuditLogs(query: AuditLogQuery, enabled: boolean) {
+  return useQuery({
+    queryKey: [
+      ROOT,
+      'admin',
+      'audit',
+      query.actor ?? '',
+      query.action ?? '',
+      query.since ?? '',
+      query.until ?? '',
+      query.limit ?? 100,
+      query.offset ?? 0,
+    ],
+    queryFn: () => adminApi.auditLogs(query),
+    enabled,
+    placeholderData: (previous) => previous,
+  })
+}
+
+/**
+ * Dataset registry: measured coverage, quality and failure counts per dataset.
+ * The only source of quality_score and coverage_pct — /geovision/datasets
+ * describes what a dataset is, this is how it is actually doing.
+ */
+export function useDatasetRegistry(enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'admin', 'dataset-registry'],
+    queryFn: () => intelligenceApi.registry(),
+    enabled,
+  })
+}
+
+/** Recent analytics cycles, stage by stage. */
+export function usePipelineRuns(limit = 5, enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'admin', 'pipeline', limit],
+    queryFn: () => intelligenceApi.pipeline(limit),
+    enabled,
+  })
+}
+
+/** Per-dataset lag against what the source has actually published. */
+export function useFreshness(enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'admin', 'freshness'],
+    queryFn: () => intelligenceApi.freshness(),
     enabled,
   })
 }

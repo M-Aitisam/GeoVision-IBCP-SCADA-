@@ -7,6 +7,8 @@
 //   droughtApi   app/api/v1/endpoints/drought.py          (Module 9.2)
 //   alertOpsApi  app/api/v1/endpoints/intelligence.py     (list, acknowledge)
 //                app/api/v1/endpoints/field_reports.py    (lifecycle, history)
+//   notificationsApi
+//                app/api/v1/endpoints/notifications.py   (§9.7 delivery)
 //   adminApi     app/api/v1/endpoints/auth.py, ingestion.py, intelligence.py,
 //                ml.py, drought.py
 //
@@ -231,6 +233,88 @@ export const alertOpsApi = {
 }
 
 // ---------------------------------------------------------------------------
+// Alert notifications (§9.7)  —  /notifications
+// ---------------------------------------------------------------------------
+
+/** One delivery channel's real state on the server. */
+export interface ChannelStatus {
+  provider: string
+  configured: boolean
+  /** Env var names the server is missing. Empty when configured. */
+  missing_configuration: string[]
+  from_email?: string | null
+  project_id?: string | null
+}
+
+export interface NotificationSubscription {
+  email_enabled: boolean
+  push_enabled: boolean
+  /** Alert-engine severity: WATCH | ADVISORY | WARNING | CRITICAL. */
+  min_severity: string
+  /** null means every hazard. [] means none — the two are different. */
+  hazards: string[] | null
+  /** null means every province. [] means none. */
+  provinces: string[] | null
+  /** false when the user has never saved preferences. */
+  exists: boolean
+  updated_at: string | null
+}
+
+export interface SubscriptionResponse {
+  status: string
+  subscription: NotificationSubscription
+  email: string
+  severities: string[]
+  hazards: string[]
+  channels: { email: ChannelStatus; push: ChannelStatus }
+}
+
+export interface SaveSubscriptionResponse {
+  status: string
+  subscription: NotificationSubscription
+  /** Saved, but these say what saving will NOT achieve — e.g. no channel configured. */
+  warnings: string[]
+}
+
+export interface NotificationStatusResponse {
+  status: string
+  channels: { email: ChannelStatus; push: ChannelStatus }
+  web: { configured: boolean; detail: string }
+  subscription: NotificationSubscription
+  active_devices: number
+}
+
+export interface SubscriptionInput {
+  email_enabled: boolean
+  push_enabled: boolean
+  min_severity: string
+  hazards: string[] | null
+  provinces: string[] | null
+}
+
+export const notificationsApi = {
+  status: async () => {
+    const { data } = await apiClient.get<NotificationStatusResponse>(
+      '/notifications/status'
+    )
+    return data
+  },
+
+  getSubscription: async () => {
+    const { data } = await apiClient.get<SubscriptionResponse>('/notifications/subscription')
+    return data
+  },
+
+  saveSubscription: async (input: SubscriptionInput) => {
+    const { data } = await apiClient.put<SaveSubscriptionResponse>(
+      '/notifications/subscription',
+      input
+    )
+    return data
+  },
+}
+
+// ---------------------------------------------------------------------------
 // Admin
 // ---------------------------------------------------------------------------
 
@@ -324,7 +408,66 @@ export interface ModelInfo {
     features: string[]
     classes: string[]
     registered_in_db: boolean
+    /** Rows = actual class, columns = predicted. Null until a model is trained. */
+    confusion_matrix: number[][] | null
+    /** Size of the held-out test set the scores above were measured on. */
+    n_test: number | null
+    /** Metric names the training script does not compute at all. */
+    metrics_not_computed: string[]
+    /** Only non-null once a training run registers itself in gv_model_versions. */
+    registered: null | {
+      model_type: string
+      target: string
+      precision_score: number | null
+      recall_score: number | null
+      f1_score: number | null
+      r2_score: number | null
+      validation_metrics: Record<string, unknown> | null
+      status: string
+      training_start: string | null
+      training_end: string | null
+    }
   }
+}
+
+// --- audit log (F7) ----------------------------------------------------------
+
+export interface AuditLogEntry {
+  id: number
+  occurred_at: string | null
+  actor: string | null
+  actor_role: string | null
+  /** Namespaced, e.g. "alert.acknowledge", "user.role_change". */
+  action: string
+  entity_type: string | null
+  entity_id: string | null
+  outcome: string
+  detail: Record<string, unknown> | null
+}
+
+export interface AuditLogResponse {
+  status: string
+  count: number
+  /** Matching rows in total, not just this page — the UI pages on this. */
+  total: number
+  limit: number
+  offset: number
+  /** Distinct values present in the data, for the filter dropdowns. */
+  actions: string[]
+  actors: string[]
+  entries: AuditLogEntry[]
+}
+
+export interface AuditLogQuery {
+  actor?: string | null
+  /** Prefix match, e.g. "alert." for the whole family. */
+  action?: string | null
+  entity_type?: string | null
+  outcome?: string | null
+  since?: string | null
+  until?: string | null
+  limit?: number
+  offset?: number
 }
 
 export const adminApi = {
@@ -368,6 +511,14 @@ export const adminApi = {
 
   retrain: async () => {
     const { data } = await apiClient.post<RetrainResult>('/ml/retrain')
+    return data
+  },
+
+  /** Audit trail. Admin only on the server (require_admin). */
+  auditLogs: async (query: AuditLogQuery = {}) => {
+    const { data } = await apiClient.get<AuditLogResponse>('/intelligence/audit-logs', {
+      params: clean({ limit: 100, offset: 0, ...query }),
+    })
     return data
   },
 }

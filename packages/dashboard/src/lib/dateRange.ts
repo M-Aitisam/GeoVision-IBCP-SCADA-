@@ -71,6 +71,23 @@ export function formatDay(iso: string | null | undefined): string {
   }
 }
 
+/**
+ * Date AND time, for audit entries and lease expiries where the day alone is
+ * not enough. Same one-place-only rule as formatDay: two components formatting
+ * timestamps differently is how the same event appears to happen twice.
+ *
+ * Rendered in the viewer's local zone. Backend timestamps are UTC and
+ * timezone-aware, so parseISO converts rather than guessing.
+ */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  try {
+    return format(parseISO(iso), 'd MMM yyyy HH:mm')
+  } catch {
+    return iso
+  }
+}
+
 /** Stable key for React Query caches. */
 export function rangeKey(range: DateRange): string {
   return range.kind === 'preset' ? range.preset : `${range.start}_${range.end}`
