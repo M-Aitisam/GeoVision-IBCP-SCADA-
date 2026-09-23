@@ -38,6 +38,7 @@ from app.databases.timestampdb.models import RegionGeometryCache
 from app.databases.timestampdb.models import SatelliteObservation as Observation
 from app.databases.timestampdb.models import utcnow
 from app.intelligence import events as event_rules
+from app.intelligence import damage as damage_engine
 from app.intelligence import flood as flood_engine
 from app.intelligence import geo
 from app.intelligence import patterns
@@ -253,6 +254,199 @@ async def detect_floods(
         "parameters": flood_engine.DEFAULT_PARAMETERS.__dict__,
     }
     logger.info("flood detection: %s", result.details)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Stage: building damage (Module 5)
+# ---------------------------------------------------------------------------
+
+#: Days of Sentinel-1 before the event that form the pre-event composite.
+DAMAGE_PRE_WINDOW_DAYS = 45
+#: Days after the event that form the post-event composite.
+DAMAGE_POST_WINDOW_DAYS = 21
+
+
+async def _mean_vv(
+    db: AsyncSession, *, start: date, end: date
+) -> dict[str, tuple[float, int, date]]:
+    """Mean VV backscatter per region over a window.
+
+    Returns region_id -> (mean_db, scene_count, latest_date). Averaging several
+    passes is what makes a single-look-noisy measurement usable: speckle is
+    multiplicative and roughly independent between passes, so the mean over N
+    acquisitions has about 1/sqrt(N) of the variance of one.
+    """
+    rows = (
+        await db.execute(
+            select(
+                Observation.region_id,
+                func.avg(Observation.value),
+                func.count(Observation.value),
+                func.max(Observation.observation_date),
+            )
+            .where(
+                Observation.dataset == "sentinel1",
+                Observation.metric == "backscatter_vv",
+                Observation.value.isnot(None),
+                Observation.observation_date >= start,
+                Observation.observation_date <= end,
+            )
+            .group_by(Observation.region_id)
+        )
+    ).all()
+    return {
+        r[0]: (float(r[1]), int(r[2]), r[3]) for r in rows if r[1] is not None
+    }
+
+
+async def assess_building_damage(
+    db: AsyncSession,
+    *,
+    event_date: Optional[date] = None,
+    reference_date: Optional[date] = None,
+) -> StageResult:
+    """Module 5 — area-level damage from pre/post Sentinel-1 composites.
+
+    Written into `gv_hazard_scores` under hazard='building_damage' rather than
+    a damage-specific table, for the same reason flood is: the ranking table,
+    the fused index and the alert engine then read damage exactly as they read
+    every other hazard, with no special case anywhere downstream.
+
+    The score stored is the 0-100 damage index; the full assessment, including
+    its limitations and the explicit nulls for building counts and affected
+    population, is carried in `contributors.assessment`.
+    """
+    result = StageResult(stage="building_damage")
+    reference_date = reference_date or datetime.now(timezone.utc).date()
+    event_date = event_date or reference_date
+
+    pre_start = event_date - timedelta(days=DAMAGE_PRE_WINDOW_DAYS)
+    pre_end = event_date - timedelta(days=1)
+    post_end = event_date + timedelta(days=DAMAGE_POST_WINDOW_DAYS)
+
+    pre = await _mean_vv(db, start=pre_start, end=pre_end)
+    post = await _mean_vv(db, start=event_date, end=post_end)
+    result.records_in = len(pre)
+
+    if not pre or not post:
+        result.status = "partial"
+        result.details = {
+            "note": (
+                "no Sentinel-1 backscatter_vv on one or both sides of the "
+                f"event date {event_date.isoformat()} "
+                f"(pre={len(pre)} region(s), post={len(post)} region(s)). "
+                "Damage assessment needs a pre-event and a post-event pass "
+                "over the same district."
+            ),
+            "pre_window": [pre_start.isoformat(), pre_end.isoformat()],
+            "post_window": [event_date.isoformat(), post_end.isoformat()],
+        }
+        return result
+
+    stats = await load_geometry_stats(db)
+    rows: list[dict[str, Any]] = []
+    assessments: list[damage_engine.DamageAssessment] = []
+    no_built_up: list[str] = []
+
+    for region_id, (pre_db, pre_n, _pre_date) in pre.items():
+        post_entry = post.get(region_id)
+        region_stats = stats.get(region_id)
+        built_up = getattr(region_stats, "built_up_fraction", None)
+        if built_up is None:
+            no_built_up.append(region_id)
+
+        assessment = damage_engine.assess(
+            region_id=region_id,
+            pre_event_vv_db=pre_db,
+            post_event_vv_db=post_entry[0] if post_entry else None,
+            built_up_fraction=built_up,
+            region_area_km2=region_stats.area_km2 if region_stats else None,
+            pre_event_date=pre_end.isoformat(),
+            post_event_date=post_entry[2].isoformat() if post_entry else None,
+            pre_scene_count=pre_n,
+            post_scene_count=post_entry[1] if post_entry else None,
+        )
+        assessments.append(assessment)
+
+        payload = assessment.to_json()
+        rows.append(
+            {
+                "region_id": region_id,
+                "hazard": "building_damage",
+                "reference_date": reference_date,
+                "score": assessment.damage_index,
+                # A district that could not be assessed is INSUFFICIENT_DATA,
+                # never SAFE: "not checked" and "checked and undamaged" are
+                # different findings and must not share a label.
+                "level": (
+                    "INSUFFICIENT_DATA"
+                    if assessment.status != "ok"
+                    else assessment.level
+                ),
+                "confidence": (
+                    # Confidence rises with the number of passes on the thinner
+                    # side of the pair, because that is what limits the speckle
+                    # averaging. Capped well below 1.0: GRD amplitude change is
+                    # a weaker damage proxy than InSAR coherence whatever the
+                    # scene count, and the number should never suggest otherwise.
+                    round(
+                        min(0.7, 0.2 + 0.1 * min(pre_n, post_entry[1] if post_entry else 0)),
+                        2,
+                    )
+                    if assessment.status == "ok"
+                    else None
+                ),
+                "contributors": {
+                    "items": [
+                        {
+                            "component": "sar_amplitude_change",
+                            "label": "SAR amplitude change over built-up area",
+                            "value": assessment.change_db,
+                            "anomaly": assessment.damage_index,
+                            "weight": 1.0,
+                            "contribution": assessment.damage_index or 0.0,
+                            "direction": (
+                                "worsening"
+                                if (assessment.damage_index or 0) > 0
+                                else "stable"
+                            ),
+                            "detail": assessment.reason,
+                        }
+                    ],
+                    "assessment": payload,
+                },
+                "primary_driver": "SAR amplitude change over built-up area",
+                "reason": assessment.reason,
+                "previous_level": None,
+                "level_since": reference_date,
+                "consecutive_periods": 1,
+                "data_quality": assessment.data_quality,
+                "status": assessment.status,
+                "calculation_version": HAZARD_VERSION,
+            }
+        )
+
+    if rows:
+        await _upsert(db, HazardScore, rows, "uq_hazard_score_identity")
+
+    summary = damage_engine.summarise(assessments)
+    result.records_out = len(rows)
+    result.details = {
+        **summary,
+        "event_date": event_date.isoformat(),
+        "pre_window": [pre_start.isoformat(), pre_end.isoformat()],
+        "post_window": [event_date.isoformat(), post_end.isoformat()],
+        "regions_without_built_up_surface": len(no_built_up),
+        "parameters": damage_engine.DEFAULT_PARAMETERS.__dict__,
+    }
+    if no_built_up:
+        result.details["note"] = (
+            f"{len(no_built_up)} district(s) have no stored built-up fraction "
+            "and were not assessed. Run the built-up surface sync "
+            "(POST /intelligence/built-up/sync) first."
+        )
+    logger.info("building damage: %s", result.details)
     return result
 
 

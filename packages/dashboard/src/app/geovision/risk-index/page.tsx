@@ -48,6 +48,7 @@ function RiskIndex() {
     multi_hazard: useHazards('multi_hazard'),
     drought: useHazards('drought'),
     flood: useHazards('flood'),
+    building_damage: useHazards('building_damage'),
     heat_stress: useHazards('heat_stress'),
     crop_stress: useHazards('crop_stress'),
   } satisfies Record<RiskHazard, ReturnType<typeof useHazards>>
@@ -76,15 +77,23 @@ function RiskIndex() {
   const isMulti = hazard === 'multi_hazard'
   const levels = levelsFor(hazard)
 
+  // The action wording comes from the backend's classification block, so it is
+  // defined once in intelligence/hazards.py rather than in each component that
+  // renders it. `riskAction` falls back to the mirrored constant if an older
+  // cached response carried no classification.
+  const bands = queries.multi_hazard.data?.classification?.bands ?? null
+
   const rows = useMemo(
     () =>
       buildRiskRows(
         active.data?.regions,
         queries.drought.data?.regions,
-        queries.flood.data?.regions
+        queries.flood.data?.regions,
+        queries.building_damage.data?.regions,
+        bands
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [active.data, queries.drought.data, queries.flood.data]
+    [active.data, queries.drought.data, queries.flood.data, queries.building_damage.data, bands]
   )
   const byId = useMemo(() => new Map(rows.map((r) => [r.regionId, r])), [rows])
   const buckets = useMemo(() => riskDistribution(rows, levels), [rows, levels])

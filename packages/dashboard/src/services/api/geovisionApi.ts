@@ -635,6 +635,7 @@ export type HazardKey =
   | 'crop_stress'
   | 'heat_stress'
   | 'flood'
+  | 'building_damage'
 
 export type HazardLevel =
   | 'NORMAL'
@@ -646,6 +647,9 @@ export type HazardLevel =
   | 'MEDIUM'
   | 'HIGH'
   | 'CRITICAL'
+  | 'DESTROYED'
+  | 'PARTIAL'
+  | 'SAFE'
   | 'INSUFFICIENT_DATA'
 
 export type AlertSeverity = 'WATCH' | 'ADVISORY' | 'WARNING' | 'CRITICAL'
@@ -678,6 +682,21 @@ export interface HazardRegion {
   status: string
 }
 
+/** Module 6 classification, served by the backend rather than restated here. */
+export interface RiskBand {
+  level: string
+  min_score: number
+  max_score: number
+  recommended_action: string
+}
+
+export interface RiskClassification {
+  bands: RiskBand[]
+  weights: Record<string, number>
+  min_components: number
+  note: string
+}
+
 export interface HazardListResponse {
   status: string
   data_source: DataSource
@@ -685,8 +704,80 @@ export interface HazardListResponse {
   reference_date: string | null
   count: number
   regions: HazardRegion[]
+  classification?: RiskClassification
   calculation_version?: string
   disclaimer?: string
+  detail?: string
+}
+
+// --- Module 3: flood extent --------------------------------------------------
+
+export interface FloodExtentRegion {
+  region_id: string
+  province?: string | null
+  district?: string | null
+  name?: string
+  observation_date: string
+  severity: string | null
+  water_area_km2: number | null
+  new_water_area_km2: number | null
+  polygon_count: number | null
+}
+
+export interface FloodExtentResponse {
+  status: string
+  data_source: DataSource
+  count: number
+  regions?: FloodExtentRegion[]
+  geojson?: { type: 'FeatureCollection'; features: unknown[] }
+  features?: unknown[]
+  provenance?: {
+    threshold_db: number | null
+    max_slope_degrees: number | null
+    simplify_metres: number | null
+    source: string | null
+    calculation_version: string | null
+    note: string
+  }
+  detail?: string
+}
+
+// --- Module 5: building damage -----------------------------------------------
+
+export interface DamageRegion {
+  region_id: string
+  province?: string | null
+  district?: string | null
+  name?: string
+  level: string
+  damage_index: number | null
+  confidence: number | null
+  change_db: number | null
+  built_up_area_km2: number | null
+  damaged_area_km2: number | null
+  damage_density: number | null
+  pre_event_date: string | null
+  post_event_date: string | null
+  reason: string | null
+  status: string
+}
+
+export interface DamageResponse {
+  status: string
+  data_source: DataSource
+  reference_date: string | null
+  count: number
+  /** Always 'area'. The backend cannot classify individual buildings. */
+  unit_of_assessment?: string
+  levels?: string[]
+  districts_by_level?: Record<string, number>
+  totals?: Record<string, number>
+  regions: DamageRegion[]
+  building_counts: null
+  building_counts_unavailable_reason?: string
+  affected_population: null
+  affected_population_unavailable_reason?: string
+  limitations?: string[]
   detail?: string
 }
 
@@ -865,6 +956,18 @@ export const intelligenceApi = {
     const { data } = await apiClient.get<HazardListResponse>('/intelligence/hazards', {
       params: params(query, { hazard }),
     })
+    return data
+  },
+
+  floodExtent: async () => {
+    const { data } = await apiClient.get<FloodExtentResponse>(
+      '/intelligence/flood/extent'
+    )
+    return data
+  },
+
+  damage: async () => {
+    const { data } = await apiClient.get<DamageResponse>('/intelligence/damage')
     return data
   },
 

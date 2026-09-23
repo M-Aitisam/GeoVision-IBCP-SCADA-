@@ -13,6 +13,7 @@ from app.databases.timestampdb.events import (
     HazardEvent,
     HazardHotspot,
     RecoveryMetric,
+    FloodExtent,
     RegionGeometryStats,
 )
 from app.databases.timestampdb.intelligence import (
@@ -54,6 +55,7 @@ __all__ = [
     "HazardEvent",
     "HazardHotspot",
     "RecoveryMetric",
+    "FloodExtent",
     "RegionGeometryStats",
     "Alert",
     "AuditLog",
