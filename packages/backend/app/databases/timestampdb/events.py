@@ -368,7 +368,73 @@ class RegionGeometryStats(Base):
     # rather than a spatial join the database cannot do without PostGIS.
     neighbours: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
+    # Built-up surface, for Module 5. A static property of the district like
+    # its area, not an observation: GHSL publishes it at five-year epochs, so
+    # storing it per cycle in the observation store would be repeating a
+    # constant a thousand times. Null until the built-up sync has been run.
+    built_up_fraction: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    built_up_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    built_up_source: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    built_up_epoch: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
     source: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class FloodExtent(Base):
+    """Module 3 — the vectorised footprint of detected flood water.
+
+    Separate from `gv_hazard_scores`, which holds the flood *severity* for a
+    district, because this holds a different kind of thing: a polygon of where
+    the water actually is. A score answers "how bad"; this answers "where", and
+    a choropleth over district boundaries cannot.
+
+    The geometry is GeoJSON in JSONB, matching how every other boundary in this
+    project is stored — Postgres here has no PostGIS, so there is no geometry
+    type to use and no spatial index to build. Queries are by region and date,
+    which the unique constraint below indexes.
+
+    Polygons are vectorised and simplified inside Earth Engine before they are
+    stored, so what lands here is already bounded in size; nothing downstream
+    simplifies a raw mask in the browser.
+    """
+
+    __tablename__ = "gv_flood_extent"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    region_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The SAR acquisition the extent was detected in, not the cycle date.
+    observation_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    #: FeatureCollection of the water polygons within this district.
+    geometry: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    #: Area the polygons cover, computed server-side at vectorisation time.
+    water_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: Area above the district's seasonal baseline — the actual flood signal.
+    new_water_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    polygon_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    severity: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    #: Vertex tolerance in metres, so a consumer knows the geometry's precision.
+    simplify_metres: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: dB cut used for the open-water mask, carried for provenance.
+    threshold_db: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    max_slope_degrees: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    source: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    calculation_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        # The upsert key. Re-running a cycle replaces an extent rather than
+        # appending a second polygon set for the same acquisition.
+        UniqueConstraint(
+            "region_id", "observation_date", name="uq_flood_extent_region_date"
+        ),
+        # "the most recent extents", which is what the map asks for.
+        Index("ix_flood_extent_recent", "observation_date"),
     )

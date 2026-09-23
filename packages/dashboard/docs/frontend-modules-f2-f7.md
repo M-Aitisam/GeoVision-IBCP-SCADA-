@@ -42,7 +42,7 @@ map, legend, badges, tables, alerts, risk and PDF.
 | F4 Trends | `/geovision/trends` (`?region=`) | `GET /geovision/trends` (NDVI, LST, rainfall), `GET /features/drought/{id}/history` (drought score, SPI), `GET /geovision/regions/hierarchy` |
 | F5 Risk index | `/geovision/risk-index` | `GET /intelligence/hazards` for `multi_hazard`, `drought`, `flood`, `heat_stress` and `crop_stress`, plus geometry |
 | F6 Reports | `/geovision/reports` (`?region=&type=district`) | All of the above; the PDF is generated in the browser |
-| F7 Admin | `/admin` (operator and admin roles) | `GET /auth/users`, `PUT /auth/users/{id}/role`, `GET /ingestion/status`, `POST /ingestion/run`, `POST /intelligence/run-cycle`, `POST /features/drought/compute`, `GET /ml/model/info`, `POST /ml/retrain` |
+| F7 Admin | `/admin` (operator and admin roles) | `GET /auth/users`, `POST /auth/users`, `PUT /auth/users/{id}/role`, `PUT /auth/users/{id}/status`, `GET /intelligence/audit-logs`, `GET /ingestion/status`, `POST /ingestion/run`, `POST /intelligence/run-cycle`, `POST /features/drought/compute`, `GET /ml/model/info`, `POST /ml/retrain`, `GET /notifications/status`, `GET`/`PUT /notifications/subscription` |
 
 ### Backend endpoints added for these modules (additive, read-only, tested)
 
@@ -57,7 +57,8 @@ map, legend, badges, tables, alerts, risk and PDF.
 | Alert filters by province, district, date range or acknowledged state | Not offered | Query parameters on `GET /intelligence/alerts` (filtering one page in the browser would hide matches beyond it) |
 | Actual vs predicted drought series | Actual only, with a note | A stored prediction series (`gv_predictions` is empty; `/ml/predict` is a single on-demand call) |
 | Scheduled reports | Notice in the report builder | A report scheduler and delivery endpoint |
-| Audit log viewer, alert threshold settings | Listed as unavailable on `/admin` | Read endpoints; thresholds are code constants today |
+| Alert threshold settings | Shown read-only on `/admin/alerts`, each with the constant and file that owns it | A settings table and an endpoint; they are module-level constants in `app/intelligence/alerts.py` today |
+| Password reset | Not offered on `/admin/users` | A reset endpoint; there is none, so a forgotten password needs a new account |
 | Backfill trigger | Deliberately omitted | Backfills run for hours and spend GEE quota; they are started from the CLI or backfill queue |
 
 ## Section 9.7 — alert notifications (2026-09-23)
@@ -108,6 +109,37 @@ Other fixes made in the same pass:
 - **Oversized text:** `cn()` (tailwind-merge) did not know the custom `text-label`, `text-caption` and `text-micro` sizes. It took them for colours and dropped them whenever a text colour followed, so those elements fell back to 16px. `lib/cn.ts` now registers the custom scale.
 - **80% density:** inside `AppShell` (`.gv-app`), the root font size is 80% (`tokens.css`). Everything sized in rem scales with it. `micro`, `caption`, `label`, `xs` and `sm` have pixel floors in `tailwind.config.js`, so they stay legible. The landing page is unchanged.
 - **Map popups and tooltips** follow the theme (they were white cards with light text in dark mode). Flood levels (`NONE`..`SEVERE`, from `flood.py`) are on the severity ramp. Metric counts print as `938,650` and `6`, not `938650` and `6.00`.
+
+## F7 user administration (2026-09-23)
+
+`/admin/users` is no longer read-plus-role-change. Three backend gaps were
+closed, all additive and all admin-only:
+
+| Action | Endpoint | Audited as |
+|---|---|---|
+| Create an account with a role | `POST /auth/users` | `user.created` |
+| Enable or disable an account | `PUT /auth/users/{id}/status` | `user.status_change` |
+| Change a role or team | `PUT /auth/users/{id}/role` (existing) | `user.role_change` |
+
+Everything an administrator can do to an account now leaves a row in
+`gv_audit_logs`, readable on `/admin/audit-logs`.
+
+Two things the server refuses, so the UI does not have to be trusted to: an
+administrator disabling their own account, and disabling the last active
+administrator. The Disable button for your own row is disabled and says why,
+but the 400 is what actually enforces it.
+
+`users.last_login_at` (migration `0010_user_last_login`) is written on
+successful sign-in only, shown as "Last sign-in", and counted as "Never signed
+in" on the summary row. **The migration has to be applied before this code is
+deployed** — the column is in the model, so authentication queries fail without
+it.
+
+Filters on `/admin/users` and `/admin/audit-logs` are mirrored into the query
+string (`?q=&role=&status=`, `?actor=&action=&since=&until=`) through
+`lib/urlState.ts`, which uses `history.replaceState` rather than
+`useSearchParams`: the static export requires a Suspense boundary around the
+latter, and Back should leave the page rather than replay every keystroke.
 
 ## Current live-data state (read-only check, 2026-09-22)
 

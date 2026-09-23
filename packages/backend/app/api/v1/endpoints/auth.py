@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,6 +67,36 @@ class RegisterRequest(BaseModel):
         return v
 
 
+class CreateUserRequest(RegisterRequest):
+    """Admin-side account creation.
+
+    Unlike RegisterRequest this *does* accept role and team, because the caller
+    has already been proven to be an administrator by require_admin. Self-signup
+    still cannot set either.
+    """
+
+    role: str = DEFAULT_ROLE
+    team: Optional[str] = None
+
+    @field_validator("role")
+    @classmethod
+    def _known_role(cls, v: str) -> str:
+        if v not in VALID_ROLES:
+            raise ValueError(f"role must be one of: {', '.join(sorted(VALID_ROLES))}")
+        return v
+
+    @field_validator("team")
+    @classmethod
+    def _known_team(cls, v: Optional[str]) -> Optional[str]:
+        if v not in (None, "") and v not in VALID_TEAMS:
+            raise ValueError(f"team must be one of: {', '.join(sorted(VALID_TEAMS))}")
+        return v or None
+
+
+class StatusRequest(BaseModel):
+    is_active: bool
+
+
 class RoleAssignmentRequest(BaseModel):
     role: str
     team: Optional[str] = None
@@ -95,6 +125,18 @@ def _public_user(user: User) -> dict:
         "role": user.role,
         "team": user.team,
     }
+
+
+async def _record_login(db: AsyncSession, user: User) -> None:
+    """Stamp a successful sign-in.
+
+    Written only after credentials have been accepted, so a failed attempt
+    never moves the timestamp. Committed here because the caller is about to
+    return a token and must not leave the row dirty.
+    """
+    user.last_login_at = _utcnow()
+    await db.commit()
+    await db.refresh(user)
 
 
 def _issue_token(user: User) -> str:
@@ -151,6 +193,7 @@ async def login(
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account is disabled")
 
+    await _record_login(db, user)
     return {
         "access_token": _issue_token(user),
         "token_type": "bearer",
@@ -202,10 +245,131 @@ async def list_users(
         "count": len(users),
         "roles": sorted(VALID_ROLES),
         "users": [
-            {**_public_user(u), "is_active": u.is_active, "created_at": u.created_at.isoformat() if u.created_at else None}
+            {
+                **_public_user(u),
+                "is_active": u.is_active,
+                "created_at": u.created_at.isoformat() if u.created_at else None,
+                "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+                # How the account signs in. Not a credential: it says which of
+                # the two flows applies, so an admin knows a Google account has
+                # no password to reset.
+                "auth_method": "google" if u.google_id else "password",
+            }
             for u in users
         ],
     }
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED)
+async def create_user(
+    payload: CreateUserRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Create an account for a colleague. Administrators only. Audited.
+
+    Self-signup (POST /register) exists and always produces an unprivileged
+    account. This is the provisioning path: the only way to create an account
+    that already holds a role, without the two-step register-then-promote that
+    requires the colleague to sign up first.
+    """
+    if await db.scalar(select(User).where(User.username == payload.username)):
+        raise HTTPException(status_code=400, detail="Username already exists")
+    if await db.scalar(select(User).where(User.email == payload.email)):
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    user = User(
+        username=payload.username,
+        email=payload.email,
+        full_name=payload.full_name,
+        hashed_password=get_password_hash(payload.password),
+        role=payload.role,
+        team=payload.team,
+        # Explicit, not left to the column default: the default is applied by
+        # the INSERT, so the response built from this object would otherwise
+        # report is_active as null for the account it just created.
+        is_active=True,
+    )
+    db.add(user)
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.created",
+            entity_type="user",
+            entity_id=user.id,
+            detail={
+                "username": user.username,
+                "email": user.email,
+                "role": user.role,
+                "team": user.team,
+                "created_by": "admin_api",
+            },
+        )
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Username or email already exists")
+    await db.refresh(user)
+    return {**_public_user(user), "is_active": user.is_active}
+
+
+@router.put("/users/{user_id}/status")
+async def set_user_status(
+    user_id: str,
+    payload: StatusRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Enable or disable an account. Administrators only. Audited.
+
+    Disabling takes effect immediately rather than at the next sign-in:
+    get_current_user re-reads the row on every request and rejects an inactive
+    account, so an already-issued token stops working.
+    """
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if user.id == _admin.id and not payload.is_active:
+        # Not recoverable through the API: every path back in is require_admin.
+        raise HTTPException(
+            status_code=400, detail="You cannot disable your own account"
+        )
+
+    if user.role == "admin" and not payload.is_active:
+        remaining = await db.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(User.role == "admin", User.is_active.is_(True), User.id != user_id)
+        )
+        if not remaining:
+            raise HTTPException(
+                status_code=400,
+                detail="This is the last active administrator; promote another first",
+            )
+
+    was_active = user.is_active
+    user.is_active = payload.is_active
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.status_change",
+            entity_type="user",
+            entity_id=user_id,
+            detail={
+                "username": user.username,
+                "from_active": was_active,
+                "to_active": payload.is_active,
+            },
+        )
+    )
+    await db.commit()
+    await db.refresh(user)
+    return {**_public_user(user), "is_active": user.is_active}
 
 
 @router.put("/users/{user_id}/role")
@@ -454,6 +618,7 @@ async def google_exchange(payload: ExchangeRequest, db: AsyncSession = Depends(g
     if user is None or not user.is_active:
         raise HTTPException(status_code=400, detail="Account is unavailable")
 
+    await _record_login(db, user)
     return {
         "access_token": _issue_token(user),
         "token_type": "bearer",

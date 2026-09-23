@@ -30,10 +30,16 @@ import { useAuth } from '@/context/AuthContext'
 import { useAuditLogs } from '@/hooks/useOperations'
 import { csvFileName, downloadCsv, toCsv } from '@/lib/csv'
 import { formatDateTime } from '@/lib/dateRange'
+import { useUrlState } from '@/lib/urlState'
 import { apiErrorMessage } from '@/utils/axios'
 import AdminNav from '../components/AdminNav'
 
 const PAGE = 100
+
+// Mirrored into the query string, so "everything this actor did last week" is a
+// link a colleague can open. The page offset is not: it is a position in a log
+// that grows, and a shared link to "page 3" would point somewhere else tomorrow.
+const DEFAULT_FILTERS = { actor: '', action: '', since: '', until: '' }
 
 /** Action families, so "everything the alert engine did" is one selection. */
 function families(actions: string[]): string[] {
@@ -46,18 +52,16 @@ function AuditLogs() {
   const { user } = useAuth()
   const toast = useToast()
 
-  const [actor, setActor] = useState('')
-  const [action, setAction] = useState('')
-  const [since, setSince] = useState('')
-  const [until, setUntil] = useState('')
+  const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
+  const { actor, action, since, until } = filters
   const [offset, setOffset] = useState(0)
 
   const query = { actor, action, since, until, limit: PAGE, offset }
   const logs = useAuditLogs(query, true)
 
-  function change(fn: () => void) {
+  function change(patch: Partial<typeof DEFAULT_FILTERS>) {
     // Any filter change invalidates the current page position.
-    fn()
+    setFilters(patch)
     setOffset(0)
   }
 
@@ -98,7 +102,7 @@ function AuditLogs() {
                 <Select
                   id={id}
                   value={actor}
-                  onChange={(e) => change(() => setActor(e.target.value))}
+                  onChange={(e) => change({ actor: e.target.value })}
                 >
                   <option value="">Anyone</option>
                   {(logs.data?.actors ?? []).map((a) => (
@@ -115,7 +119,7 @@ function AuditLogs() {
                   id={id}
                   aria-describedby={describedBy}
                   value={action}
-                  onChange={(e) => change(() => setAction(e.target.value))}
+                  onChange={(e) => change({ action: e.target.value })}
                 >
                   <option value="">All actions</option>
                   {families(logs.data?.actions ?? []).map((f) => (
@@ -138,7 +142,7 @@ function AuditLogs() {
                   type="date"
                   value={since}
                   max={until || undefined}
-                  onChange={(e) => change(() => setSince(e.target.value))}
+                  onChange={(e) => change({ since: e.target.value })}
                 />
               )}
             </Field>
@@ -149,7 +153,7 @@ function AuditLogs() {
                   type="date"
                   value={until}
                   min={since || undefined}
-                  onChange={(e) => change(() => setUntil(e.target.value))}
+                  onChange={(e) => change({ until: e.target.value })}
                 />
               )}
             </Field>
@@ -158,14 +162,8 @@ function AuditLogs() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() =>
-                change(() => {
-                  setActor('')
-                  setAction('')
-                  setSince('')
-                  setUntil('')
-                })
-              }
+              disabled={!actor && !action && !since && !until}
+              onClick={() => change(DEFAULT_FILTERS)}
             >
               Clear filters
             </Button>
