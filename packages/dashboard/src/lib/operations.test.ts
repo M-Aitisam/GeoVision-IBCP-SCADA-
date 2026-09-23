@@ -291,7 +291,10 @@ describe('report model', () => {
       { multi: [hazard('1', 82, 'CRITICAL'), hazard('2', null, 'INSUFFICIENT_DATA')] }
     )
     expect(report.recommendations.items).toEqual(['Critical (1 district): Immediate intervention required'])
-    expect(report.recommendations.source).toMatch(/§9.6/)
+    // The wording is the backend's: intelligence/hazards.py RECOMMENDED_ACTIONS
+    // is the single definition, and the report cites it rather than the
+    // proposal section it originally came from.
+    expect(report.recommendations.source).toMatch(/hazards\.py/)
     expect(report.notes.join(' ')).toMatch(/1 district\(s\) in scope had insufficient data/)
   })
 

@@ -17,6 +17,7 @@ import type { ClassBand, HazardRegion, RegionSummary } from '@/services/api/geov
 import type { DroughtScoreItem } from '@/services/api/operationsApi'
 import {
   DROUGHT_TIERS,
+  DAMAGE_LEVELS,
   FLOOD_LEVELS,
   HAZARD_LEVELS,
   RISK_LEVELS,
@@ -27,7 +28,16 @@ import {
   spiClass,
 } from './severity'
 
-export type HazardLayerKey = 'drought' | 'ndvi' | 'spi' | 'lst' | 'rain' | 'heat' | 'flood' | 'risk'
+export type HazardLayerKey =
+  | 'drought'
+  | 'ndvi'
+  | 'spi'
+  | 'lst'
+  | 'rain'
+  | 'heat'
+  | 'flood'
+  | 'damage'
+  | 'risk'
 
 export const HAZARD_LAYERS: Array<{ key: HazardLayerKey; label: string; source: string }> = [
   { key: 'drought', label: 'Drought', source: 'Module 9.2 drought score (/features/drought)' },
@@ -37,6 +47,12 @@ export const HAZARD_LAYERS: Array<{ key: HazardLayerKey; label: string; source: 
   { key: 'rain', label: 'Rainfall', source: 'CHIRPS rainfall summed over the last 3 months (/geovision/regions)' },
   { key: 'heat', label: 'Heat stress', source: 'Heat stress hazard score, latest analytics cycle (/intelligence/hazards)' },
   { key: 'flood', label: 'Flood', source: 'Flood hazard score, latest analytics cycle (/intelligence/hazards)' },
+  {
+    key: 'damage',
+    label: 'Building damage',
+    source:
+      'Area-level damage index from Sentinel-1 amplitude change over built-up surface (/intelligence/damage). Not a per-building count.',
+  },
   { key: 'risk', label: 'Risk', source: 'Multi-hazard risk index, latest analytics cycle' },
 ]
 
@@ -46,6 +62,7 @@ export interface LayerData {
   ndviBands?: ClassBand[]
   flood?: Map<string, HazardRegion>
   heat?: Map<string, HazardRegion>
+  damage?: Map<string, HazardRegion>
   risk?: Map<string, HazardRegion>
 }
 
@@ -86,21 +103,32 @@ function fmt(value: number | null | undefined, decimals: number, unit = ''): str
   return `${value.toFixed(decimals)}${unit ? ` ${unit}` : ''}`
 }
 
-const HAZARD_LEGEND_TITLES: Record<'flood' | 'heat' | 'risk', string> = {
+const HAZARD_LEGEND_TITLES: Record<'flood' | 'heat' | 'damage' | 'risk', string> = {
   flood: 'Flood hazard level (backend)',
   heat: 'Heat stress level (backend, 0–100, higher = more severe)',
+  // The title says "of built-up area" because the index is an area statistic.
+  // Labelling it "building damage" alone would invite reading the classes as
+  // counts of buildings, which Sentinel-1 GRD cannot support.
+  damage: 'Damage class of built-up area (backend, area-level not per-building)',
   risk: 'Risk level (backend)',
 }
 
 function hazardView(
-  key: 'flood' | 'heat' | 'risk',
+  key: 'flood' | 'heat' | 'damage' | 'risk',
   rows: Map<string, HazardRegion> | undefined,
   label: string,
   source: string
 ): LayerView {
   const all = rows ? Array.from(rows.values()) : []
   const scored = all.filter((r) => r.score !== null && r.score !== undefined)
-  const levels: readonly string[] = key === 'risk' ? RISK_LEVELS : key === 'flood' ? FLOOD_LEVELS : HAZARD_LEVELS
+  const levels: readonly string[] =
+    key === 'risk'
+      ? RISK_LEVELS
+      : key === 'flood'
+        ? FLOOD_LEVELS
+        : key === 'damage'
+          ? DAMAGE_LEVELS
+          : HAZARD_LEVELS
   let reason: string | null = null
   if (all.length === 0) {
     reason = `No ${label.toLowerCase()} scores have been computed yet.`
@@ -291,6 +319,13 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
     }
   }
 
-  const source = key === 'flood' ? data.flood : key === 'heat' ? data.heat : data.risk
+  const source =
+    key === 'flood'
+      ? data.flood
+      : key === 'heat'
+        ? data.heat
+        : key === 'damage'
+          ? data.damage
+          : data.risk
   return hazardView(key, source, meta.label, meta.source)
 }

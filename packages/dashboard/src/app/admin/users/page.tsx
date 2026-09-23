@@ -3,20 +3,17 @@
 
 // F7 — user administration.
 //
-// Admin only, matching the server: both GET /auth/users and
-// PUT /auth/users/{id}/role are require_admin. The role gate here only decides
-// what to render.
+// Admin only, matching the server: GET /auth/users, POST /auth/users,
+// PUT /auth/users/{id}/role and PUT /auth/users/{id}/status are all
+// require_admin. The role gate here only decides what to render.
 //
 // Search, role/status filtering and CSV export are done in the browser
 // deliberately: /auth/users returns every account in one response (a handful of
 // rows, not a paged resource), so filtering a complete set cannot hide matches.
 // The moment that endpoint becomes paged, this has to move server-side.
 //
-// Not offered, because the backend has no endpoint for it — see
-// docs/backend-api-gaps.md:
-//   - creating an account as an admin (registration is public self-signup)
-//   - disabling/enabling an account (`is_active` is readable, not writable)
-//   - last sign-in time (the users table has no such column)
+// Filters live in the query string (?q=&role=&status=), so a link to
+// "every disabled account" is shareable.
 import { useMemo, useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
@@ -30,30 +27,33 @@ import { useAuth } from '@/context/AuthContext'
 import { useAdminUsers } from '@/hooks/useOperations'
 import { countByRole, filterUsers } from '@/lib/adminUsers'
 import { csvFileName, downloadCsv, toCsv } from '@/lib/csv'
+import { useUrlState } from '@/lib/urlState'
 import AdminNav from '../components/AdminNav'
+import CreateUserDialog from '../components/CreateUserDialog'
 import UserRoles from '../components/UserRoles'
 
 const ACTIVE_OPTIONS = [
   { value: '', label: 'Any status' },
   { value: 'active', label: 'Active' },
-  { value: 'inactive', label: 'Inactive' },
+  { value: 'inactive', label: 'Disabled' },
 ]
+
+const DEFAULT_FILTERS = { q: '', role: '', status: '' }
 
 function Users() {
   const { user } = useAuth()
   const users = useAdminUsers(true)
   const toast = useToast()
 
-  const [search, setSearch] = useState('')
-  const [role, setRole] = useState('')
-  const [status, setStatus] = useState('')
+  const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
+  const [creating, setCreating] = useState(false)
 
   // Memoised, not `users.data?.users ?? []` inline: the fallback array would be
   // a new reference on every render and defeat the useMemo below.
   const all = useMemo(() => users.data?.users ?? [], [users.data])
   const filtered = useMemo(
-    () => filterUsers(all, { search, role, status }),
-    [all, search, role, status]
+    () => filterUsers(all, { search: filters.q, role: filters.role, status: filters.status }),
+    [all, filters.q, filters.role, filters.status]
   )
 
   function exportCsv() {
@@ -70,6 +70,8 @@ function Users() {
       { header: 'role', value: (u) => u.role },
       { header: 'team', value: (u) => u.team },
       { header: 'is_active', value: (u) => (u.is_active ? 'yes' : 'no') },
+      { header: 'auth_method', value: (u) => u.auth_method },
+      { header: 'last_login_at', value: (u) => u.last_login_at },
       { header: 'created_at', value: (u) => u.created_at },
     ])
     downloadCsv(csvFileName('users'), csv)
@@ -77,6 +79,7 @@ function Users() {
   }
 
   const byRole = countByRole(all)
+  const filtersApplied = Boolean(filters.q || filters.role || filters.status)
 
   return (
     <AppShell title="Users">
@@ -84,7 +87,15 @@ function Users() {
         <AdminNav role={user?.role} />
 
         <Panel flush>
-          <PanelHeader title="Accounts" subtitle="GET /auth/users" />
+          <PanelHeader
+            title="Accounts"
+            subtitle="GET /auth/users"
+            actions={
+              <Button size="sm" onClick={() => setCreating(true)}>
+                New account
+              </Button>
+            }
+          />
           <PanelBody>
             <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
               <Metric label="Total" value={users.data?.count ?? null} />
@@ -93,7 +104,10 @@ function Users() {
                 value={users.data ? all.filter((u) => u.is_active).length : null}
               />
               <Metric label="Admins" value={users.data ? byRole.admin ?? 0 : null} />
-              <Metric label="Operators" value={users.data ? byRole.operator ?? 0 : null} />
+              <Metric
+                label="Never signed in"
+                value={users.data ? all.filter((u) => !u.last_login_at).length : null}
+              />
             </div>
           </PanelBody>
         </Panel>
@@ -105,15 +119,19 @@ function Users() {
                 <Input
                   id={id}
                   type="search"
-                  value={search}
+                  value={filters.q}
                   placeholder="Username, name, email or team"
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => setFilters({ q: e.target.value })}
                 />
               )}
             </Field>
             <Field label="Role">
               {({ id }) => (
-                <Select id={id} value={role} onChange={(e) => setRole(e.target.value)}>
+                <Select
+                  id={id}
+                  value={filters.role}
+                  onChange={(e) => setFilters({ role: e.target.value })}
+                >
                   <option value="">Any role</option>
                   {(users.data?.roles ?? []).map((r) => (
                     <option key={r} value={r}>
@@ -125,7 +143,11 @@ function Users() {
             </Field>
             <Field label="Status">
               {({ id }) => (
-                <Select id={id} value={status} onChange={(e) => setStatus(e.target.value)}>
+                <Select
+                  id={id}
+                  value={filters.status}
+                  onChange={(e) => setFilters({ status: e.target.value })}
+                >
                   {ACTIVE_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
@@ -136,6 +158,14 @@ function Users() {
             </Field>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!filtersApplied}
+              onClick={() => setFilters(DEFAULT_FILTERS)}
+            >
+              Clear filters
+            </Button>
             <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!users.data}>
               Export CSV
             </Button>
@@ -150,10 +180,16 @@ function Users() {
         <UserRoles rows={filtered} />
 
         <p className="text-caption text-content-subtle">
-          Creating an account, disabling one, and last sign-in time are not available: the backend
-          has no endpoint or column for them. See docs/backend-api-gaps.md.
+          Password resets are not available: the backend has no reset endpoint, so a forgotten
+          password needs a new account. See docs/backend-api-gaps.md.
         </p>
       </div>
+
+      <CreateUserDialog
+        open={creating}
+        onOpenChange={setCreating}
+        roles={users.data?.roles ?? ['admin', 'operator', 'user', 'viewer']}
+      />
     </AppShell>
   )
 }

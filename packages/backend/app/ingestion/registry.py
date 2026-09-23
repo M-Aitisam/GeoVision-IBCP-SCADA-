@@ -120,6 +120,17 @@ class DerivedSpec:
     # a per-pixel classification becomes a regional areal statistic without
     # ever downloading a raster.
     threshold: Optional[float] = None
+    # Terrain filter for mask-style indices, in degrees of slope.
+    #
+    # Open water ponds on flat ground. Radar shadow, dry rock faces and smooth
+    # slopes are also dark in VV and would otherwise be counted as water. When
+    # set, the mask additionally requires slope below this value, computed from
+    # the SRTM DEM inside Earth Engine, which removes the terrain-driven false
+    # positives without any imagery crossing the wire.
+    #
+    # None leaves the mask untouched, so an existing dataset's behaviour is
+    # unchanged until it opts in.
+    max_slope_degrees: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -351,6 +362,10 @@ DATASETS: dict[str, DatasetConfig] = {
                 Reducer.MEAN,
                 ValueRange(0.0, 1.0),
                 threshold=-15.0,
+                # Flood water stands on flat ground. 5 degrees excludes hill
+                # slopes and the radar shadow behind them while keeping every
+                # floodplain in the Indus basin, which is far flatter than that.
+                max_slope_degrees=5.0,
             ),
         ),
         chunk_days=30,
