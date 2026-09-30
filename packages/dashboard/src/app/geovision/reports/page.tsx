@@ -12,6 +12,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useHazards, useHierarchy, useRegionGeometry } from '@/hooks/useGeovision'
@@ -160,7 +161,7 @@ function Reports() {
 
   return (
     <AppShell title="Reports">
-      <div className="mx-auto grid max-w-shell gap-4 px-4 py-4 lg:grid-cols-[24rem_minmax(0,1fr)]">
+      <PageBody layout="bare" className="grid gap-4 lg:grid-cols-[24rem_minmax(0,1fr)]">
         <div className="space-y-4">
           <Panel flush>
             <PanelHeader title="Configure report" />
@@ -210,7 +211,7 @@ function Reports() {
             <ReportPreview report={report} geometry={geometry.data as unknown as FeatureCollection | undefined} />
           )}
         </div>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

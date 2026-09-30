@@ -16,6 +16,7 @@ import { ArrowRight } from 'lucide-react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import Metric from '@/components/ui/Metric'
 import SeverityBadge from '@/components/ui/SeverityBadge'
@@ -60,7 +61,7 @@ function AdminOverview() {
 
   return (
     <AppShell title="Administration">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         <Panel flush>
@@ -295,7 +296,7 @@ function AdminOverview() {
           </Link>
           .
         </p>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

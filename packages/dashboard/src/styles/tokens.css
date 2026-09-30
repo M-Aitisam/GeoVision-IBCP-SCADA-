@@ -334,6 +334,29 @@ html:has(.gv-app) {
   color: hsl(var(--gv-text-subtle));
 }
 
+/* ---------------------------------------------------------------------------
+ * Select control
+ *
+ * The native arrow is drawn by the OS, so a <select> looked different on
+ * Windows, macOS and Linux while every other control in the filter row was
+ * ours — and the `pr-8` reserved for it sat empty on platforms that draw a
+ * narrow caret. `appearance: none` plus our own chevron makes a dropdown match
+ * the inputs beside it on every platform.
+ *
+ * The chevron is a neutral mid-grey rather than a token: a background-image URL
+ * cannot read a CSS variable, and this hue is legible on both the light and the
+ * dark surface. Selected text keeps using the themed token colours.
+ * ------------------------------------------------------------------------- */
+
+.gv-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238b96a8' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.5l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.55rem center;
+  background-size: 0.8125rem;
+}
+
 /* Focus ring, applied globally so keyboard navigation is never invisible. */
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid hsl(var(--gv-ring));

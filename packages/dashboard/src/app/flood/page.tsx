@@ -4,6 +4,7 @@
 import Link from 'next/link'
 import { Droplets } from 'lucide-react'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import { Panel, PanelHeader } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/States'
@@ -11,7 +12,7 @@ import { EmptyState } from '@/components/ui/States'
 function FloodContent() {
   return (
     <AppShell title="Flood SCADA">
-      <div className="mx-auto max-w-5xl space-y-4">
+      <PageBody width="narrow">
         <Panel flush>
           <PanelHeader
             title="Barrage gate control"
@@ -36,7 +37,7 @@ function FloodContent() {
             }
           />
         </Panel>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

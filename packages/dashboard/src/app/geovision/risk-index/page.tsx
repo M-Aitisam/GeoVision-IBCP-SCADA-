@@ -16,6 +16,7 @@ import { useSearchParams } from 'next/navigation'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useHazards, useRegionGeometry } from '@/hooks/useGeovision'
@@ -227,7 +228,7 @@ function RiskIndex() {
 
   return (
     <AppShell title="Multi-hazard risk index">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div role="tablist" aria-label="Hazard" className="flex flex-wrap gap-1 rounded border border-line bg-surface p-1">
             {RISK_HAZARDS.map((h) => {
@@ -272,7 +273,7 @@ function RiskIndex() {
         </div>
         {body}
         {active.data?.disclaimer && <p className="text-micro text-content-subtle">{active.data.disclaimer}</p>}
-      </div>
+      </PageBody>
     </AppShell>
   )
 }
