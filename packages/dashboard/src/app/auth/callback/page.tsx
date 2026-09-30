@@ -65,13 +65,13 @@ function AuthCallbackInner() {
           <div className="text-red-500 text-5xl mb-4" aria-hidden="true">
             ⚠️
           </div>
-          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+          <h1 className="text-xl font-bold text-content mb-2">
             Authentication failed
           </h1>
-          <p className="text-gray-500 dark:text-gray-400 text-sm">{error}</p>
+          <p className="text-content-muted text-sm">{error}</p>
           <button
             onClick={() => router.push('/login')}
-            className="mt-6 px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition"
+            className="mt-6 px-4 py-2 bg-brand text-white rounded-lg font-medium hover:bg-brand-hover transition"
           >
             Back to login
           </button>
@@ -83,8 +83,8 @@ function AuthCallbackInner() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
       <div className="text-center">
-        <Loader2 className="w-10 h-10 text-blue-600 animate-spin mx-auto mb-4" />
-        <p className="text-gray-600 dark:text-gray-300 font-medium">
+        <Loader2 className="w-10 h-10 text-brand animate-spin mx-auto mb-4" />
+        <p className="text-content-muted font-medium">
           Completing sign-in…
         </p>
       </div>

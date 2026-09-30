@@ -168,7 +168,7 @@ export default function VegetationTable() {
                     onClick={() => selectRegion(selected ? null : r.region_id)}
                     className={`cursor-pointer ${
                       selected
-                        ? 'bg-blue-50 dark:bg-blue-950/40'
+                        ? 'bg-brand/10/40'
                         : 'hover:bg-surface-sunken/50'
                     }`}
                   >
