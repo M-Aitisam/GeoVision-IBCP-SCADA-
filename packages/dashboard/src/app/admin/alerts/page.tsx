@@ -19,6 +19,7 @@ import Link from 'next/link'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
@@ -112,7 +113,7 @@ function AlertConfig() {
 
   return (
     <AppShell title="Alert configuration">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         <Panel flush>
@@ -267,7 +268,7 @@ function AlertConfig() {
           </Link>
           .
         </p>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

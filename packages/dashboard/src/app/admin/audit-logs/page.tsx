@@ -20,9 +20,11 @@ import { useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import Button from '@/components/ui/Button'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { Field, Input, Select } from '@/components/ui/Field'
+import FilterBar from '@/components/ui/FilterBar'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
@@ -92,10 +94,36 @@ function AuditLogs() {
 
   return (
     <AppShell title="Audit logs">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
-        <Panel>
+        <FilterBar
+          actions={
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!actor && !action && !since && !until}
+                onClick={() => change(DEFAULT_FILTERS)}
+              >
+                Clear filters
+              </Button>
+              <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!logs.data}>
+                Export this page
+              </Button>
+            </>
+          }
+          summary={
+            <>
+              {logs.data
+                ? total === 0
+                  ? 'No matching entries'
+                  : `Showing ${shownFrom}–${shownTo} of ${total.toLocaleString('en-US')}`
+                : 'Loading…'}
+              {logs.isFetching ? ' · refreshing…' : ''}
+            </>
+          }
+        >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Actor">
               {({ id }) => (
@@ -158,28 +186,7 @@ function AuditLogs() {
               )}
             </Field>
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!actor && !action && !since && !until}
-              onClick={() => change(DEFAULT_FILTERS)}
-            >
-              Clear filters
-            </Button>
-            <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!logs.data}>
-              Export this page
-            </Button>
-            <p className="text-caption text-content-subtle" aria-live="polite">
-              {logs.data
-                ? total === 0
-                  ? 'No matching entries'
-                  : `Showing ${shownFrom}–${shownTo} of ${total.toLocaleString('en-US')}`
-                : 'Loading…'}
-              {logs.isFetching ? ' · refreshing…' : ''}
-            </p>
-          </div>
-        </Panel>
+        </FilterBar>
 
         <Panel flush>
           <PanelHeader
@@ -294,7 +301,7 @@ function AuditLogs() {
             </PanelBody>
           )}
         </Panel>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

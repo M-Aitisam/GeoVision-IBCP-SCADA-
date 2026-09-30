@@ -15,6 +15,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel } from '@/components/ui/Card'
 import { Field, Select } from '@/components/ui/Field'
 import { ErrorState } from '@/components/ui/States'
@@ -91,7 +92,7 @@ function Trends() {
 
   return (
     <AppShell title="Trend analytics">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <Panel className="space-y-4">
           {hierarchy.isError ? (
             <ErrorState
@@ -175,7 +176,7 @@ function Trends() {
             <ComparisonChart options={options} range={range} initial={region ? [region] : []} key={region ?? 'none'} />
           )}
         </div>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

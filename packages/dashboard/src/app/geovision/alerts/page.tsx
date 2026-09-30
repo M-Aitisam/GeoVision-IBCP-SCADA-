@@ -18,6 +18,7 @@ import { useSearchParams } from 'next/navigation'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import Button from '@/components/ui/Button'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
@@ -63,7 +64,7 @@ function AlertCenter() {
 
   return (
     <AppShell title="Alert Center">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         {alerts.data?.disclaimer && (
           <p role="note" className="rounded border border-line bg-surface-sunken px-3 py-2 text-caption text-content-muted">
             {alerts.data.disclaimer}
@@ -164,7 +165,7 @@ function AlertCenter() {
 
           <AlertSubscription />
         </div>
-      </div>
+      </PageBody>
 
       {openAlert && (
         <AlertDetails alert={openAlert} canOperate={operator} onClose={() => setOpenAlert(null)} />
