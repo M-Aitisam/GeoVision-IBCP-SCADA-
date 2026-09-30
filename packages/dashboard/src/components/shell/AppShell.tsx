@@ -11,7 +11,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
-import { LogOut, Menu, PanelLeftClose, PanelLeft, X } from 'lucide-react'
+import { LogOut, Menu, PanelLeftClose, PanelLeft, Satellite, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { cn } from '@/lib/cn'
 import ThemeToggle from '@/components/shared/ThemeToggle'
@@ -56,9 +56,13 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   const isActive = (href: string) => pathname === href.split('#')[0]
 
   const rail = (
-    <nav aria-label="Primary" className="flex h-full flex-col gap-4 overflow-y-auto py-3">
-      {sections.map((section) => (
+    <nav aria-label="Primary" className="flex h-full flex-col gap-3 overflow-y-auto py-3">
+      {sections.map((section, i) => (
         <div key={section.label}>
+          {/* A fading hairline between groups. Collapsed, the labels are gone
+              and the rule is the only thing still separating the groups, so it
+              is drawn in both states. */}
+          {i > 0 && <div className="gv-rule mx-3 mb-2.5" aria-hidden="true" />}
           {!collapsed && (
             <p className="px-3 pb-1.5 text-micro font-semibold uppercase tracking-widest text-content-subtle">
               {section.label}
@@ -103,7 +107,26 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   )
 
   return (
-    <div className="gv-app flex min-h-screen bg-canvas text-content">
+    // No texture on the frame itself. A grid stretched behind the entire app
+    // reads as an empty screen with a pattern on it — the eye registers the
+    // repetition, not the content. Texture now belongs to specific surfaces
+    // that earn it (the dashboard hero, empty states), where it has edges and
+    // reads as deliberate.
+    <div className="gv-app relative flex min-h-screen bg-canvas text-content">
+      {/* Keyboard users land here first; without it the only way past 40-odd
+          rail links is to tab through all of them on every page.
+          Parked off the top edge with a transform rather than `sr-only` +
+          `focus:not-sr-only`: those two both set `position`, so which one wins
+          depends on Tailwind's utility ordering, and losing that race puts a
+          visible link in the layout on every page. A transform cannot collide
+          with anything. */}
+      <a
+        href="#main"
+        className="absolute left-3 top-3 z-modal -translate-y-16 rounded bg-brand px-3 py-2 text-label font-medium text-brand-fg shadow-lg transition-transform duration-gv ease-gv focus-visible:translate-y-0"
+      >
+        Skip to content
+      </a>
+
       {/* Desktop rail */}
       <aside
         className={cn(
@@ -117,15 +140,26 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
             collapsed && 'justify-center px-0'
           )}
         >
-          <Link href="/" className="flex items-center gap-2 overflow-hidden">
+          <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
+            {/* The mark reads as an instrument badge rather than a flat initial
+                tile: a hairline ring and the accent-to-brand sweep tie it to the
+                hero, and the brackets are the same registration motif the
+                landing page uses. */}
             <span
               aria-hidden="true"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-brand text-[11px] font-bold text-brand-fg"
+              className="gv-bracket relative flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-gradient-to-br from-brand to-accent ring-1 ring-inset ring-white/15"
             >
-              GV
+              <Satellite className="h-3.5 w-3.5 text-white" />
             </span>
             {!collapsed && (
-              <span className="truncate text-sm font-semibold tracking-tight">GeoVision</span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold leading-tight tracking-tight">
+                  GeoVision
+                </span>
+                <span className="gv-index block truncate text-micro uppercase text-content-subtle">
+                  Earth intelligence
+                </span>
+              </span>
             )}
           </Link>
         </div>
@@ -197,19 +231,40 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
 
           {title && <h1 className="truncate text-sm font-semibold tracking-tight">{title}</h1>}
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-1.5">
             {actions}
+            {actions && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-line" />}
             <ThemeToggle />
             {user && (
               <>
+                {/* A rule, so the account cluster reads as one group rather than
+                    as two more buttons in the same row of controls. */}
+                <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-line" />
                 <div className="hidden items-center gap-2 sm:flex">
-                  <span className="max-w-[12rem] truncate text-label text-content-muted">
-                    {user.full_name || user.username}
+                  {/* Initials stand in for an avatar; the API exposes no image. */}
+                  <span
+                    aria-hidden="true"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-[10px] font-semibold uppercase text-content-muted ring-1 ring-inset ring-line"
+                  >
+                    {(user.full_name || user.username).slice(0, 2)}
                   </span>
-                  {/* Role is shown, not merely enforced: an operator should be
-                      able to tell at a glance why a control is missing. */}
-                  <Badge tone="brand">{user.role}</Badge>
+                  <span className="min-w-0 leading-tight">
+                    <span className="block max-w-[12rem] truncate text-label font-medium text-content">
+                      {user.full_name || user.username}
+                    </span>
+                    {/* Role is shown, not merely enforced: an operator should be
+                        able to tell at a glance why a control is missing. */}
+                    <span className="block text-micro uppercase tracking-wider text-content-subtle">
+                      {user.role}
+                      {user.team ? ` · ${user.team}` : ''}
+                    </span>
+                  </span>
                 </div>
+                {/* The badge carries the role on narrow viewports, where the
+                    text block above is hidden. */}
+                <Badge tone="brand" className="sm:hidden">
+                  {user.role}
+                </Badge>
                 <Button variant="ghost" size="icon" onClick={logout} aria-label="Sign out">
                   <LogOut className="h-4 w-4" />
                 </Button>
@@ -218,7 +273,9 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
           </div>
         </header>
 
-        <main className={cn('min-w-0 flex-1', flush ? '' : 'p-4')}>{children}</main>
+        <main id="main" className={cn('min-w-0 flex-1', flush ? '' : 'p-4')}>
+          {children}
+        </main>
       </div>
     </div>
   )

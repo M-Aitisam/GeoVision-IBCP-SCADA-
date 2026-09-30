@@ -16,6 +16,7 @@
 // and "measured as zero" are different facts about ingestion health.
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import Metric from '@/components/ui/Metric'
 import SeverityBadge from '@/components/ui/SeverityBadge'
@@ -69,7 +70,7 @@ function DataQuality() {
 
   return (
     <AppShell title="Data quality">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         <Panel flush>
@@ -302,7 +303,7 @@ function DataQuality() {
             </PanelBody>
           )}
         </Panel>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

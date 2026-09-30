@@ -18,9 +18,11 @@ import { useMemo, useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import Button from '@/components/ui/Button'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { Field, Input, Select } from '@/components/ui/Field'
+import FilterBar from '@/components/ui/FilterBar'
 import Metric from '@/components/ui/Metric'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
@@ -83,7 +85,7 @@ function Users() {
 
   return (
     <AppShell title="Users">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         <Panel flush>
@@ -112,7 +114,28 @@ function Users() {
           </PanelBody>
         </Panel>
 
-        <Panel>
+        <FilterBar
+          actions={
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!filtersApplied}
+                onClick={() => setFilters(DEFAULT_FILTERS)}
+              >
+                Clear filters
+              </Button>
+              <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!users.data}>
+                Export CSV
+              </Button>
+            </>
+          }
+          summary={
+            users.data
+              ? `${filtered.length} of ${all.length} account(s) shown`
+              : 'Loading accounts…'
+          }
+        >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <Field label="Search" className="sm:col-span-2">
               {({ id }) => (
@@ -157,25 +180,7 @@ function Users() {
               )}
             </Field>
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!filtersApplied}
-              onClick={() => setFilters(DEFAULT_FILTERS)}
-            >
-              Clear filters
-            </Button>
-            <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!users.data}>
-              Export CSV
-            </Button>
-            <p className="text-caption text-content-subtle" aria-live="polite">
-              {users.data
-                ? `${filtered.length} of ${all.length} account(s) shown`
-                : 'Loading accounts…'}
-            </p>
-          </div>
-        </Panel>
+        </FilterBar>
 
         <UserRoles rows={filtered} />
 
@@ -183,7 +188,7 @@ function Users() {
           Password resets are not available: the backend has no reset endpoint, so a forgotten
           password needs a new account. See docs/backend-api-gaps.md.
         </p>
-      </div>
+      </PageBody>
 
       <CreateUserDialog
         open={creating}
