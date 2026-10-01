@@ -82,6 +82,18 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # Whether POST /auth/register accepts public self-signup.
+    #
+    # Default False, because access to this platform is granted by an
+    # administrator: a Google account proves identity, not authorisation. With
+    # self-signup open, anyone could create their own active account with a
+    # password and sign in, which would make the admin-provisioning requirement
+    # decorative. Administrators provision accounts through POST /auth/users.
+    #
+    # Set ALLOW_SELF_REGISTRATION=true to restore open signup. Existing accounts
+    # are unaffected either way.
+    ALLOW_SELF_REGISTRATION: bool = False
+
     # ---------------------------------------------------------------
     # Section 9.7 — alert notification delivery
     # ---------------------------------------------------------------

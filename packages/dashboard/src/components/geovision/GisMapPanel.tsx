@@ -222,8 +222,8 @@ function ConditionLegend({
             {' '}
             <strong>{unknown} region(s) show grey</strong>
             {isAnomalyBased
-              ? ` — fewer than ${scale?.anomaly_thresholds.min_baseline_years} prior years of this season are stored, so there is no basis to judge them yet. Run the historical backfill to populate it.`
-              : ' — no observation in this period.'}
+              ? `: fewer than ${scale?.anomaly_thresholds.min_baseline_years} prior years of this season are stored, so there is no basis to judge them yet. Run the historical backfill to populate it.`
+              : ': no observation in this period.'}
           </>
         )}
       </p>

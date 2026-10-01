@@ -149,7 +149,7 @@ export default function KpiGrid({
       <KpiCard kpi={kpis.lst_day_c} icon={Thermometer} decimals={1} />
       <KpiCard kpi={kpis.lst_night_c} icon={Moon} decimals={1} />
       {/* Crop condition is a classification derived from NDVI, so its card
-          shows the class plus the NDVI it was derived from — never presented
+          shows the class plus the NDVI it was derived from, never presented
           as an independent measurement. */}
       <KpiCard kpi={kpis.crop_condition} icon={Sprout} />
       <InfoCard

@@ -17,6 +17,8 @@ import { cn } from '@/lib/cn'
 import ThemeToggle from '@/components/shared/ThemeToggle'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
+import Breadcrumb from './Breadcrumb'
+import NotificationBell from './NotificationBell'
 import { visibleSections } from './navigation'
 
 export interface AppShellProps {
@@ -32,7 +34,16 @@ export interface AppShellProps {
 export default function AppShell({ children, title, actions, flush }: AppShellProps) {
   const { user, logout } = useAuth()
   const pathname = usePathname()
-  const [collapsed, setCollapsed] = useState(false)
+  // The rail rests as an icon strip and opens when the pointer is over it.
+  //
+  // `pinnedOpen` is the explicit choice made with the button at its foot, and it
+  // wins: someone who pinned it open does not want it closing when the pointer
+  // leaves. `hovered` is the transient state. The reserved width in the layout
+  // follows `pinnedOpen` alone, so the opened rail floats over the content
+  // instead of reflowing the whole page every time the pointer crosses it.
+  const [pinnedOpen, setPinnedOpen] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const expanded = pinnedOpen || hovered
   const [mobileOpen, setMobileOpen] = useState(false)
 
   const sections = visibleSections(user?.role)
@@ -63,7 +74,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
               and the rule is the only thing still separating the groups, so it
               is drawn in both states. */}
           {i > 0 && <div className="gv-rule mx-3 mb-2.5" aria-hidden="true" />}
-          {!collapsed && (
+          {expanded && (
             <p className="px-3 pb-1.5 text-micro font-semibold uppercase tracking-widest text-content-subtle">
               {section.label}
             </p>
@@ -75,16 +86,16 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                 <li key={item.name}>
                   <Link
                     href={item.href}
-                    // The description doubles as the tooltip when collapsed, so
+                    // The description doubles as the tooltip while the rail is an icon strip, so
                     // an icon-only rail is still identifiable.
-                    title={collapsed ? item.name + ' - ' + item.description : item.description}
+                    title={expanded ? item.description : item.name + ' - ' + item.description}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
                       'group relative flex items-center gap-2.5 rounded px-2.5 py-1.5 text-label transition-colors duration-gv ease-gv',
                       active
                         ? 'bg-brand/10 font-medium text-brand'
                         : 'text-content-muted hover:bg-surface-sunken hover:text-content',
-                      collapsed && 'justify-center px-0'
+                      !expanded && 'justify-center px-0'
                     )}
                   >
                     {/* Active marker on the rail edge, legible even collapsed. */}
@@ -95,7 +106,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                       />
                     )}
                     <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
+                    {expanded && <span className="truncate">{item.name}</span>}
                   </Link>
                 </li>
               )
@@ -127,17 +138,42 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
         Skip to content
       </a>
 
-      {/* Desktop rail */}
+      {/* Desktop rail.
+          The <aside> reserves the resting width; the panel inside it is the
+          thing that grows. Separating the two is what lets the opened rail
+          float over the content rather than pushing every page sideways each
+          time the pointer crosses it.
+          Focus opens it too: a rail that only responds to hover is unusable
+          with a keyboard, where the labels would never appear at all. */}
       <aside
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocusCapture={() => setHovered(true)}
+        onBlurCapture={(e) => {
+          // Only close once focus has actually left the rail, not while it is
+          // moving between two links inside it.
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHovered(false)
+        }}
         className={cn(
-          'sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-gv ease-gv lg:flex',
-          collapsed ? 'w-sidebar-collapsed' : 'w-sidebar'
+          // Above the header (z-header) so the opened panel is not clipped by it.
+          'sticky top-0 z-drawer hidden h-screen shrink-0 lg:block',
+          pinnedOpen ? 'w-sidebar' : 'w-sidebar-collapsed'
         )}
       >
         <div
           className={cn(
+            'absolute inset-y-0 left-0 flex flex-col overflow-hidden border-r border-line bg-surface',
+            'transition-[width] duration-gv ease-gv',
+            expanded ? 'w-sidebar' : 'w-sidebar-collapsed',
+            // The shadow appears only while it is genuinely overhanging the
+            // content, so a pinned-open rail stays flat against the page.
+            !pinnedOpen && hovered && 'shadow-lg'
+          )}
+        >
+        <div
+          className={cn(
             'flex h-header shrink-0 items-center gap-2 border-b border-line px-3',
-            collapsed && 'justify-center px-0'
+            !expanded && 'justify-center px-0'
           )}
         >
           <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
@@ -151,7 +187,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
             >
               <Satellite className="h-3.5 w-3.5 text-white" />
             </span>
-            {!collapsed && (
+            {expanded && (
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold leading-tight tracking-tight">
                   GeoVision
@@ -167,22 +203,32 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
         <div className="min-h-0 flex-1">{rail}</div>
 
         <div className="shrink-0 border-t border-line p-2">
+          {/* Pins the rail open so it stops closing when the pointer leaves.
+              Kept because hover is not available on a touch screen, where this
+              button is the only way to read the labels. */}
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={() => setPinnedOpen((p) => !p)}
+            aria-pressed={pinnedOpen}
+            aria-label={pinnedOpen ? 'Unpin sidebar' : 'Keep sidebar open'}
             className="w-full justify-center"
           >
-            {collapsed ? (
-              <PanelLeft className="h-4 w-4" />
-            ) : (
+            {pinnedOpen ? (
               <>
                 <PanelLeftClose className="h-4 w-4" />
-                <span>Collapse</span>
+                <span>Unpin</span>
               </>
+            ) : expanded ? (
+              <>
+                <PanelLeft className="h-4 w-4" />
+                <span>Keep open</span>
+              </>
+            ) : (
+              <PanelLeft className="h-4 w-4" />
             )}
           </Button>
+        </div>
         </div>
       </aside>
 
@@ -229,11 +275,17 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
             <Menu className="h-4 w-4" />
           </Button>
 
-          {title && <h1 className="truncate text-sm font-semibold tracking-tight">{title}</h1>}
+          {/* The trail replaces the bare page title: it names the page *and*
+              where it sits, and it is derived from the route rather than from
+              the `title` prop, so it cannot disagree with the sidebar. `title`
+              is still honoured for the document heading below. */}
+          <Breadcrumb />
+          {title && <h1 className="sr-only">{title}</h1>}
 
           <div className="ml-auto flex items-center gap-1.5">
             {actions}
             {actions && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-line" />}
+            <NotificationBell />
             <ThemeToggle />
             {user && (
               <>

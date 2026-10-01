@@ -10,12 +10,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThemeProvider } from '@/context/ThemeContext'
 import { ToastProvider } from '@/components/ui/Toast'
 import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
 import { adminApi, type AuditLogResponse, type ModelInfo } from '@/services/api/operationsApi'
+import { intelligenceApi } from '@/services/api/geovisionApi'
 import { countByRole, filterUsers } from '@/lib/adminUsers'
 import { EMPTY_NEW_USER, toCreatePayload, validateNewUser } from '@/lib/newUser'
 import type { AdminUser } from '@/services/api/operationsApi'
@@ -34,6 +35,20 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
+
+// AppShell's notification bell queries active alerts on every page, so a
+// page-level test that does not stub it makes a real XHR to the API and
+// jsdom logs the connection failure. Stubbed once here rather than in each
+// test: the bell is shell furniture, not the subject of any of them.
+beforeEach(() => {
+  vi.spyOn(intelligenceApi, 'alerts').mockResolvedValue({
+    status: 'success',
+    count: 0,
+    active_by_severity: {},
+    alerts: [],
+    disclaimer: '',
+  })
+})
 
 function wrap(ui: ReactNode) {
   const client = new QueryClient({
@@ -322,6 +337,10 @@ describe('validateNewUser', () => {
     ...EMPTY_NEW_USER,
     username: 'newcomer',
     email: 'newcomer@example.org',
+    // The password rules only apply when a password is being set, so these
+    // cases are explicit about the sign-in method rather than relying on the
+    // form's default.
+    signIn: 'password' as const,
     password: 'a-strong-enough-password',
   }
 
@@ -349,6 +368,45 @@ describe('validateNewUser', () => {
     // the byte limit the server rejects.
     expect(validateNewUser({ ...valid, password: 'é'.repeat(72) })).toHaveProperty('password')
     expect(validateNewUser({ ...valid, password: 'a'.repeat(72) })).not.toHaveProperty('password')
+  })
+
+  it('does not demand a password for a Google account', () => {
+    // A Google-authorized account is provisioned without one; requiring a
+    // password the server discards would be a field filled in for nothing.
+    const google = { ...valid, signIn: 'google' as const, password: '' }
+    expect(validateNewUser(google)).not.toHaveProperty('password')
+    expect(validateNewUser(google)).toEqual({})
+  })
+
+  it('still validates the address for a Google account', () => {
+    // The address is the whole authorization: it is what the Google callback
+    // matches on, so a typo here authorizes nobody.
+    const google = { ...valid, signIn: 'google' as const, password: '', email: 'nope' }
+    expect(validateNewUser(google)).toHaveProperty('email')
+  })
+})
+
+describe('toCreatePayload sign-in method', () => {
+  const base = {
+    ...EMPTY_NEW_USER,
+    username: 'colleague',
+    email: 'colleague@example.org',
+  }
+
+  it('sends no password for a Google account', () => {
+    // null, not '': the server's min_length would reject an empty string, and
+    // null is what marks the row as password-less and Google-claimable.
+    const payload = toCreatePayload({ ...base, signIn: 'google', password: 'ignored' })
+    expect(payload.password).toBeNull()
+  })
+
+  it('sends the password for a password account', () => {
+    const payload = toCreatePayload({
+      ...base,
+      signIn: 'password',
+      password: 'a-strong-enough-password',
+    })
+    expect(payload.password).toBe('a-strong-enough-password')
   })
 })
 
@@ -393,13 +451,53 @@ describe('users page', () => {
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.type(dialog.getByLabelText(/Username/), 'newcomer')
     await userEvent.type(dialog.getByLabelText(/Email/), 'newcomer@example.org')
+    await userEvent.selectOptions(dialog.getByLabelText(/Sign-in method/), 'password')
     await userEvent.type(dialog.getByLabelText(/Temporary password/), 'a-strong-enough-password')
     await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'operator')
     await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
 
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ username: 'newcomer', role: 'operator' })
+        expect.objectContaining({
+          username: 'newcomer',
+          role: 'operator',
+          password: 'a-strong-enough-password',
+        })
+      )
+    )
+  })
+
+  it('authorizes a Google address without asking for a password', async () => {
+    // The provisioning path for this platform's normal user: the administrator
+    // authorizes an email address, and the person signs in with Google.
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
+      ...USERS[1],
+      id: '10',
+      username: 'googler',
+      role: 'viewer',
+    })
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    // Google is the default, so no password field is even offered.
+    expect(dialog.queryByLabelText(/Temporary password/)).not.toBeInTheDocument()
+    await userEvent.type(dialog.getByLabelText(/Username/), 'googler')
+    await userEvent.type(dialog.getByLabelText(/Email/), 'googler@example.org')
+    await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'viewer')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          username: 'googler',
+          email: 'googler@example.org',
+          role: 'viewer',
+          // The marker that makes this account Google-claimable.
+          password: null,
+        })
       )
     )
   })
