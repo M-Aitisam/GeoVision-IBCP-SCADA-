@@ -336,7 +336,14 @@ export interface AdminUser {
 export interface NewAdminUser {
   username: string
   email: string
-  password: string
+  /**
+   * `null` provisions a password-less account, which is how an administrator
+   * authorizes an email address for Google sign-in: POST /auth/token refuses an
+   * account with no hash, and the Google callback links the subject id on first
+   * sign-in. A string sets a password and leaves the account unclaimable by
+   * Google.
+   */
+  password: string | null
   full_name: string | null
   role: string
   team: string | null

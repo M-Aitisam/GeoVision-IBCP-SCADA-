@@ -135,8 +135,7 @@ export default function PageHero({
         <div className="flex flex-col gap-5 px-5 py-6 sm:px-7 sm:py-8 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 max-w-2xl">
             {eyebrow && (
-              <p className="gv-index flex items-center gap-2.5 text-micro font-semibold uppercase text-cyan-300/90">
-                <span aria-hidden="true" className="h-px w-7 bg-cyan-300/60" />
+              <p className="gv-index text-micro font-semibold uppercase text-cyan-300/90">
                 {eyebrow}
               </p>
             )}

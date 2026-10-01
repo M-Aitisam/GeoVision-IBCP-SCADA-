@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -57,7 +57,12 @@ class RegisterRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def _within_bcrypt_limit(cls, v: str) -> str:
+    def _within_bcrypt_limit(cls, v: Optional[str]) -> Optional[str]:
+        # Optional-tolerant because CreateUserRequest makes this field optional
+        # (a password-less account is provisioned for Google sign-in). It is
+        # still required here, so None never arrives on a self-signup.
+        if v is None:
+            return v
         # Enforced in bytes because that is what bcrypt actually limits.
         if len(v.encode("utf-8")) > BCRYPT_MAX_BYTES:
             raise ValueError(
@@ -73,8 +78,18 @@ class CreateUserRequest(RegisterRequest):
     Unlike RegisterRequest this *does* accept role and team, because the caller
     has already been proven to be an administrator by require_admin. Self-signup
     still cannot set either.
+
+    `password` is optional here, and omitting it is how an administrator
+    provisions an account for Google sign-in: a password-less row cannot be
+    signed into with POST /auth/token (it requires a hash), so in this schema
+    "no password and no google_id" means exactly one thing — an account waiting
+    for its owner to claim it with Google. The Google callback links the subject
+    id on first sign-in. An account created *with* a password is a password
+    account and stays unclaimable by Google, which is what stops anyone holding
+    the matching mailbox from taking it over.
     """
 
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
     role: str = DEFAULT_ROLE
     team: Optional[str] = None
 
@@ -148,7 +163,22 @@ def _issue_token(user: User) -> str:
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
-    """Register a new user. Always created with the default (unprivileged) role."""
+    """Register a new user. Always created with the default (unprivileged) role.
+
+    Closed by default. Restricting Google sign-in to administrator-provisioned
+    accounts would be decorative while anyone could still POST here and create
+    their own active account with a password. Set ALLOW_SELF_REGISTRATION=true
+    to reopen it; administrators provision accounts via POST /auth/users.
+    """
+    if not settings.ALLOW_SELF_REGISTRATION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Self-registration is disabled. Accounts are created by an "
+                "administrator — please contact the administrator for access."
+            ),
+        )
+
     if await db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(status_code=400, detail="Username already exists")
     if await db.scalar(select(User).where(User.email == payload.email)):
@@ -282,7 +312,11 @@ async def create_user(
         username=payload.username,
         email=payload.email,
         full_name=payload.full_name,
-        hashed_password=get_password_hash(payload.password),
+        # No password means a Google-only account: the row exists and is
+        # authorised, and the first Google sign-in on this address claims it.
+        hashed_password=(
+            get_password_hash(payload.password) if payload.password else None
+        ),
         role=payload.role,
         team=payload.team,
         # Explicit, not left to the column default: the default is applied by
@@ -304,6 +338,10 @@ async def create_user(
                 "role": user.role,
                 "team": user.team,
                 "created_by": "admin_api",
+                # Which sign-in method this account was provisioned for, so the
+                # trail shows whether the admin handed out a password or
+                # authorised a Google address.
+                "sign_in": "password" if payload.password else "google",
             },
         )
     )
@@ -524,21 +562,71 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     if not google_id:
         return _frontend_redirect("/auth/callback/", error="missing_google_id")
 
-    existing = await db.scalar(select(User).where(User.email == email))
+    # ------------------------------------------------------------------
+    # Authorisation. Google has proven *who* this is; it has not established
+    # that they may use GeoVision AI. That is this application's decision, and
+    # it is made here, on the server, from the email Google verified — never
+    # from anything the browser supplied.
+    #
+    # There is deliberately no account creation in this path. An account exists
+    # only because an administrator created it (POST /auth/users), so "is this
+    # email in the users table" *is* the admin-approval check.
+    # ------------------------------------------------------------------
+    try:
+        existing = await db.scalar(select(User).where(User.email == email))
+    except SQLAlchemyError:
+        # Fail closed. An authorisation check that could not run has not
+        # succeeded, and a database blip must never become an open door.
+        logger.exception("Authorisation lookup failed during Google sign-in")
+        return _frontend_redirect("/auth/callback/", error="authorization_unavailable")
 
-    if existing and not existing.google_id:
-        # A password account already owns this address. Linking it silently
-        # would let anyone controlling the Google address take it over.
-        return _frontend_redirect(
-            "/auth/callback/", error="account_exists_use_password"
+    if existing is None:
+        # Not provisioned. No row is created, no role is assigned, no session
+        # is issued — the attempt leaves no trace in the users table at all.
+        logger.warning("Google sign-in refused for unprovisioned address: %s", email)
+        return _frontend_redirect("/auth/callback/", error="not_authorized")
+
+    if not existing.is_active:
+        # Access granted once and since revoked, or never enabled.
+        logger.warning("Google sign-in refused for disabled account: %s", existing.username)
+        return _frontend_redirect("/auth/callback/", error="access_revoked")
+
+    if existing.google_id and existing.google_id != google_id:
+        # The address is already claimed by a different Google identity.
+        logger.warning(
+            "Google sign-in refused: %s is linked to another Google identity",
+            existing.username,
+        )
+        return _frontend_redirect("/auth/callback/", error="not_authorized")
+
+    if not existing.google_id:
+        if existing.hashed_password is not None:
+            # A password account owns this address. Linking it on the strength
+            # of the Google address alone would let whoever controls that
+            # mailbox take the account over, so this stays refused.
+            return _frontend_redirect(
+                "/auth/callback/", error="account_exists_use_password"
+            )
+        # An administrator provisioned this account with no password, which in
+        # this schema means exactly one thing: it is intended to be signed into
+        # with Google (POST /auth/token refuses a password-less account). First
+        # sign-in claims it by recording the Google subject id, so every later
+        # sign-in is matched on the id rather than on the address.
+        existing.google_id = google_id
+        if not existing.full_name:
+            existing.full_name = userinfo.get("name") or existing.full_name
+        db.add(
+            AuditLog(
+                actor=existing.username,
+                actor_role=existing.role,
+                action="user.google_linked",
+                entity_type="user",
+                entity_id=existing.id,
+                detail={"username": existing.username, "email": existing.email},
+            )
         )
 
-    if existing:
-        user = existing
-    else:
-        user = await _create_google_user(db, google_id, email, userinfo.get("name"))
-        if user is None:
-            return _frontend_redirect("/auth/callback/", error="account_creation_failed")
+    user = existing
 
     await db.execute(delete(ExchangeCode).where(ExchangeCode.expires_at < _utcnow()))
     exchange_code = secrets.token_urlsafe(32)
@@ -554,44 +642,14 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     return _frontend_redirect("/auth/callback/", code=exchange_code)
 
 
-async def _create_google_user(
-    db: AsyncSession, google_id: str, email: str, name: Optional[str]
-) -> Optional[User]:
-    """Create a Google-backed account, retrying on username collision.
-
-    The username is derived from the Google id, so two ids sharing a prefix
-    would collide forever if the first attempt were the only one — the previous
-    implementation told the user to "retry", which regenerated the identical
-    name and failed identically every time.
-    """
-    base = f"google_{google_id[:12]}"
-    for attempt in range(5):
-        username = base if attempt == 0 else f"{base}_{secrets.token_hex(3)}"
-        user = User(
-            username=username,
-            email=email,
-            full_name=name or email.split("@")[0],
-            hashed_password=None,
-            role=DEFAULT_ROLE,
-            team=None,
-            google_id=google_id,
-        )
-        db.add(user)
-        try:
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            # Someone else may have created the account for this google_id or
-            # email in the meantime; prefer that row over a new one.
-            claimed = await db.scalar(select(User).where(User.google_id == google_id))
-            if claimed is not None:
-                return claimed
-            continue
-        await db.refresh(user)
-        return user
-
-    logger.error("Could not allocate a username for google_id prefix %s", base)
-    return None
+# Google sign-in deliberately has no account-creation path.
+#
+# There was one here (_create_google_user): it minted an active account with
+# the default role for any verified Google address, which meant possession of
+# a Google account was sufficient to use the platform. Accounts are now
+# provisioned only by an administrator through POST /auth/users, so the
+# existence of the row is itself the approval. It is removed rather than left
+# unused so it cannot be quietly re-wired into the callback.
 
 
 class ExchangeRequest(BaseModel):

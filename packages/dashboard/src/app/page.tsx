@@ -51,7 +51,7 @@ const SOURCES = [
     agency: 'ESA Copernicus',
     band: 'C-band radar · VV/VH',
     resolution: '10 m',
-    reads: 'Backscatter, open-water fraction — sees through cloud',
+    reads: 'Backscatter, open-water fraction (sees through cloud)',
     icon: Droplets,
     tone: 'text-accent',
   },
@@ -91,7 +91,7 @@ const PIPELINE = [
   {
     n: '01',
     title: 'Acquire',
-    body: 'Earth Engine is queried per district, per dataset. Scenes are reduced server-side — raw imagery never crosses the wire.',
+    body: 'Earth Engine is queried per district, per dataset. Scenes are reduced server-side, so raw imagery never crosses the wire.',
   },
   {
     n: '02',
@@ -173,7 +173,16 @@ export default function Home() {
           HERO — video backdrop, live acquisition field, then the type.
          ================================================================== */}
       <section className="relative flex min-h-screen flex-col overflow-hidden">
-        <HeroVideo />
+        {/* Footage is opt-in (see HeroVideo): passing the paths explicitly is
+            what turns it on. These files exist, so there is no failed request;
+            the component still skips the video under reduced motion, on narrow
+            viewports and on a metered connection, falling back to the authored
+            still beneath it. */}
+        <HeroVideo
+          src="/videos/geovision-hero.mp4"
+          webmSrc="/videos/geovision-hero.webm"
+          poster="/videos/geovision-hero-poster.jpg"
+        />
 
         {/* The acquisition field sits between the video and the text. Masked
             to the right so it never fights the headline for contrast. */}
@@ -323,7 +332,7 @@ export default function Home() {
               <p className="mt-4 text-sm leading-relaxed text-content-muted">
                 Which is also why a district with fewer than three years of usable
                 history returns no score at all. There is no baseline to depart from, so
-                there is no anomaly to report — and the map shows grey, not green.
+                there is no anomaly to report, and the map shows grey, not green.
               </p>
 
               <div className="mt-8 grid grid-cols-3 gap-px overflow-hidden rounded border border-line bg-line">
@@ -345,7 +354,7 @@ export default function Home() {
               <AnomalySignal />
               <p className="mt-3 border-t border-line-subtle pt-3 text-micro leading-relaxed text-content-subtle">
                 Illustrative series demonstrating the detection rule. Not a reading from
-                any district — this is the arithmetic, drawn.
+                any district. This is the arithmetic, drawn.
               </p>
             </div>
           </div>
@@ -365,7 +374,7 @@ export default function Home() {
               <RevisitTimeline />
               <p className="mt-3 border-t border-line-subtle pt-3 text-micro leading-relaxed text-content-subtle">
                 Nominal schedule, not an acquisition log. A pass can be missed, and cloud
-                can void an optical scene entirely — which is why radar carries the flood
+                can void an optical scene entirely, which is why radar carries the flood
                 signal.
               </p>
             </div>
@@ -421,7 +430,7 @@ export default function Home() {
               </span>{' '}
               Cloud cover, partial scene footprints and short baselines are reported as
               gaps in coverage. They are never substituted with zero, and never rendered
-              as an all-clear — an unobserved district shows grey, because grey means
+              as an all-clear. An unobserved district shows grey, because grey means
               &ldquo;no basis to judge&rdquo; and green means &ldquo;assessed and
               clear&rdquo;.
             </p>

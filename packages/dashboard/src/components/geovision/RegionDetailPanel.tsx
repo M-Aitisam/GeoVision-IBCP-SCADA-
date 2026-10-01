@@ -137,7 +137,7 @@ function Body({ detail }: { detail: RegionDetail }) {
         <Row
           label="Crop condition"
           value={region.crop_condition ?? NO_VALUE}
-          meta="derived from NDVI — indicator, not a diagnosis"
+          meta="derived from NDVI (indicator, not a diagnosis)"
         />
         <Row label="Vegetation status" value={region.vegetation_status ?? NO_VALUE} />
       </Section>
