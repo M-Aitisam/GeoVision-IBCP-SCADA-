@@ -17,7 +17,13 @@ import { Modal } from '@/components/ui/Dialog'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { useToast } from '@/components/ui/Toast'
 import { useCreateUser } from '@/hooks/useOperations'
-import { EMPTY_NEW_USER, toCreatePayload, validateNewUser, type NewUserForm } from '@/lib/newUser'
+import {
+  EMPTY_NEW_USER,
+  toCreatePayload,
+  validateNewUser,
+  type NewUserForm,
+  type SignInMethod,
+} from '@/lib/newUser'
 import { apiErrorMessage } from '@/utils/axios'
 
 const TEAMS = ['', 'geovision', 'flood', 'soil']
@@ -124,23 +130,48 @@ export default function CreateUserDialog({
           )}
         </Field>
         <Field
-          label="Temporary password"
-          required
-          error={showErrors.password}
-          hint="Share it out of band. There is no password-reset endpoint, so a forgotten password needs a new account."
+          label="Sign-in method"
+          hint={
+            form.signIn === 'google'
+              ? 'Authorizes this email address for Google sign-in. No password is set, and the account is linked on the first sign-in.'
+              : 'Sets a password for this account. It cannot then be signed into with Google.'
+          }
         >
-          {({ id, describedBy, invalid }) => (
-            <Input
+          {({ id, describedBy }) => (
+            <Select
               id={id}
-              type="password"
               aria-describedby={describedBy}
-              aria-invalid={invalid}
-              autoComplete="new-password"
-              value={form.password}
-              onChange={(e) => set({ password: e.target.value })}
-            />
+              value={form.signIn}
+              onChange={(e) => set({ signIn: e.target.value as SignInMethod })}
+            >
+              <option value="google">Google sign-in</option>
+              <option value="password">Username and password</option>
+            </Select>
           )}
         </Field>
+        {/* Only rendered when a password is actually being set — see
+            validateNewUser, which skips the password rules for a Google
+            account. */}
+        {form.signIn === 'password' && (
+          <Field
+            label="Temporary password"
+            required
+            error={showErrors.password}
+            hint="Share it out of band. There is no password-reset endpoint, so a forgotten password needs a new account."
+          >
+            {({ id, describedBy, invalid }) => (
+              <Input
+                id={id}
+                type="password"
+                aria-describedby={describedBy}
+                aria-invalid={invalid}
+                autoComplete="new-password"
+                value={form.password}
+                onChange={(e) => set({ password: e.target.value })}
+              />
+            )}
+          </Field>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Role">
             {({ id }) => (
