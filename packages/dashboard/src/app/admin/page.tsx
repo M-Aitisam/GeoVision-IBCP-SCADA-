@@ -290,7 +290,7 @@ function AdminOverview() {
         <OperationsPanel admin={admin} />
 
         <p className="text-caption text-content-subtle">
-          Alert thresholds are code constants in the backend and cannot be edited here — see{' '}
+          Alert thresholds are code constants in the backend and cannot be edited here. See{' '}
           <Link href="/admin/alerts" className="text-brand hover:underline">
             Alert config
           </Link>

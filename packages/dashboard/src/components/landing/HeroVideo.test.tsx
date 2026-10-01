@@ -59,16 +59,25 @@ afterEach(() => {
 
 const video = () => document.querySelector('video')
 
+// Footage is opt-in: with no src the component renders no <video> at all, so
+// every test that asserts on the element has to supply one. These paths are
+// never fetched in jsdom; they only have to exist as attributes.
+const FOOTAGE = {
+  src: '/videos/test-hero.mp4',
+  webmSrc: '/videos/test-hero.webm',
+  poster: '/videos/test-hero.jpg',
+} as const
+
 describe('HeroVideo fallbacks', () => {
   it('plays on a wide viewport with motion allowed', async () => {
     mockMatchMedia((q) => q !== REDUCED) // width matches, reduced-motion does not
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(video()).not.toBeNull())
   })
 
   it('renders no video element under prefers-reduced-motion', async () => {
     mockMatchMedia(() => true) // both width AND reduced-motion match
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     // Give the decision effect a chance to run before asserting absence,
     // otherwise this would pass even if the logic were broken.
     await waitFor(() => expect(document.querySelector('.gv-vignette')).not.toBeNull())
@@ -77,7 +86,7 @@ describe('HeroVideo fallbacks', () => {
 
   it('renders no video element below the mobile breakpoint', async () => {
     mockMatchMedia(() => false) // width query fails, reduced-motion also false
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(document.querySelector('.gv-vignette')).not.toBeNull())
     expect(video()).toBeNull()
   })
@@ -88,7 +97,7 @@ describe('HeroVideo fallbacks', () => {
       value: { saveData: true },
       configurable: true,
     })
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(document.querySelector('.gv-vignette')).not.toBeNull())
     expect(video()).toBeNull()
     // @ts-expect-error -- removing the stub property again
@@ -101,7 +110,7 @@ describe('HeroVideo fallbacks', () => {
       value: { effectiveType: '2g' },
       configurable: true,
     })
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(document.querySelector('.gv-vignette')).not.toBeNull())
     expect(video()).toBeNull()
     // @ts-expect-error -- removing the stub property again
@@ -116,7 +125,7 @@ describe('HeroVideo fallbacks', () => {
     ['desktop', (q: string) => q !== REDUCED],
   ])('always paints the contrast scrim (%s)', async (_label, predicate) => {
     mockMatchMedia(predicate as (q: string) => boolean)
-    const { container } = render(<HeroVideo />)
+    const { container } = render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => {
       expect(container.querySelector('.gv-vignette')).not.toBeNull()
     })
@@ -131,7 +140,7 @@ describe('HeroVideo fallbacks', () => {
 
   it('falls back to the backdrop when the video element errors', async () => {
     mockMatchMedia((q) => q !== REDUCED)
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(video()).not.toBeNull())
 
     // Simulate the file being missing or undecodable.
@@ -147,7 +156,7 @@ describe('HeroVideo fallbacks', () => {
 
   it('offers webm before mp4, so the smaller file wins where supported', async () => {
     mockMatchMedia((q) => q !== REDUCED)
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(video()).not.toBeNull())
 
     const types = Array.from(video()!.querySelectorAll('source')).map((s) =>
@@ -158,7 +167,7 @@ describe('HeroVideo fallbacks', () => {
 
   it('is muted, looping and inline, the preconditions for autoplay', async () => {
     mockMatchMedia((q) => q !== REDUCED)
-    render(<HeroVideo />)
+    render(<HeroVideo {...FOOTAGE} />)
     await waitFor(() => expect(video()).not.toBeNull())
 
     const el = video()!

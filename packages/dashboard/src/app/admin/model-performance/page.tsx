@@ -131,7 +131,7 @@ function ModelPerformance() {
                     <code className="mx-1 rounded bg-surface px-1 py-0.5 text-micro">
                       packages/ml-pipeline/scripts/train_xgboost.py
                     </code>
-                    and retraining — they are deliberately absent rather than estimated here.
+                    and retraining. They are deliberately absent rather than estimated here.
                   </p>
                 )}
                 {!m.registered_in_db && (

@@ -17,19 +17,31 @@ import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
 import { Panel } from '@/components/ui/Card'
+import dynamic from 'next/dynamic'
 import { Field, Select } from '@/components/ui/Field'
-import { ErrorState } from '@/components/ui/States'
+import type { DistrictOption } from './components/ComparisonChart'
+import { ErrorState, Skeleton } from '@/components/ui/States'
 import { useHierarchy } from '@/hooks/useGeovision'
 import { cn } from '@/lib/cn'
 import { DEFAULT_RANGE, type DateRange } from '@/lib/dateRange'
 import { apiErrorMessage } from '@/utils/axios'
-import ComparisonChart, { type DistrictOption } from './components/ComparisonChart'
+// Charts load on demand.
+//
+// This page is tabbed: exactly one chart is on screen at a time, but a
+// static import of all six pulled the whole of recharts into the initial
+// bundle for every visitor, including those who never leave the first tab.
+// next/dynamic with ssr:false splits recharts into a chunk fetched when a
+// tab is actually opened. The skeleton keeps the panel from collapsing
+// while that chunk arrives.
+const chartLoading = () => <Skeleton className="h-72 w-full" />
+const ComparisonChart = dynamic(() => import('./components/ComparisonChart'), { ssr: false, loading: chartLoading })
+const DroughtScoreChart = dynamic(() => import('./components/DroughtScoreChart'), { ssr: false, loading: chartLoading })
+const LSTChart = dynamic(() => import('./components/LSTChart'), { ssr: false, loading: chartLoading })
+const NDVIChart = dynamic(() => import('./components/NDVIChart'), { ssr: false, loading: chartLoading })
+const RainfallChart = dynamic(() => import('./components/RainfallChart'), { ssr: false, loading: chartLoading })
+const SPIChart = dynamic(() => import('./components/SPIChart'), { ssr: false, loading: chartLoading })
+
 import DateRangeSelector from './components/DateRangeSelector'
-import DroughtScoreChart from './components/DroughtScoreChart'
-import LSTChart from './components/LSTChart'
-import NDVIChart from './components/NDVIChart'
-import RainfallChart from './components/RainfallChart'
-import SPIChart from './components/SPIChart'
 
 type Tab = 'drought' | 'ndvi' | 'spi' | 'lst' | 'rain' | 'compare'
 

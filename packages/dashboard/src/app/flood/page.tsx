@@ -27,7 +27,7 @@ function FloodContent() {
               <>
                 This surface will carry live barrage gate state and water level
                 telemetry. No SCADA endpoint is configured, so there is nothing to
-                display — deliberately blank rather than filled with sample readings.
+                display. It is deliberately blank rather than filled with sample readings.
                 Satellite-derived flood conditions are already available in the{' '}
                 <Link href="/geovision" className="font-medium text-brand hover:underline">
                   GIS command centre

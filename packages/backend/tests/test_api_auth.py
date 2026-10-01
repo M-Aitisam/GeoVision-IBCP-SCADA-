@@ -15,6 +15,7 @@ from typing import Any, Optional
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.core.deps import get_current_user
 from app.db.database import get_db
 from app.db.models import User
@@ -130,7 +131,39 @@ def authenticate_as(user: User) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_registration_ignores_a_supplied_admin_role(client, session):
+@pytest.fixture
+def open_signup(monkeypatch):
+    """Reopen public self-signup for the tests that exercise its behaviour.
+
+    It is closed by default now (see ALLOW_SELF_REGISTRATION), but the
+    privilege-escalation guarantee below still has to hold wherever it is open —
+    reopening it is the only way to keep testing that.
+    """
+    monkeypatch.setattr(settings, "ALLOW_SELF_REGISTRATION", True)
+
+
+def test_registration_is_closed_by_default(client, session):
+    """Self-signup must not be a way around administrator provisioning.
+
+    Google sign-in is restricted to accounts an administrator created; leaving
+    this endpoint open would let anyone create their own active account with a
+    password instead, which is the same door by another route.
+    """
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "selfserve",
+            "email": "selfserve@example.com",
+            "password": "correct horse battery",
+        },
+    )
+    assert response.status_code == 403
+    assert "administrator" in response.json()["detail"].lower()
+    # Nothing was written.
+    assert session.users == []
+
+
+def test_registration_ignores_a_supplied_admin_role(client, session, open_signup):
     """The original bug: POST role="admin" minted an administrator."""
     response = client.post(
         "/api/v1/auth/register",
