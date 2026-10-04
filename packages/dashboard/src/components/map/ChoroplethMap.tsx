@@ -18,7 +18,7 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, LatLng, LeafletMouseEvent, PathOptions } from 'leaflet'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { GeoJSON, MapContainer, Popup, useMap } from 'react-leaflet'
+import { GeoJSON, MapContainer, Pane, Popup, useMap } from 'react-leaflet'
 
 import Basemap from '@/components/map/Basemap'
 
@@ -117,6 +117,9 @@ export interface ChoroplethMapProps {
   /** Regions outside the active filter recede instead of vanishing. */
   dimmed?: (regionId: string) => boolean
   ariaLabel: string
+  /** Extra geometry drawn above the districts (e.g. flood extent). Not
+   *  interactive, so clicks still reach the district underneath. */
+  overlay?: { geojson: FeatureCollection; key: string; colour: string } | null
 }
 
 export default function ChoroplethMap({
@@ -130,8 +133,13 @@ export default function ChoroplethMap({
   styleKey,
   dimmed,
   ariaLabel,
+  overlay,
 }: ChoroplethMapProps) {
   const safe = useMemo(() => renderableFeatures(geojson), [geojson])
+  const safeOverlay = useMemo(
+    () => (overlay ? renderableFeatures(overlay.geojson) : null),
+    [overlay]
+  )
 
   function style(feature?: Feature<Geometry, Record<string, unknown>>): PathOptions {
     const id = String(feature?.properties?.region_id ?? '')
@@ -178,6 +186,23 @@ export default function ChoroplethMap({
           style={style}
           onEachFeature={onEachFeature}
         />
+        {overlay && safeOverlay && safeOverlay.features.length > 0 && (
+          // Own pane above the districts: the district layer remounts on every
+          // selection change, which would otherwise re-add it on top.
+          <Pane name="map-overlay" style={{ zIndex: 450 }}>
+            <GeoJSON
+              key={`overlay:${overlay.key}:${safeOverlay.features.length}`}
+              data={safeOverlay}
+              interactive={false}
+              style={() => ({
+                color: overlay.colour,
+                weight: 1,
+                fillColor: overlay.colour,
+                fillOpacity: 0.55,
+              })}
+            />
+          </Pane>
+        )}
         <FitCountry geojson={safe} />
         <FocusRegion geojson={safe} regionId={selectedId} />
         {popup && (

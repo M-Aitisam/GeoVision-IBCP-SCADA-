@@ -10,7 +10,7 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, PathOptions, LeafletMouseEvent } from 'leaflet'
 import { useEffect, useMemo, useRef } from 'react'
-import { GeoJSON, MapContainer, useMap } from 'react-leaflet'
+import { GeoJSON, MapContainer, Pane, useMap } from 'react-leaflet'
 
 import Basemap from '@/components/map/Basemap'
 
@@ -117,11 +117,14 @@ export default function GisMap({
   regions,
   classification,
   colourMode,
+  floodExtent,
 }: {
   geojson: FeatureCollection
   regions: RegionSummary[]
   classification: RegionsResponse['classification'] | undefined
   colourMode: 'condition' | 'value'
+  /** Module 9.3 new-inundation polygons, drawn above the thematic layer. */
+  floodExtent?: { geojson: FeatureCollection; colour: string; key: string } | null
 }) {
   const mapLayer = useGeovisionFilters((s) => s.mapLayer)
   const selectedRegionId = useGeovisionFilters((s) => s.selectedRegionId)
@@ -306,6 +309,23 @@ export default function GisMap({
         style={style}
         onEachFeature={onEachFeature}
       />
+      {floodExtent && floodExtent.geojson.features.length > 0 && (
+        // Own pane: the region layer remounts on every filter change and
+        // would otherwise be re-added on top of the extent.
+        <Pane name="map-overlay" style={{ zIndex: 450 }}>
+          <GeoJSON
+            key={`flood:${floodExtent.key}:${floodExtent.geojson.features.length}`}
+            data={floodExtent.geojson}
+            interactive={false}
+            style={() => ({
+              color: floodExtent.colour,
+              weight: 1,
+              fillColor: floodExtent.colour,
+              fillOpacity: 0.55,
+            })}
+          />
+        </Pane>
+      )}
       <SelectionFocus geojson={safeGeojson} selectedRegionId={selectedRegionId} />
     </MapContainer>
   )

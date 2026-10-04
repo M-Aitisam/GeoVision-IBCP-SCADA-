@@ -429,6 +429,32 @@ class FloodExtent(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
+    # ---- Module 9.3: pixel-level pre-flood vs during-flood change (fx2) ----
+    # From fx2 on, `geometry` is the NEWLY inundated area only (water during
+    # the event that was dry in the pre-flood reference), so permanent rivers
+    # and reservoirs are not drawn as flood. `water_area_km2` stays "all water
+    # during the event"; the split is below.
+    #: 'ok' | 'no_pre_reference' | 'no_during_scenes'. Anything but 'ok' has
+    #: no geometry: a missing reference is never treated as "all water is new".
+    status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    #: Windows the two composites were built from (end inclusive).
+    window_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_window_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_window_end: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_scene_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    during_scene_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    #: Water in the pre-flood reference: rivers, reservoirs, permanent wetland.
+    permanent_water_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: Water during the event that was dry before it — the flood extent.
+    inundation_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: SRTM low-lying ground in the district, and how much of the new
+    #: inundation falls on it. Supporting context only, never flood evidence.
+    low_lying_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    inundation_low_lying_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: The flood event this extent belongs to, when the event engine has one.
+    #: A soft link (no FK): an extent is still evidence if the event is purged.
+    event_id: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+
     __table_args__ = (
         # The upsert key. Re-running a cycle replaces an extent rather than
         # appending a second polygon set for the same acquisition.

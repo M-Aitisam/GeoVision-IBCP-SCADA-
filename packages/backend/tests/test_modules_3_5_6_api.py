@@ -160,7 +160,10 @@ def test_flood_extent_says_why_it_is_empty(client):
     assert body["data_source"] == "no_data"
     assert body["count"] == 0
     assert body["features"] == []
-    assert "vectorised" in body["detail"]
+    assert body["mode"] == "current"
+    # Says why, and how to produce one — including for chosen districts.
+    assert "no flood extent has been computed" in body["detail"]
+    assert "region_id" in body["detail"]
 
 
 def test_vectorising_is_restricted_to_operators(client):
