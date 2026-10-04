@@ -39,6 +39,9 @@ class FakeSession:
         self.oauth_states: dict[str, Any] = {}
         self.exchange_codes: dict[str, Any] = {}
         self._pending: list[Any] = []
+        # Every non-User object committed (audit rows, login events), so tests
+        # can assert on what would have been written.
+        self.written: list[Any] = []
 
     # -- query paths used by the auth router --
 
@@ -76,7 +79,10 @@ class FakeSession:
                     obj.is_active = True
                 if obj.created_at is None:
                     obj.created_at = datetime.now(timezone.utc)
-                self.users.append(obj)
+                if obj not in self.users:
+                    self.users.append(obj)
+            else:
+                self.written.append(obj)
         self._pending.clear()
 
     async def rollback(self) -> None:
@@ -142,13 +148,57 @@ def open_signup(monkeypatch):
     monkeypatch.setattr(settings, "ALLOW_SELF_REGISTRATION", True)
 
 
-def test_registration_is_closed_by_default(client, session):
+@pytest.fixture
+def captcha_ok(monkeypatch):
+    """Stand in for a correctly answered CAPTCHA challenge.
+
+    Replaces only the challenge lookup: the endpoint still has to pass the id
+    and answer along, so a request that sends none still fails. Records each
+    call so tests can assert the check actually ran.
+    """
+    from app.core import captcha
+
+    calls: list[dict] = []
+
+    async def _verify(db, captcha_id, answer):
+        calls.append({"captcha_id": captcha_id, "answer": answer})
+        if not captcha_id or not answer:
+            raise captcha._refuse("Please enter the security code shown in the image.")
+
+    monkeypatch.setattr(captcha, "verify_captcha", _verify)
+    return calls
+
+
+@pytest.fixture
+def no_email(monkeypatch):
+    """Record welcome emails instead of sending them."""
+    from app.api.v1.endpoints import auth as auth_module
+    from app.services.notifications.channels import DeliveryResult
+
+    sent: list[dict] = []
+
+    async def _send(**kwargs):
+        sent.append(kwargs)
+        return DeliveryResult(status="skipped", error="SENDGRID_API_KEY is not configured")
+
+    monkeypatch.setattr(auth_module, "send_email", _send)
+    return sent
+
+
+def test_registration_is_closed_by_default(client, session, monkeypatch):
     """Self-signup must not be a way around administrator provisioning.
 
     Google sign-in is restricted to accounts an administrator created; leaving
     this endpoint open would let anyone create their own active account with a
     password instead, which is the same door by another route.
+
+    Asserts the shipped default directly, not the ambient environment: a
+    developer .env that opens signup must not make this test fail.
     """
+    from app.core.config import Settings
+
+    assert Settings.model_fields["ALLOW_SELF_REGISTRATION"].default is False
+    monkeypatch.setattr(settings, "ALLOW_SELF_REGISTRATION", False)
     response = client.post(
         "/api/v1/auth/register",
         json={
@@ -163,7 +213,9 @@ def test_registration_is_closed_by_default(client, session):
     assert session.users == []
 
 
-def test_registration_ignores_a_supplied_admin_role(client, session, open_signup):
+def test_registration_ignores_a_supplied_admin_role(
+    client, session, open_signup, captcha_ok, no_email
+):
     """The original bug: POST role="admin" minted an administrator."""
     response = client.post(
         "/api/v1/auth/register",
@@ -173,6 +225,7 @@ def test_registration_ignores_a_supplied_admin_role(client, session, open_signup
             "password": "correct horse battery",
             "role": "admin",
             "team": "flood",
+            "captcha_id": "c1", "captcha_answer": "solved",
         },
     )
     assert response.status_code == 201
@@ -340,16 +393,220 @@ def test_google_login_reports_unconfigured_rather_than_500(client, monkeypatch):
     assert response.status_code == 503
 
 
-def test_google_login_redirects_when_configured(client, monkeypatch):
+def test_google_login_redirects_when_configured(client, monkeypatch, captcha_ok):
     """With credentials present the endpoint redirects to Google's consent screen."""
     from app.core.config import settings as core_settings
 
     monkeypatch.setattr(core_settings, "GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setattr(core_settings, "GOOGLE_CLIENT_SECRET", "test-client-secret")
-    response = client.get("/api/v1/auth/google", follow_redirects=False)
+    response = client.get(
+        "/api/v1/auth/google?captcha_id=c1&captcha_answer=solved", follow_redirects=False
+    )
     assert response.status_code == 307
     assert response.headers["location"].startswith(
         "https://accounts.google.com/o/oauth2/v2/auth"
     )
     # A CSRF state must always be present on the outbound URL.
     assert "state=" in response.headers["location"]
+
+
+# --------------------------------------------------------------------------
+# CAPTCHA on every sign-in / sign-up path, for every role
+# --------------------------------------------------------------------------
+
+from app.core.security import get_password_hash  # noqa: E402
+from app.db.models import LoginEvent  # noqa: E402
+from app.databases.timestampdb.intelligence import AuditLog  # noqa: E402
+
+ALL_ROLES = ["admin", "operator", "user", "viewer"]
+PASSWORD = "correct horse battery"
+
+
+def _password_user(session: FakeSession, role: str, active: bool = True) -> User:
+    user = make_user(username=f"u_{role}", role=role, active=active)
+    user.hashed_password = get_password_hash(PASSWORD)
+    session.users.append(user)
+    return user
+
+
+def _login(client, username: str, password: str = PASSWORD, captcha_token=None):
+    form = {"username": username, "password": password}
+    if captcha_token is not None:
+        form["captcha_id"] = "c1"
+        form["captcha_answer"] = captcha_token
+    return client.post("/api/v1/auth/token", data=form)
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_login_without_captcha_is_refused_for_every_role(client, session, captcha_ok, role):
+    """No role is exempt: the role is only known after the CAPTCHA has passed."""
+    _password_user(session, role)
+    response = _login(client, f"u_{role}")
+    assert response.status_code == 400
+    assert "security code" in response.json()["detail"].lower()
+    assert "access_token" not in response.json()
+    # Refused before credentials were checked, so nothing was logged or stamped.
+    assert session.written == []
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_login_with_captcha_succeeds_for_every_role(client, session, captcha_ok, role):
+    user = _password_user(session, role)
+    response = _login(client, f"u_{role}", captcha_token="solved")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"]["role"] == role
+    assert body["access_token"]
+    assert captcha_ok[-1] == {"captcha_id": "c1", "answer": "solved"}
+    events = [w for w in session.written if isinstance(w, LoginEvent)]
+    assert len(events) == 1
+    event = events[0]
+    assert (event.user_id, event.role, event.method, event.status) == (
+        user.id, role, "password", "success",
+    )
+    assert user.last_login_at is not None
+
+
+def test_unknown_or_used_captcha_is_refused(client, session):
+    """The real verifier: a challenge id with no live row cannot pass, even
+    with the right password and an admin account."""
+    _password_user(session, "admin")
+    response = _login(client, "u_admin", captcha_token="ANYTHING")
+    assert response.status_code == 400
+    assert "access_token" not in response.json()
+    assert session.written == []
+
+
+def test_google_login_without_captcha_is_refused(client, monkeypatch, captcha_ok):
+    """Refused before an OAuth state is minted; sent back with a readable error
+    rather than to Google."""
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "test-client-secret")
+    response = client.get("/api/v1/auth/google", follow_redirects=False)
+    assert response.status_code == 307
+    location = response.headers["location"]
+    assert "accounts.google.com" not in location
+    assert location.endswith("/auth/callback/?error=captcha_failed")
+
+
+def test_registration_without_captcha_is_refused(client, session, open_signup, captcha_ok):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"username": "newbie", "email": "newbie@example.com", "password": PASSWORD},
+    )
+    assert response.status_code == 400
+    assert session.users == []
+
+
+def test_admin_create_user_does_not_need_a_captcha(client, session, monkeypatch):
+    """The admin provisioning path is already behind an admin token."""
+    admin = make_user(username="root", role="admin")
+    session.users.append(admin)
+    authenticate_as(admin)
+    response = client.post(
+        "/api/v1/auth/users",
+        json={"username": "colleague", "email": "colleague@example.com", "role": "viewer"},
+    )
+    assert response.status_code == 201
+
+
+# --------------------------------------------------------------------------
+# Activity recording
+# --------------------------------------------------------------------------
+
+
+def test_failed_login_for_unknown_username_stores_no_identifier(client, session, captcha_ok):
+    """A password typed into the username box must never be persisted."""
+    response = _login(client, "MySecretPassw0rd!", captcha_token="solved")
+    assert response.status_code == 401
+    events = [w for w in session.written if isinstance(w, LoginEvent)]
+    assert len(events) == 1
+    assert events[0].status == "invalid_credentials"
+    assert events[0].user_id is None
+    assert events[0].username is None
+    assert events[0].email is None
+
+
+def test_wrong_password_is_recorded_against_the_account(client, session, captcha_ok):
+    user = _password_user(session, "operator")
+    response = _login(client, "u_operator", password="wrong-password", captcha_token="solved")
+    assert response.status_code == 401
+    (event,) = [w for w in session.written if isinstance(w, LoginEvent)]
+    assert (event.user_id, event.status) == (user.id, "invalid_credentials")
+    assert user.last_login_at is None
+
+
+def test_disabled_account_is_recorded(client, session, captcha_ok):
+    _password_user(session, "user", active=False)
+    response = _login(client, "u_user", captcha_token="solved")
+    assert response.status_code == 403
+    (event,) = [w for w in session.written if isinstance(w, LoginEvent)]
+    assert event.status == "account_disabled"
+
+
+def test_login_records_edge_geo_headers(client, session, captcha_ok):
+    _password_user(session, "viewer")
+    client.post(
+        "/api/v1/auth/token",
+        data={"username": "u_viewer", "password": PASSWORD, "captcha_id": "c1", "captcha_answer": "solved"},
+        headers={
+            "x-forwarded-for": "203.0.113.7, 10.0.0.1",
+            "x-vercel-ip-country": "PK",
+            "x-vercel-ip-city": "Lahore",
+            "user-agent": "pytest",
+        },
+    )
+    (event,) = [w for w in session.written if isinstance(w, LoginEvent)]
+    assert (event.ip_address, event.country, event.city, event.user_agent) == (
+        "203.0.113.7", "PK", "Lahore", "pytest",
+    )
+
+
+def test_no_activity_row_contains_the_password(client, session, captcha_ok, open_signup, no_email):
+    _password_user(session, "admin")
+    _login(client, "u_admin", captcha_token="solved")
+    _login(client, "u_admin", password="wrong-password-xyz", captcha_token="solved")
+    client.post(
+        "/api/v1/auth/register",
+        json={"username": "fresh", "email": "fresh@example.com",
+              "password": "a-unique-pass-123", "captcha_id": "c1", "captcha_answer": "solved"},
+    )
+    dumped = repr([vars(w) for w in session.written])
+    for secret in (PASSWORD, "wrong-password-xyz", "a-unique-pass-123"):
+        assert secret not in dumped
+    fresh = next(u for u in session.users if u.username == "fresh")
+    assert fresh.hashed_password.startswith("$2")
+    assert "a-unique-pass-123" not in fresh.hashed_password
+
+
+# --------------------------------------------------------------------------
+# Registration: session, welcome email, audit trail
+# --------------------------------------------------------------------------
+
+
+def test_registration_signs_in_sends_email_and_audits(
+    client, session, open_signup, captcha_ok, no_email
+):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"username": "newbie", "email": "newbie@example.com",
+              "full_name": "New Bie", "password": PASSWORD, "captcha_id": "c1", "captcha_answer": "solved"},
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["access_token"]
+    assert body["user"]["role"] == "user"
+    assert body["welcome_email"] == "skipped"
+    assert captcha_ok[-1] == {"captcha_id": "c1", "answer": "solved"}
+
+    # The email went to the registered address and carries no credential.
+    (mail,) = no_email
+    assert mail["to_email"] == "newbie@example.com"
+    assert PASSWORD not in mail["text_body"] and PASSWORD not in mail["html_body"]
+    assert "newbie" in mail["text_body"]
+
+    (audit,) = [w for w in session.written if isinstance(w, AuditLog)]
+    assert audit.action == "user.registered"
+    assert audit.detail["welcome_email"]["status"] == "skipped"
+    (event,) = [w for w in session.written if isinstance(w, LoginEvent)]
+    assert (event.method, event.status) == ("register", "success")

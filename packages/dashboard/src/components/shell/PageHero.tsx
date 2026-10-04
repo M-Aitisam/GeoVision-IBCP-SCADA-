@@ -14,10 +14,13 @@
 //   4. photograph           optional, picked up only if the file exists
 //   5. scrims               guarantee text contrast over whatever is behind
 //
-// The photograph is deliberately last-in/first-out: `imageSrc` points at a file
-// under /public that is NOT in the repo. If it is absent the browser fails the
-// request quietly, `onError` drops the layer, and layers 1-3 are what shows —
-// which is the intended look, not a degraded one. See public/images/README.md.
+// The photograph is deliberately last-in/first-out and opt-in: pass `imageSrc`
+// once a file actually exists under /public. It used to default to a path that
+// is not in the repo, which made every dashboard load log a 404 in the console
+// (browsers log failed image loads; `onError` cannot suppress that). Without
+// it, layers 1-3 are what shows — the intended look, not a degraded one. If a
+// passed file fails to load, `onError` still drops the layer. See
+// public/images/README.md.
 import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
@@ -31,7 +34,8 @@ export interface PageHeroProps {
   /** Rendered in a bordered strip along the bottom — typically figures. */
   footer?: ReactNode
   /**
-   * Optional photograph under /public. Absent file → backdrop only, silently.
+   * Optional photograph under /public, e.g. '/images/geovision-dashboard.jpg'.
+   * Omitted → backdrop only, and no request is made.
    * Decorative: it must never stand in for real geospatial data.
    */
   imageSrc?: string
@@ -44,7 +48,7 @@ export default function PageHero({
   description,
   actions,
   footer,
-  imageSrc = '/images/geovision-dashboard.jpg',
+  imageSrc,
   className,
 }: PageHeroProps) {
   const [imageOk, setImageOk] = useState(false)
