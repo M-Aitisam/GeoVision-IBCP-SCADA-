@@ -117,9 +117,38 @@ export interface ChoroplethMapProps {
   /** Regions outside the active filter recede instead of vanishing. */
   dimmed?: (regionId: string) => boolean
   ariaLabel: string
-  /** Extra geometry drawn above the districts (e.g. flood extent). Not
-   *  interactive, so clicks still reach the district underneath. */
-  overlay?: { geojson: FeatureCollection; key: string; colour: string } | null
+  /** Extra geometry drawn above the districts (flood extent, building
+   *  damage). Not interactive unless `onFeatureClick` is given, so by default
+   *  clicks still reach the district underneath. */
+  overlay?: MapOverlay | null
+}
+
+export interface MapOverlay {
+  geojson: FeatureCollection
+  key: string
+  /** Uniform colour, or per-feature styling via `styleFor`. */
+  colour?: string
+  styleFor?: (props: Record<string, unknown>) => PathOptions
+  onFeatureClick?: (props: Record<string, unknown>) => void
+  /** Zoom to the overlay whenever its key changes. Building footprints are
+   *  sub-pixel at country zoom, so they cannot be seen or clicked there. */
+  fitToOverlay?: { maxZoom: number }
+}
+
+function FitOverlay({ geojson, fitKey, maxZoom }: { geojson: FeatureCollection; fitKey: string; maxZoom: number }) {
+  const map = useMap()
+  const last = useRef<string | null>(null)
+  useEffect(() => {
+    if (!geojson.features.length || last.current === fitKey) return
+    void import('leaflet').then((L) => {
+      const bounds = L.geoJSON(geojson).getBounds()
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [40, 40], maxZoom })
+        last.current = fitKey
+      }
+    })
+  }, [geojson, fitKey, maxZoom, map])
+  return null
 }
 
 export default function ChoroplethMap({
@@ -193,17 +222,32 @@ export default function ChoroplethMap({
             <GeoJSON
               key={`overlay:${overlay.key}:${safeOverlay.features.length}`}
               data={safeOverlay}
-              interactive={false}
-              style={() => ({
-                color: overlay.colour,
-                weight: 1,
-                fillColor: overlay.colour,
-                fillOpacity: 0.55,
-              })}
+              interactive={Boolean(overlay.onFeatureClick)}
+              style={(feature) =>
+                overlay.styleFor
+                  ? overlay.styleFor((feature?.properties ?? {}) as Record<string, unknown>)
+                  : {
+                      color: overlay.colour,
+                      weight: 1,
+                      fillColor: overlay.colour,
+                      fillOpacity: 0.55,
+                    }
+              }
+              onEachFeature={(feature, layer) => {
+                if (!overlay.onFeatureClick) return
+                layer.on('click', (e: LeafletMouseEvent) => {
+                  // A building click must not also select the district below.
+                  e.originalEvent?.stopPropagation?.()
+                  overlay.onFeatureClick?.((feature.properties ?? {}) as Record<string, unknown>)
+                })
+              }}
             />
           </Pane>
         )}
         <FitCountry geojson={safe} />
+        {overlay?.fitToOverlay && safeOverlay && safeOverlay.features.length > 0 && (
+          <FitOverlay geojson={safeOverlay} fitKey={overlay.key} maxZoom={overlay.fitToOverlay.maxZoom} />
+        )}
         <FocusRegion geojson={safe} regionId={selectedId} />
         {popup && (
           <Popup position={popup.at} eventHandlers={{ remove: () => onPopupClose?.() }}>
