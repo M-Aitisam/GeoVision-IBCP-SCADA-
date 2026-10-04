@@ -7,12 +7,15 @@ import { render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { DamageSummary } from '@/services/api/buildingDamageApi'
 import type { FloodExtentResponse } from '@/services/api/geovisionApi'
 
 const extentState: { data: FloodExtentResponse | undefined } = { data: undefined }
+const damageState: { data: DamageSummary | undefined } = { data: undefined }
 
 vi.mock('@/hooks/useGeovision', () => ({
   useFloodExtent: () => ({ isLoading: false, isError: false, data: extentState.data, refetch: vi.fn() }),
+  useBuildingDamageSummary: () => ({ isLoading: false, isError: false, data: damageState.data, refetch: vi.fn() }),
 }))
 // The page's chrome (auth gate, shell) is not what is under test here.
 vi.mock('@/components/shared/ProtectedRoute', () => ({ default: ({ children }: { children: ReactNode }) => <>{children}</> }))
@@ -59,5 +62,50 @@ describe('Flood page — satellite flood detection', () => {
     expect(within(rows[0]).getByText('80%')).toBeInTheDocument()
     expect(within(rows[1]).getByText('Small')).toBeInTheDocument()
     expect(within(rows[2]).getByText(/Not assessable: No pre-flood pass/)).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Module 9.5 — building damage summary on the Flood page
+// ---------------------------------------------------------------------------
+
+describe('Flood page — building damage summary', () => {
+  it('says no assessment exists instead of showing zeros', () => {
+    extentState.data = { ...base, data_source: 'no_data', regions: [] }
+    damageState.data = { status: 'success', data_source: 'no_data', totals: null, districts: [] }
+    render(<FloodPage />)
+    expect(screen.getByText('No building damage assessment is available for this event.')).toBeInTheDocument()
+    expect(screen.queryByText('Damage density')).not.toBeInTheDocument()
+  })
+
+  it('shows summed counts, density, the population status and the district breakdown', () => {
+    extentState.data = { ...base, data_source: 'no_data', regions: [] }
+    const counts = {
+      insufficient_reasons: {}, destroyed_share_pct: 10, partial_share_pct: 20, damage_index: 20,
+    }
+    damageState.data = {
+      status: 'success',
+      data_source: 'timestampdb',
+      totals: {
+        ...counts, total_buildings: 50, assessed: 20, destroyed: 2, partial: 4, safe: 14,
+        insufficient_data: 30, damage_density_pct: 30, districts_assessed: 1, districts_affected: 1,
+        buildings_in_flood_areas: 50,
+      },
+      affected_population: null,
+      population_status: 'Population estimate unavailable',
+      districts: [{
+        ...counts, region_id: '40308', province: 'Balochistan', district: 'Nasirabad District',
+        assessment_id: 'a1', event_id: null, status: 'ok', post_window_end: '2026-09-20',
+        buildings_in_area: 50, affected_tehsils: null, total_buildings: 50, assessed: 20,
+        destroyed: 2, partial: 4, safe: 14, insufficient_data: 30, damage_density_pct: 30,
+      }],
+      tehsil_note: 'Tehsil aggregation is unavailable.',
+    }
+    render(<FloodPage />)
+    expect(screen.getByText('Population estimate unavailable')).toBeInTheDocument()
+    expect(screen.getByText('not counted as safe')).toBeInTheDocument()
+    expect(screen.getAllByText('30.0%').length).toBeGreaterThan(0)
+    expect(screen.getByText('Nasirabad District')).toBeInTheDocument()
+    expect(screen.getByText(/Tehsil aggregation is unavailable/)).toBeInTheDocument()
   })
 })

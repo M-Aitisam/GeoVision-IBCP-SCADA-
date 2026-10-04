@@ -94,6 +94,24 @@ class Settings(BaseSettings):
     # are unaffected either way.
     ALLOW_SELF_REGISTRATION: bool = False
 
+    # ---------------------------------------------------------------
+    # Module 9.5 — building-level damage assessment
+    # ---------------------------------------------------------------
+    # Earth Engine FeatureCollection of building footprints. The project scope
+    # names Microsoft Global ML Building Footprints; the community catalog
+    # publishes it per country under projects/sat-io/open-datasets/MSBuildings/
+    # <Country>. The exact Pakistan path is NOT confirmed — it is checked
+    # against Earth Engine before every run (`python -m app.ingestion.cli
+    # building-sources` lists what exists), and a missing asset is reported as
+    # "footprints_unavailable", never replaced by invented footprints.
+    BUILDING_FOOTPRINTS_ASSET: str = "projects/sat-io/open-datasets/MSBuildings/Pakistan"
+    BUILDING_FOOTPRINTS_SOURCE: str = "Microsoft Global ML Building Footprints"
+    # Classification cuts on backscatter change (%), from the project scope.
+    BUILDING_DAMAGE_DESTROYED_PCT: float = 50.0
+    BUILDING_DAMAGE_PARTIAL_PCT: float = 25.0
+    # Footprints measured per district run; beyond it the run is "partial".
+    BUILDING_DAMAGE_MAX_BUILDINGS: int = 5000
+
     # The sign-in / register CAPTCHA is self-hosted (app/core/captcha.py) and
     # needs no configuration: answers are HMAC'd with SECRET_KEY above.
 

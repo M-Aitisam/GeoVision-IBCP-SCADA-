@@ -19,7 +19,13 @@ import { useMemo, useState } from 'react'
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import type { RegionProps } from '@/components/map/ChoroplethMap'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
-import { useFloodExtent, useHazards, useRegionGeometry } from '@/hooks/useGeovision'
+import {
+  useBuildingDamageGeojson,
+  useDamageAssessments,
+  useFloodExtent,
+  useHazards,
+  useRegionGeometry,
+} from '@/hooks/useGeovision'
 import { useDroughtScores, useLatestRegions } from '@/hooks/useOperations'
 import { cn } from '@/lib/cn'
 import {
@@ -30,9 +36,17 @@ import {
   type LayerData,
   type LayerView,
 } from '@/lib/hazardLayers'
+import {
+  assessmentStatusText,
+  BUILDING_CLASSES,
+  CLASS_COLOUR,
+  CLASS_LABEL,
+  type BuildingClass,
+} from '@/services/api/buildingDamageApi'
 import type { HazardRegion, RegionSummary } from '@/services/api/geovisionApi'
 import type { DroughtScoreItem } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
+import BuildingDamagePanel from './BuildingDamagePanel'
 import LayerSwitcher from './LayerSwitcher'
 import SeverityLegend from './SeverityLegend'
 import TehsilDetailsPanel from './TehsilDetailsPanel'
@@ -63,6 +77,23 @@ export default function TehsilMap() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [popupAt, setPopupAt] = useState<LatLng | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
+
+  // Module 9.5 — building damage layer state.
+  const [damageClasses, setDamageClasses] = useState<BuildingClass[]>(BUILDING_CLASSES)
+  const [assessmentId, setAssessmentId] = useState<string | null>(null)
+  const [building, setBuilding] = useState<{ assessmentId: string; buildingId: string } | null>(null)
+  const damageActive = chosenLayer === 'damage'
+  // A district's own assessments (history / event picker) once one is selected.
+  const damageHistory = useDamageAssessments(damageActive ? selectedId : null)
+  const buildingDamage = useBuildingDamageGeojson(
+    {
+      region_id: assessmentId ? undefined : selectedId ?? undefined,
+      assessment_id: assessmentId ?? undefined,
+      // All four chosen = no filter, so one request serves the default view.
+      classification: damageClasses.length === BUILDING_CLASSES.length ? undefined : damageClasses,
+    },
+    damageActive
+  )
 
   const data: LayerData = useMemo(
     () => ({
@@ -138,6 +169,40 @@ export default function TehsilMap() {
     layer === 'flood' && extentGeojson && extentCount > 0
       ? { geojson: extentGeojson, key: String(extent.dataUpdatedAt), colour: FLOOD_EXTENT_COLOUR }
       : null
+  const damageFeatures = (buildingDamage.data?.geojson?.features ?? []) as FeatureCollection['features']
+  const damageOverlay =
+    layer === 'damage' && damageFeatures.length > 0
+      ? {
+          geojson: { type: 'FeatureCollection', features: damageFeatures } as FeatureCollection,
+          key: `${buildingDamage.dataUpdatedAt}:${damageClasses.join(',')}`,
+          // Footprints are metres across: zoom in so they can be seen and selected.
+          fitToOverlay: { maxZoom: 17 },
+          styleFor: (props: Record<string, unknown>) => {
+            const colour = CLASS_COLOUR[(props.classification as BuildingClass) ?? 'INSUFFICIENT_DATA']
+            return { color: colour, weight: 0.8, fillColor: colour, fillOpacity: 0.85 }
+          },
+          onFeatureClick: (props: Record<string, unknown>) => {
+            setBuilding({ assessmentId: String(props.assessment_id), buildingId: String(props.building_id) })
+            setSelectedId(String(props.region_id))
+            setPopupAt(null)
+            setDetailsOpen(true)
+          },
+        }
+      : null
+  // The district's latest run explains an empty layer (insufficient SAR, failure...).
+  const latestRun = damageHistory.data?.assessments?.[0]
+  const damageNote =
+    layer !== 'damage'
+      ? null
+      : buildingDamage.isLoading
+        ? 'Processing building damage assessment...'
+        : buildingDamage.isError
+          ? `Damage assessment could not be completed: ${apiErrorMessage(buildingDamage.error)}`
+          : damageFeatures.length > 0
+            ? `${damageFeatures.length.toLocaleString()} buildings${selected ? ` in ${selected.name}` : ''} · Sentinel-1 pre/post-flood backscatter change`
+            : latestRun && latestRun.status !== 'ok' && latestRun.status !== 'partial'
+              ? assessmentStatusText(latestRun.status, latestRun.status_detail)
+              : 'No building damage assessment is available for this event.'
   const extentDates = (extent.data?.regions ?? []).map((r) => r.observation_date).sort()
   const extentNote =
     layer !== 'flood'
@@ -185,6 +250,8 @@ export default function TehsilMap() {
   }
 
   const select = (id: string | null, at: LatLng | null) => {
+    setBuilding(null)
+    setAssessmentId(null)
     setSelectedId(id)
     setPopupAt(id ? at : null)
     if (!id) setDetailsOpen(false)
@@ -199,6 +266,51 @@ export default function TehsilMap() {
             {features.length} districts · click a district for details
           </p>
         </div>
+        {damageNote && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Building damage classes" className="flex flex-wrap gap-1">
+              {BUILDING_CLASSES.map((c) => {
+                const on = damageClasses.includes(c)
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setDamageClasses((prev) =>
+                        on ? (prev.length > 1 ? prev.filter((x) => x !== c) : prev) : [...prev, c]
+                      )
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-caption transition-colors',
+                      on ? 'border-line-strong bg-surface text-content' : 'border-line text-content-subtle opacity-60'
+                    )}
+                  >
+                    <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ background: CLASS_COLOUR[c] }} />
+                    {CLASS_LABEL[c]}
+                  </button>
+                )
+              })}
+            </div>
+            {selected && (damageHistory.data?.assessments?.length ?? 0) > 1 && (
+              <select
+                aria-label="Damage assessment"
+                value={assessmentId ?? ''}
+                onChange={(e) => setAssessmentId(e.target.value || null)}
+                className="h-7 rounded border border-line-strong bg-surface px-2 text-caption text-content"
+              >
+                <option value="">Latest assessment</option>
+                {damageHistory.data!.assessments.map((a) => (
+                  <option key={a.assessment_id} value={a.assessment_id}>
+                    {(a.flood_extent_date ?? a.started_at.slice(0, 10))}
+                    {a.event_id ? ` · ${a.event_id}` : ''} · {a.status}
+                  </option>
+                ))}
+              </select>
+            )}
+            <p role="status" className="text-caption text-content-muted">{damageNote}</p>
+          </div>
+        )}
         {extentNote && (
           <p className="flex items-center gap-2 text-caption text-content-muted">
             {overlay && (
@@ -221,7 +333,7 @@ export default function TehsilMap() {
             onSelect={select}
             styleKey={`${layer}:${view.valueCount}:${layerLoading}`}
             ariaLabel={`District map, ${view.label} layer`}
-            overlay={overlay}
+            overlay={damageOverlay ?? overlay}
             popup={
               selected && popupAt
                 ? {
@@ -244,7 +356,9 @@ export default function TehsilMap() {
             onPopupClose={() => setPopupAt(null)}
           />
 
-          {(layerLoading || !view.available) && (
+          {/* The area-level district colouring may be empty while building-level
+              results exist; then the buildings are the answer, not an error. */}
+          {(layerLoading || (!view.available && !(layer === 'damage' && damageFeatures.length > 0))) && (
             <div
               role="status"
               className="pointer-events-none absolute inset-x-3 top-3 z-[400] flex items-start gap-2 rounded border border-line bg-surface/95 p-2.5 text-caption text-content-muted shadow-sm"
@@ -268,7 +382,7 @@ export default function TehsilMap() {
         </div>
       </div>
 
-      {selected && (
+      {(selected || building) && (
         <aside
           className={cn(
             'rounded border border-line bg-surface',
@@ -280,13 +394,25 @@ export default function TehsilMap() {
               : 'hidden'
           )}
         >
-          <TehsilDetailsPanel
-            identity={selected}
-            flood={data.flood?.get(selected.regionId)}
-            heat={data.heat?.get(selected.regionId)}
-            risk={data.risk?.get(selected.regionId)}
-            onClose={() => select(null, null)}
-          />
+          {building ? (
+            <BuildingDamagePanel
+              assessmentId={building.assessmentId}
+              buildingId={building.buildingId}
+              onBack={() => setBuilding(null)}
+              onClose={() => {
+                setBuilding(null)
+                select(null, null)
+              }}
+            />
+          ) : selected ? (
+            <TehsilDetailsPanel
+              identity={selected}
+              flood={data.flood?.get(selected.regionId)}
+              heat={data.heat?.get(selected.regionId)}
+              risk={data.risk?.get(selected.regionId)}
+              onClose={() => select(null, null)}
+            />
+          ) : null}
         </aside>
       )}
     </div>
