@@ -15,7 +15,7 @@ import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
-import { useHazards, useHierarchy, useRegionGeometry } from '@/hooks/useGeovision'
+import { useBuildingDamageSummary, useHazards, useHierarchy, useRegionGeometry } from '@/hooks/useGeovision'
 import {
   useAlertList,
   useDistrictObservations,
@@ -61,11 +61,13 @@ function Reports() {
   const heat = useHazards('heat_stress')
   const multi = useHazards('multi_hazard')
   const latest = useLatestRegions()
+  // Module 9.5: latest building-level assessment per district.
+  const damage = useBuildingDamageSummary()
   // Alert history for the report: every status, the most the API returns.
   const alerts = useAlertList({ status: 'all', limit: 500 })
   const sourcesPending =
     hierarchy.isLoading || drought.isLoading || multi.isLoading || flood.isLoading || heat.isLoading ||
-    droughtHazard.isLoading || latest.isLoading
+    droughtHazard.isLoading || latest.isLoading || damage.isLoading
   const config = draft
   const districtDetail = useDroughtDetail(config.type === 'district' ? config.regionId : null)
   const districtObs = useDistrictObservations(config.type === 'district' ? config.regionId : null)
@@ -107,13 +109,14 @@ function Reports() {
       referenceDate:
         (draft.type === 'heat_stress' ? heat.data : draft.type === 'flood' ? flood.data : multi.data)?.reference_date ?? null,
       alerts: alerts.data?.alerts,
+      damage: damage.data,
       district: {
         detail: districtDetail.data,
         observations: districtObs.data,
         ndviSeries: ndviSeries.data?.series,
       },
     }),
-    [regions, drought.data, droughtHazard.data, flood.data, heat.data, multi.data, latest.data, draft.type, alerts.data, districtDetail.data, districtObs.data, ndviSeries.data]
+    [regions, drought.data, droughtHazard.data, flood.data, heat.data, multi.data, latest.data, draft.type, alerts.data, damage.data, districtDetail.data, districtObs.data, ndviSeries.data]
   )
 
   const availability = useMemo(
@@ -127,7 +130,7 @@ function Reports() {
   // Auto-pick: the most specific report that has data, in this order.
   useEffect(() => {
     if (typeChosen || sourcesPending) return
-    const order: ReportType[] = ['drought', 'multi_hazard', 'conditions', 'heat_stress', 'flood']
+    const order: ReportType[] = ['drought', 'multi_hazard', 'conditions', 'heat_stress', 'flood', 'building_damage']
     const first = order.find((t) => availability[t].available)
     if (first && first !== draft.type) setDraft((c) => ({ ...c, type: first }))
   }, [typeChosen, sourcesPending, availability, draft.type])
@@ -143,6 +146,7 @@ function Reports() {
     flood: [hierarchy, flood],
     heat_stress: [hierarchy, heat],
     multi_hazard: [hierarchy, multi, droughtHazard, flood],
+    building_damage: [hierarchy, damage],
     district: [hierarchy, drought, multi, flood, heat, droughtHazard],
   }
   const coreError = needed[config.type].find((q) => q.isError)
