@@ -59,6 +59,9 @@ const ERROR_MESSAGES: Record<string, { title?: string; message: string }> = {
       'Your Google account has no verified email address, so it cannot be used to sign in.',
   },
   access_denied: { message: 'Sign-in was cancelled.' },
+  captcha_failed: {
+    message: 'The security code was incorrect or expired. Please try again with the new code.',
+  },
 }
 
 function AuthCallbackInner() {

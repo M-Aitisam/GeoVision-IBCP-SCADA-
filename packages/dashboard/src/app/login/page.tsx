@@ -10,13 +10,15 @@
 // user has to scroll past a banner to reach is worse than no banner.
 //
 // The auth flow itself is unchanged: the same useAuth().login and the same
-// backend Google OAuth redirect as before.
-import { useState } from 'react'
+// backend Google OAuth redirect as before, both now carrying the security code
+// the backend verifies for every role.
+import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import Button from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
+import Captcha, { type CaptchaHandle, type CaptchaValue } from '@/components/auth/Captcha'
 
 import { API_URL } from '@/utils/axios'
 
@@ -27,23 +29,37 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [captcha, setCaptcha] = useState<CaptchaValue | null>(null)
+  const captchaRef = useRef<CaptchaHandle>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!captcha) {
+      setError('Please enter the security code shown in the image.')
+      return
+    }
     setError('')
     setLoading(true)
 
     try {
-      await login(username, password)
+      await login(username, password, captcha)
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Login failed')
+      // Each code allows one attempt and the server has used it, so a retry
+      // needs a new code.
+      captchaRef.current?.reset()
     } finally {
       setLoading(false)
     }
   }
 
   const handleGoogleLogin = () => {
-    window.location.href = `${API_URL}/auth/google`
+    if (!captcha) {
+      setError('Please enter the security code shown in the image.')
+      return
+    }
+    const query = new URLSearchParams({ captcha_id: captcha.id, captcha_answer: captcha.answer })
+    window.location.href = `${API_URL}/auth/google?${query}`
   }
 
   return (
@@ -125,7 +141,15 @@ export default function LoginPage() {
               )}
             </Field>
 
-            <Button type="submit" loading={loading} size="lg" className="w-full">
+            <Captcha ref={captchaRef} onChange={setCaptcha} />
+
+            <Button
+              type="submit"
+              loading={loading}
+              disabled={!captcha}
+              size="lg"
+              className="w-full"
+            >
               {loading ? 'Signing in' : 'Sign in'}
             </Button>
           </form>
@@ -146,7 +170,7 @@ export default function LoginPage() {
             variant="secondary"
             size="lg"
             onClick={handleGoogleLogin}
-            disabled={loading}
+            disabled={loading || !captcha}
             className="w-full"
           >
             <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
@@ -173,7 +197,7 @@ export default function LoginPage() {
           <p className="mt-8 text-caption text-content-subtle">
             Don&apos;t have an account?{' '}
             <Link href="/register" className="font-medium text-brand hover:underline">
-              Request access
+              Register now
             </Link>
           </p>
         </div>
