@@ -18,7 +18,6 @@
 // it. Every number is either a documented constant of the deployment or is
 // labelled as an illustration of the method.
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -42,6 +41,7 @@ import HeroCanvas from '@/components/landing/HeroCanvas'
 import HeroVideo from '@/components/landing/HeroVideo'
 import LandingNav from '@/components/landing/LandingNav'
 import RevisitTimeline from '@/components/landing/RevisitTimeline'
+import UtcClock from '@/components/landing/UtcClock'
 import { useAuth } from '@/context/AuthContext'
 
 const SOURCES = [
@@ -218,27 +218,6 @@ const TICKER = [
   'MODIS/061/MOD13Q1',
   'MODIS/061/MOD11A2',
 ]
-
-/** UTC clock. Real time from the visitor's own machine — not a server reading. */
-function UtcClock() {
-  const [now, setNow] = useState<string | null>(null)
-
-  useEffect(() => {
-    const tick = () =>
-      setNow(
-        new Date().toISOString().slice(11, 19)
-      )
-    tick()
-    const id = setInterval(tick, 1000)
-    return () => clearInterval(id)
-  }, [])
-
-  // Renders nothing until mounted: the server has no clock the client agrees
-  // with, and a mismatched first paint is a hydration error.
-  return (
-    <span className="gv-numeric tabular-nums">{now ?? '--:--:--'} UTC</span>
-  )
-}
 
 function SectionLabel({ index, children }: { index: string; children: string }) {
   return (
