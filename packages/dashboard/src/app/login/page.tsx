@@ -157,7 +157,9 @@ export default function LoginPage() {
         variant="secondary"
         size="lg"
         onClick={handleGoogleLogin}
-        disabled={loading || !captcha}
+        // Always clickable: without a code, the click explains what is needed
+        // instead of the button sitting greyed out.
+        disabled={loading}
         className="w-full"
       >
         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
