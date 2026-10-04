@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.databases.timestampdb.events import (
     EventObservation,
+    FloodExtent,
     HazardEvent,
     HazardHotspot,
     RecoveryMetric,
@@ -137,6 +138,83 @@ async def load_geometry_stats(db: AsyncSession) -> dict[str, RegionGeometryStats
 # ---------------------------------------------------------------------------
 
 
+#: How old a pixel-level change-detection extent may be and still stand in for
+#: a cycle's flood assessment (Module 9.3). Matches the default event window.
+EXTENT_MAX_AGE_DAYS = 12
+#: Confidence for a pixel-change assessment. One pre/during pair, no
+#: multi-year climatology, so it is reported as lower than a baseline score.
+PIXEL_CHANGE_CONFIDENCE = 0.5
+
+
+def _flood_row(
+    region_id: str,
+    reference_date: date,
+    assessment: Any,
+    *,
+    confidence: Optional[float],
+    component: str,
+    label: str,
+    data_quality: Optional[float],
+) -> dict[str, Any]:
+    payload = assessment.to_json()
+    return {
+        "region_id": region_id,
+        "hazard": "flood",
+        "reference_date": reference_date,
+        "score": assessment.score,
+        # A flood that cannot be assessed is INSUFFICIENT_DATA, never
+        # NORMAL: "not checked" and "checked and clear" are different.
+        "level": (
+            "INSUFFICIENT_DATA" if assessment.status != "ok" else assessment.severity
+        ),
+        "confidence": confidence if assessment.status == "ok" else None,
+        "contributors": {
+            "items": [
+                {
+                    "component": component,
+                    "label": label,
+                    "value": assessment.current_fraction,
+                    "anomaly": assessment.new_water_fraction,
+                    "weight": 1.0,
+                    "contribution": assessment.score or 0.0,
+                    "direction": "worsening" if (assessment.score or 0) > 0 else "stable",
+                    "detail": assessment.reason,
+                }
+            ],
+            "assessment": payload,
+        },
+        "primary_driver": "New surface water extent",
+        "reason": assessment.reason,
+        "previous_level": None,
+        "level_since": reference_date,
+        "consecutive_periods": 1,
+        "data_quality": data_quality,
+        "status": assessment.status,
+        "calculation_version": HAZARD_VERSION,
+    }
+
+
+async def _recent_change_extents(
+    db: AsyncSession, reference_date: date
+) -> dict[str, FloodExtent]:
+    """Each district's newest assessable pixel-change extent near the cycle."""
+    rows = (
+        await db.execute(
+            select(FloodExtent)
+            .where(
+                FloodExtent.status == "ok",
+                FloodExtent.inundation_area_km2.isnot(None),
+                FloodExtent.observation_date <= reference_date,
+                FloodExtent.observation_date
+                >= reference_date - timedelta(days=EXTENT_MAX_AGE_DAYS),
+            )
+            .distinct(FloodExtent.region_id)
+            .order_by(FloodExtent.region_id, FloodExtent.observation_date.desc())
+        )
+    ).scalars().all()
+    return {r.region_id: r for r in rows}
+
+
 async def detect_floods(
     db: AsyncSession, *, reference_date: Optional[date] = None
 ) -> StageResult:
@@ -146,6 +224,13 @@ async def detect_floods(
     flood-specific table, so the fused multi-hazard index, the ranking table
     and the alert engine all read flood the same way they read every other
     hazard — no special case anywhere downstream.
+
+    Two sources, one engine and one set of severity bands:
+      1. the district water fraction against its multi-year seasonal baseline
+         (preferred, when the baseline has the years to support it);
+      2. otherwise, a Module 9.3 pixel-level extent from Sentinel-1
+         pre-flood vs during-flood change detection, where the pre-flood
+         reference composite is the baseline. Lower confidence, and said so.
     """
     result = StageResult(stage="flood_detection")
     reference_date = reference_date or datetime.now(timezone.utc).date()
@@ -159,26 +244,24 @@ async def detect_floods(
             )
         )
     ).scalars().all()
-    result.records_in = len(features)
+    extents = await _recent_change_extents(db, reference_date)
+    result.records_in = len(features) + len(extents)
 
-    if not features:
+    if not features and not extents:
         result.status = "partial"
         result.details = {
             "note": (
-                "no water_fraction features for this cycle. Sentinel-1 must be "
-                "ingested with the water_fraction derived metric before flood "
-                "detection can run."
+                "no water_fraction features and no pixel-change flood extents for "
+                "this cycle. Sentinel-1 must be ingested with the water_fraction "
+                "derived metric, or a flood extent computed, before flood detection "
+                "can run."
             )
         }
         return result
 
     stats = await load_geometry_stats(db)
-    geography = await _region_geography(db)
 
-    rows: list[dict[str, Any]] = []
-    detected = 0
-    unknown = 0
-
+    rows: dict[str, dict[str, Any]] = {}
     for feature in features:
         region_stats = stats.get(feature.region_id)
         assessment = flood_engine.assess(
@@ -190,67 +273,62 @@ async def detect_floods(
             region_area_km2=region_stats.area_km2 if region_stats else None,
             data_quality=feature.quality_score,
         )
-
-        if assessment.status != "ok":
-            unknown += 1
-        elif assessment.severity != flood_engine.NONE:
-            detected += 1
-
-        payload = assessment.to_json()
-        rows.append(
-            {
-                "region_id": feature.region_id,
-                "hazard": "flood",
-                "reference_date": reference_date,
-                "score": assessment.score,
-                # A flood that cannot be assessed is INSUFFICIENT_DATA, never
-                # NORMAL: "not checked" and "checked and clear" are different.
-                "level": (
-                    "INSUFFICIENT_DATA"
-                    if assessment.status != "ok"
-                    else assessment.severity
-                ),
-                "confidence": (
-                    round(min(1.0, (feature.baseline_years or 0) / 10.0), 2)
-                    if assessment.status == "ok"
-                    else None
-                ),
-                "contributors": {
-                    "items": [
-                        {
-                            "component": "water_fraction_anomaly",
-                            "label": "New surface water",
-                            "value": assessment.current_fraction,
-                            "anomaly": assessment.new_water_fraction,
-                            "weight": 1.0,
-                            "contribution": assessment.score or 0.0,
-                            "direction": "worsening"
-                            if (assessment.score or 0) > 0
-                            else "stable",
-                            "detail": assessment.reason,
-                        }
-                    ],
-                    "assessment": payload,
-                },
-                "primary_driver": "New surface water extent",
-                "reason": assessment.reason,
-                "previous_level": None,
-                "level_since": reference_date,
-                "consecutive_periods": 1,
-                "data_quality": feature.quality_score,
-                "status": assessment.status,
-                "calculation_version": HAZARD_VERSION,
-            }
+        rows[feature.region_id] = _flood_row(
+            feature.region_id,
+            reference_date,
+            assessment,
+            confidence=round(min(1.0, (feature.baseline_years or 0) / 10.0), 2),
+            component="water_fraction_anomaly",
+            label="New surface water",
+            data_quality=feature.quality_score,
         )
 
-    if rows:
-        await _upsert(db, HazardScore, rows, "uq_hazard_score_identity")
+    pixel_change = 0
+    for region_id, extent in extents.items():
+        existing = rows.get(region_id)
+        if existing is not None and existing["status"] == "ok":
+            continue  # the multi-year baseline assessment is preferred
+        region_stats = stats.get(region_id)
+        area = region_stats.area_km2 if region_stats else None
+        if not area:
+            continue
+        permanent = extent.permanent_water_area_km2 or 0.0
+        # current - baseline = the pixel-level NEW inundation exactly.
+        assessment = flood_engine.assess(
+            region_id=region_id,
+            current_fraction=(permanent + extent.inundation_area_km2) / area,
+            baseline_fraction=permanent / area,
+            region_area_km2=area,
+        )
+        assessment.reason = (
+            "Sentinel-1 pre-flood vs during-flood change detection "
+            f"({extent.pre_window_start}..{extent.pre_window_end} vs to "
+            f"{extent.observation_date}; no multi-year baseline): {assessment.reason}"
+        )
+        rows[region_id] = _flood_row(
+            region_id,
+            reference_date,
+            assessment,
+            confidence=PIXEL_CHANGE_CONFIDENCE,
+            component="sar_change_detection",
+            label="New inundation (pre vs during flood)",
+            data_quality=None,
+        )
+        pixel_change += 1
 
+    if rows:
+        await _upsert(db, HazardScore, list(rows.values()), "uq_hazard_score_identity")
+
+    detected = sum(
+        1 for r in rows.values()
+        if r["status"] == "ok" and r["level"] != flood_engine.NONE
+    )
     result.records_out = len(rows)
     result.details = {
         "assessed": len(rows),
         "flood_detected": detected,
-        "insufficient_data": unknown,
+        "insufficient_data": sum(1 for r in rows.values() if r["status"] != "ok"),
+        "from_pixel_change": pixel_change,
         "parameters": flood_engine.DEFAULT_PARAMETERS.__dict__,
     }
     logger.info("flood detection: %s", result.details)

@@ -179,6 +179,12 @@ async def persist_baselines(
 
     Idempotent by construction: recomputing the same period overwrites rather
     than accumulating, so the nightly job can run as often as it likes.
+
+    A stored baseline is never replaced by one built from FEWER sample years.
+    Fewer years on recompute means raw history was pruned from the store (as
+    the drought-inputs command does to fit the free tier), not that the climate
+    changed; overwriting would turn a 10-year climatology into a one-year
+    "baseline" of the current values and silently zero every anomaly.
     """
     result = BaselineResult()
     if not baselines:
@@ -203,7 +209,9 @@ async def persist_baselines(
             )
         }
         stmt = stmt.on_conflict_do_update(
-            constraint="uq_baseline_identity", set_=update_cols
+            constraint="uq_baseline_identity",
+            set_=update_cols,
+            where=MetricBaseline.sample_years <= stmt.excluded.sample_years,
         )
         await db.execute(stmt)
 
