@@ -17,6 +17,7 @@ import geovisionApi, {
   type HazardKey,
   type MetricKey,
 } from '@/services/api/geovisionApi'
+import { buildingDamageApi, type GeojsonQuery } from '@/services/api/buildingDamageApi'
 import {
   queryKey,
   toQuery,
@@ -361,5 +362,43 @@ export function useReplay(opts: {
     queryFn: () => eventsApi.replay(opts),
     // Replay is a historical record; it does not change under the user.
     staleTime: 600_000,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Module 9.5 — building-level damage
+// ---------------------------------------------------------------------------
+
+export function useBuildingDamageSummary(query: { province?: string; event_id?: string } = {}) {
+  return useQuery({
+    queryKey: [ROOT, 'damage-buildings', 'summary', query.province ?? '', query.event_id ?? ''],
+    queryFn: () => buildingDamageApi.summary(query),
+  })
+}
+
+export function useBuildingDamageGeojson(query: GeojsonQuery, enabled = true) {
+  return useQuery({
+    queryKey: [
+      ROOT, 'damage-buildings', 'geojson', query.region_id ?? '', query.assessment_id ?? '',
+      query.province ?? '', (query.classification ?? []).join(','),
+    ],
+    queryFn: () => buildingDamageApi.geojson(query),
+    enabled,
+  })
+}
+
+export function useDamageAssessments(regionId: string | null) {
+  return useQuery({
+    queryKey: [ROOT, 'damage-buildings', 'assessments', regionId],
+    queryFn: () => buildingDamageApi.assessments(regionId!),
+    enabled: Boolean(regionId),
+  })
+}
+
+export function useDamageProcessingStatus(enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'damage-buildings', 'status'],
+    queryFn: () => buildingDamageApi.status(),
+    enabled,
   })
 }

@@ -115,6 +115,17 @@ async def _run(args: argparse.Namespace) -> int:
             return await _backfill_status(real_repo)
         if args.command == "flood-extent":
             return await _flood_extent(args, session)
+        if args.command == "building-damage":
+            return await _building_damage(args, session)
+        if args.command == "building-sources":
+            from app.services import building_damage as bd
+
+            try:
+                print(json.dumps(bd.sources_report(settings), indent=2))
+            except (GEEAuthError, ValueError) as exc:
+                logger.error("%s", exc)
+                return 2
+            return 0
         if args.command == "drought-inputs":
             try:
                 return await _drought_inputs(args, session, real_repo)
@@ -425,7 +436,54 @@ def build_parser() -> argparse.ArgumentParser:
         "--region", action="append", help="district region_id to assess (repeatable)"
     )
 
+    damage = sub.add_parser(
+        "building-damage",
+        help="building-level damage from pre/post-flood Sentinel-1 (Module 9.5)",
+    )
+    damage.add_argument("--region", action="append", help="district region_id (repeatable)")
+    damage.add_argument("--event", help="flood event id: assess every district it has an extent for")
+    damage.add_argument(
+        "--extent-date",
+        type=lambda v: __import__("datetime").date.fromisoformat(v),
+        help="use the flood extent observed on this date (default: latest)",
+    )
+    sub.add_parser(
+        "building-sources",
+        help="list building footprint assets for Pakistan that exist in Earth Engine",
+    )
+
     return parser
+
+
+async def _building_damage(args: argparse.Namespace, session) -> int:
+    from sqlalchemy import select
+
+    from app.databases.timestampdb.events import FloodExtent
+    from app.services import building_damage as bd
+
+    regions = list(args.region or [])
+    if args.event and not regions:
+        regions = list((await session.execute(
+            select(FloodExtent.region_id).where(FloodExtent.event_id == args.event).distinct()
+        )).scalars().all())
+    if not regions:
+        logger.error("building damage: pass --region, or --event with flood extents")
+        return 1
+    worst = 0
+    for rid in regions:
+        row = await bd.run_assessment(
+            session, region_id=rid, event_id=args.event, extent_date=args.extent_date,
+            requested_by="cli",
+        )
+        print(json.dumps({
+            "region_id": rid, "assessment_id": row.id, "status": row.status,
+            "detail": row.status_detail, "buildings": row.buildings_stored,
+            "destroyed": row.destroyed, "partial": row.partial, "safe": row.safe,
+            "insufficient": row.insufficient, "damage_density_pct": row.damage_density_pct,
+        }, default=str))
+        if row.status == bd.STATUS_FAILED:
+            worst = 2
+    return worst
 
 
 async def _flood_extent(args: argparse.Namespace, session) -> int:

@@ -378,6 +378,92 @@ async def _mean_vv(
     }
 
 
+#: A Module 9.5 building-level assessment stands in for a cycle's area-level
+#: damage score while its post-flood window ended this recently.
+BUILDING_LEVEL_MAX_AGE_DAYS = 45
+#: Confidence for a building-level score: per-footprint GRD amplitude change
+#: is still a proxy (no InSAR coherence), so capped like the area path.
+BUILDING_LEVEL_CONFIDENCE = 0.6
+
+
+async def _recent_building_assessments(db: AsyncSession, reference_date: date) -> dict[str, Any]:
+    """Each district's newest classified Module 9.5 assessment near the cycle."""
+    from app.databases.timestampdb.events import DamageAssessment
+
+    rows = (
+        await db.execute(
+            select(DamageAssessment)
+            .where(
+                DamageAssessment.status.in_(("ok", "partial")),
+                DamageAssessment.damage_index.isnot(None),
+                DamageAssessment.post_window_end <= reference_date,
+                DamageAssessment.post_window_end
+                >= reference_date - timedelta(days=BUILDING_LEVEL_MAX_AGE_DAYS),
+            )
+            .distinct(DamageAssessment.region_id)
+            .order_by(DamageAssessment.region_id, DamageAssessment.started_at.desc())
+        )
+    ).scalars().all()
+    return {r.region_id: r for r in rows}
+
+
+def _building_level_row(a: Any, reference_date: date) -> dict[str, Any]:
+    """Hazard-score row from a building-level assessment (Module 9.5 → 9.6/9.7).
+
+    The score is the normalised damage index; the level uses the same index
+    cuts as the area path, so the risk index and alerts read both alike.
+    """
+    level = damage_engine.classify(a.damage_index)
+    counts = {
+        "destroyed": a.destroyed, "partial": a.partial, "safe": a.safe,
+        "insufficient_data": a.insufficient,
+        "damage_density_pct": a.damage_density_pct,
+        "destroyed_share_pct": a.destroyed_share_pct,
+        "partial_share_pct": a.partial_share_pct,
+    }
+    reason = (
+        f"Building-level Sentinel-1 assessment {a.id[:8]}: {a.destroyed} destroyed, "
+        f"{a.partial} partial, {a.safe} safe of {(a.destroyed or 0) + (a.partial or 0) + (a.safe or 0)} "
+        f"assessed buildings (damage density {a.damage_density_pct}%)."
+    )
+    return {
+        "region_id": a.region_id,
+        "hazard": "building_damage",
+        "reference_date": reference_date,
+        "score": a.damage_index,
+        "level": level,
+        "confidence": BUILDING_LEVEL_CONFIDENCE,
+        "contributors": {
+            "items": [{
+                "component": "building_level_sar_change",
+                "label": "Buildings damaged (pre/post-flood Sentinel-1)",
+                "value": a.damage_density_pct,
+                "anomaly": a.damage_index,
+                "weight": 1.0,
+                "contribution": a.damage_index or 0.0,
+                "direction": "worsening" if (a.damage_index or 0) > 0 else "stable",
+                "detail": reason,
+            }],
+            "assessment": {
+                "unit_of_assessment": "building",
+                "assessment_id": a.id,
+                "event_id": a.event_id,
+                "post_window_end": a.post_window_end.isoformat() if a.post_window_end else None,
+                **counts,
+            },
+        },
+        "primary_driver": "Buildings damaged (pre/post-flood Sentinel-1)",
+        "reason": reason,
+        "previous_level": None,
+        "level_since": reference_date,
+        "consecutive_periods": 1,
+        "data_quality": None,
+        "status": "ok",
+        "calculation_version": HAZARD_VERSION,
+    }
+
+
+
 async def assess_building_damage(
     db: AsyncSession,
     *,
@@ -405,9 +491,14 @@ async def assess_building_damage(
 
     pre = await _mean_vv(db, start=pre_start, end=pre_end)
     post = await _mean_vv(db, start=event_date, end=post_end)
-    result.records_in = len(pre)
+    building_level = await _recent_building_assessments(db, reference_date)
+    result.records_in = len(pre) + len(building_level)
 
-    if not pre or not post:
+    # Module 9.5 building-level results are preferred where they exist; they
+    # do not need the stored backscatter history the area path below does.
+    building_rows = [_building_level_row(a, reference_date) for a in building_level.values()]
+
+    if (not pre or not post) and not building_rows:
         result.status = "partial"
         result.details = {
             "note": (
@@ -428,6 +519,8 @@ async def assess_building_damage(
     no_built_up: list[str] = []
 
     for region_id, (pre_db, pre_n, _pre_date) in pre.items():
+        if region_id in building_level or not post:
+            continue  # building-level result preferred / no post-event pass
         post_entry = post.get(region_id)
         region_stats = stats.get(region_id)
         built_up = getattr(region_stats, "built_up_fraction", None)
@@ -505,6 +598,7 @@ async def assess_building_damage(
             }
         )
 
+    rows.extend(building_rows)
     if rows:
         await _upsert(db, HazardScore, rows, "uq_hazard_score_identity")
 
@@ -516,6 +610,7 @@ async def assess_building_damage(
         "pre_window": [pre_start.isoformat(), pre_end.isoformat()],
         "post_window": [event_date.isoformat(), post_end.isoformat()],
         "regions_without_built_up_surface": len(no_built_up),
+        "from_building_level": len(building_rows),
         "parameters": damage_engine.DEFAULT_PARAMETERS.__dict__,
     }
     if no_built_up:
