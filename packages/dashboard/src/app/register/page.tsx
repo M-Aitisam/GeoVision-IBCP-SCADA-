@@ -1,10 +1,15 @@
 // packages/dashboard/src/app/register/page.tsx
 'use client'
 
+// Registration, in the same frame as sign-in (see AuthShell). Role and team
+// are assigned by an administrator after signup, never chosen here.
 import { useRef, useState } from 'react'
-import { useAuth } from '@/context/AuthContext'
 import Link from 'next/link'
-import { UserPlus, Eye, EyeOff, AlertCircle } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff } from 'lucide-react'
+import { useAuth } from '@/context/AuthContext'
+import Button from '@/components/ui/Button'
+import { Field, Input } from '@/components/ui/Field'
+import AuthShell from '@/components/auth/AuthShell'
 import Captcha, { type CaptchaHandle, type CaptchaValue } from '@/components/auth/Captcha'
 
 export default function RegisterPage() {
@@ -22,6 +27,9 @@ export default function RegisterPage() {
   const [emailSent, setEmailSent] = useState(false)
   const [captcha, setCaptcha] = useState<CaptchaValue | null>(null)
   const captchaRef = useRef<CaptchaHandle>(null)
+
+  const update = (key: keyof typeof formData) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setFormData({ ...formData, [key]: e.target.value })
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -53,130 +61,132 @@ export default function RegisterPage() {
   }
 
   return (
-    // Light mode keeps its original gradient and white card. In dark mode the
-    // card was still bg-white while its text follows the theme (near-white),
-    // making the heading, labels and typed input unreadable; the dark variants
-    // put it on the theme's own canvas and surface instead.
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-canvas dark:to-canvas px-4 py-8">
-      <div className="bg-white dark:bg-surface dark:border dark:border-line rounded-2xl shadow-xl p-8 w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-gradient-to-br from-green-600 to-emerald-600 rounded-2xl flex items-center justify-center mx-auto shadow-lg shadow-green-500/25">
-            <UserPlus className="w-8 h-8 text-white" />
-          </div>
-          <h1 className="text-2xl font-bold text-content mt-4">Create Account</h1>
-          <p className="text-content-muted text-sm">Join IBCP-SCADA platform</p>
+    <AuthShell
+      eyebrow="New account"
+      title="Create Account"
+      subtitle="Join the IBCP-SCADA platform. New accounts start with standard access; an administrator can grant more."
+      footer={
+        <>
+          Already have an account?{' '}
+          <Link href="/login" className="font-medium text-brand hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      {error && (
+        <div
+          role="alert"
+          className="mb-5 flex items-start gap-2 rounded border border-sev-critical/30 bg-sev-critical-soft px-3 py-2 text-caption text-sev-critical"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </div>
+      )}
 
-        {error && (
-          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2">
-            <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            <span className="text-red-600 text-sm">{error}</span>
-          </div>
-        )}
+      {success && (
+        <div
+          role="status"
+          className="mb-5 flex items-start gap-2 rounded border border-sev-ok/30 bg-sev-ok-soft px-3 py-2 text-caption text-sev-ok"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            Registration successful!
+            {emailSent && ` A confirmation email has been sent to ${formData.email}.`} Redirecting...
+          </span>
+        </div>
+      )}
 
-        {success && (
-          <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg">
-            <span className="text-green-600 text-sm">
-              ✅ Registration successful!
-              {emailSent && ` A confirmation email has been sent to ${formData.email}.`}{' '}
-              Redirecting...
-            </span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-content-muted mb-1">
-              Full Name *
-            </label>
-            <input
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Full Name" required>
+          {({ id }) => (
+            <Input
+              id={id}
               type="text"
               value={formData.full_name}
-              onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-              className="w-full px-4 py-2 border border-line-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+              onChange={update('full_name')}
+              autoComplete="name"
               placeholder="Enter your full name"
+              className="h-11"
               required
             />
-          </div>
+          )}
+        </Field>
 
-          <div>
-            <label className="block text-sm font-medium text-content-muted mb-1">
-              Username *
-            </label>
-            <input
-              type="text"
-              value={formData.username}
-              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-              className="w-full px-4 py-2 border border-line-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
-              placeholder="Choose a username"
-              required
-            />
-          </div>
+        <div className="space-y-4">
+          <Field label="Username" required>
+            {({ id }) => (
+              <Input
+                id={id}
+                type="text"
+                value={formData.username}
+                onChange={update('username')}
+                autoComplete="username"
+                placeholder="Choose a username"
+                className="h-11"
+                required
+              />
+            )}
+          </Field>
 
-          <div>
-            <label className="block text-sm font-medium text-content-muted mb-1">
-              Email *
-            </label>
-            <input
-              type="email"
-              value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              className="w-full px-4 py-2 border border-line-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
-              placeholder="Enter your email"
-              required
-            />
-          </div>
+          <Field label="Email" required>
+            {({ id }) => (
+              <Input
+                id={id}
+                type="email"
+                value={formData.email}
+                onChange={update('email')}
+                autoComplete="email"
+                placeholder="Enter your email"
+                className="h-11"
+                required
+              />
+            )}
+          </Field>
+        </div>
 
-          <div>
-            <label className="block text-sm font-medium text-content-muted mb-1">
-              Password *
-            </label>
+        <Field label="Password" required hint="At least 8 characters.">
+          {({ id, describedBy }) => (
             <div className="relative">
-              <input
+              <Input
+                id={id}
                 type={showPassword ? 'text' : 'password'}
                 value={formData.password}
-                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                className="w-full px-4 py-2 border border-line-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
-                placeholder="Create a password (min 6 characters)"
+                onChange={update('password')}
+                autoComplete="new-password"
+                placeholder="Create a password (min 8 characters)"
+                aria-describedby={describedBy}
+                className="h-11 pr-10"
                 required
                 minLength={8}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-content-subtle hover:text-content-muted"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-1 text-content-subtle transition-colors hover:text-content"
               >
-                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
-          </div>
+          )}
+        </Field>
 
-          {/* Role and team are assigned by an administrator after signup,
-              never chosen by the person registering. */}
+        <Captcha ref={captchaRef} onChange={setCaptcha} inputClassName="h-11" />
 
-          <Captcha
-            ref={captchaRef}
-            onChange={setCaptcha}
-            labelClassName="text-sm"
-            inputClassName="h-auto px-4 py-2 text-base border-line-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
-          />
-
-          <button
-            type="submit"
-            disabled={loading || !captcha}
-            className="w-full py-2.5 bg-gradient-to-r from-green-600 to-emerald-600 text-white font-medium rounded-lg hover:from-green-700 hover:to-emerald-700 transition shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {loading ? 'Creating account...' : 'Create Account'}
-          </button>
-        </form>
-
-        <p className="text-center text-sm text-content-muted mt-6">
-          Already have an account?{' '}
-          <Link href="/login" className="text-brand hover:text-brand-hover font-medium">
-            Sign in
-          </Link>
-        </p>
-      </div>
-    </div>
+        <Button
+          type="submit"
+          loading={loading}
+          disabled={!captcha}
+          size="lg"
+          className="group w-full"
+        >
+          {loading ? 'Creating account...' : 'Create Account'}
+          {!loading && (
+            <ArrowRight className="h-4 w-4 transition-transform duration-gv group-hover:translate-x-0.5" aria-hidden="true" />
+          )}
+        </Button>
+      </form>
+    </AuthShell>
   )
 }
