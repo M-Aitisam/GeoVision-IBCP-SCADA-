@@ -429,37 +429,52 @@ async def acknowledge_alert(
 @router.get("/flood/extent")
 async def flood_extent(
     region_id: Optional[str] = Query(None),
+    province: Optional[str] = Query(None),
+    start: Optional[date] = Query(None, description="history: earliest observation date"),
+    end: Optional[date] = Query(None, description="history: latest observation date"),
     limit: int = Query(200, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
-    """Module 3 — where the detected flood water is, as GeoJSON.
+    """Module 9.3 — where the newly inundated area is, as GeoJSON.
 
-    Distinct from `GET /hazards?hazard=flood`, which says how bad it is per
-    district. A choropleth over district boundaries cannot show a river
-    spilling across one corner of a district; these polygons can.
-
-    Geometry is already vectorised and simplified inside Earth Engine, so the
-    payload is bounded by tolerance rather than by the 10 m source resolution.
+    Without `start`/`end` this is the CURRENT picture: each district's most
+    recent extent. With them it is the history in that range, every stored
+    observation. Distinct from `GET /hazards?hazard=flood`, which says how bad
+    it is per district; these polygons say where.
     """
+    geography = await _region_geography(db)
+    region_ids = None
+    if province:
+        wanted = province.strip().lower()
+        region_ids = [r for r, g in geography.items() if (g.get("province") or "").lower() == wanted]
+
+    history = start is not None or end is not None
     rows = await flood_extent_service.latest_extents(
-        db, limit=limit, region_id=region_id
+        db,
+        limit=limit,
+        region_id=region_id,
+        region_ids=region_ids,
+        start=start,
+        end=end,
+        latest_per_region=not history,
     )
     if not rows:
         return {
             "status": "success",
             "data_source": "no_data",
+            "mode": "history" if history else "current",
             "count": 0,
+            "regions": [],
             "features": [],
+            "geojson": {"type": "FeatureCollection", "features": []},
             "detail": (
-                "no flood extent has been vectorised. Extents are produced for "
-                "districts the flood engine has already flagged; run "
-                "POST /intelligence/flood/extent after a cycle that detected "
-                "flooding."
+                "no flood extent has been computed. Run POST /intelligence/flood/extent "
+                "for flagged districts, or with region_id for chosen districts, or "
+                "`python -m app.ingestion.cli flood-extent`."
             ),
         }
 
-    geography = await _region_geography(db)
     features: list[dict[str, Any]] = []
     for row in rows:
         for feature in ((row.geometry or {}).get("features") or []):
@@ -470,46 +485,107 @@ async def flood_extent(
                     **geography.get(row.region_id, {}),
                     "observation_date": row.observation_date.isoformat(),
                     "severity": row.severity,
+                    "event_id": row.event_id,
+                    "kind": "new_inundation" if row.calculation_version != "fx1" else "all_water",
                 }
             )
             features.append(
-                {
-                    "type": "Feature",
-                    "geometry": feature.get("geometry"),
-                    "properties": properties,
-                }
+                {"type": "Feature", "geometry": feature.get("geometry"), "properties": properties}
             )
 
+    newest = rows[0]
     return {
         "status": "success",
         "data_source": "timestampdb",
+        "mode": "history" if history else "current",
         "count": len(features),
-        "regions": [
-            {
-                "region_id": row.region_id,
-                **geography.get(row.region_id, {}),
-                "observation_date": row.observation_date.isoformat(),
-                "severity": row.severity,
-                "water_area_km2": row.water_area_km2,
-                "new_water_area_km2": row.new_water_area_km2,
-                "polygon_count": row.polygon_count,
-            }
-            for row in rows
-        ],
+        "regions": [_extent_summary(row, geography) for row in rows],
         "geojson": {"type": "FeatureCollection", "features": features},
         "provenance": {
-            "threshold_db": rows[0].threshold_db,
-            "max_slope_degrees": rows[0].max_slope_degrees,
-            "simplify_metres": rows[0].simplify_metres,
-            "source": rows[0].source,
-            "calculation_version": rows[0].calculation_version,
+            "threshold_db": newest.threshold_db,
+            "max_slope_degrees": newest.max_slope_degrees,
+            "simplify_metres": newest.simplify_metres,
+            "source": newest.source,
+            "calculation_version": newest.calculation_version,
+            "speckle_filter_m": flood_extent_service.SPECKLE_RADIUS_M,
+            "low_lying_rule": (
+                f"within {flood_extent_service.LOW_LYING_RELATIVE_M:g} m of the lowest "
+                f"SRTM ground within {flood_extent_service.LOW_LYING_RADIUS_M:g} m"
+            ),
             "note": (
-                "Polygons show all standing water detected by the mask. "
-                "new_water_area_km2 is the part above the district's seasonal "
-                "baseline, which is the actual flood signal."
+                "Polygons are NEW inundation: Sentinel-1 water (VV below the "
+                "threshold on flat ground) during the event window that was dry in "
+                "the pre-flood reference. Permanent water is reported as an area, "
+                "not drawn. Low-lying ground is context, not flood evidence. Rows "
+                "with calculation_version fx1 predate change detection and show all "
+                "standing water."
             ),
         },
         "disclaimer": DISCLAIMER,
+    }
+
+
+def _extent_summary(row: Any, geography: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "region_id": row.region_id,
+        **geography.get(row.region_id, {}),
+        "observation_date": row.observation_date.isoformat(),
+        "status": row.status,
+        "severity": row.severity,
+        "event_id": row.event_id,
+        "window_start": row.window_start.isoformat() if row.window_start else None,
+        "pre_window_start": row.pre_window_start.isoformat() if row.pre_window_start else None,
+        "pre_window_end": row.pre_window_end.isoformat() if row.pre_window_end else None,
+        "pre_scene_count": row.pre_scene_count,
+        "during_scene_count": row.during_scene_count,
+        "water_area_km2": row.water_area_km2,
+        "permanent_water_area_km2": row.permanent_water_area_km2,
+        "inundation_area_km2": row.inundation_area_km2,
+        "new_water_area_km2": row.new_water_area_km2,
+        "low_lying_area_km2": row.low_lying_area_km2,
+        "inundation_low_lying_km2": row.inundation_low_lying_km2,
+        "polygon_count": row.polygon_count,
+        "calculation_version": row.calculation_version,
+    }
+
+
+@router.get("/flood/extent/{region_id}/progression")
+async def flood_progression(
+    region_id: str,
+    limit: int = Query(60, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Module 9.3 — one district's flood over time.
+
+    Pre-flood reference → initial inundation → expanding → peak → receding,
+    from the stored extents only. Nothing is interpolated between
+    observations; an observation that could not be assessed is 'unavailable'.
+    """
+    points = await flood_extent_service.region_progression(db, region_id, limit=limit)
+    geography = await _region_geography(db)
+
+    def iso(value: Any) -> Any:
+        return value.isoformat() if isinstance(value, date) else value
+
+    first = points[0] if points else None
+    return {
+        "status": "success",
+        "region_id": region_id,
+        **geography.get(region_id, {}),
+        "count": len(points),
+        "pre_flood_reference": (
+            {
+                "start": iso(first["pre_window_start"]),
+                "end": iso(first["pre_window_end"]),
+                "permanent_water_area_km2": first["permanent_water_area_km2"],
+            }
+            if first and first.get("pre_window_start")
+            else None
+        ),
+        "points": [{k: iso(v) for k, v in p.items()} for p in points],
+        "min_inundation_km2": flood_extent_service.MIN_INUNDATION_KM2,
+        "detail": None if points else "no flood extent stored for this district",
     }
 
 
@@ -517,75 +593,57 @@ async def flood_extent(
 async def vectorise_flood_extent(
     reference_date: Optional[date] = Query(None),
     window_days: int = Query(12, ge=1, le=60),
+    pre_window_days: int = Query(flood_extent_service.PRE_FLOOD_WINDOW_DAYS, ge=6, le=120),
+    region_id: Optional[list[str]] = Query(
+        None,
+        description=(
+            "Districts to assess regardless of the flood engine's flags "
+            "(repeatable). Omit to assess the districts the engine flagged."
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
 ):
-    """Vectorise flood water for districts this cycle flagged. Operators only.
+    """Detect new inundation (pre-flood vs during-flood). Operators only.
 
-    Opt-in rather than part of every cycle because vectorising is materially
-    more expensive per scene than reducing to a mean, and drawing polygons for
-    119 unflooded districts every night would spend quota to show nothing.
+    Opt-in rather than part of every cycle because change detection is
+    materially more expensive per scene than reducing to a mean. Without
+    `region_id` it runs for the districts the flood engine flagged at
+    `reference_date`; with it, for the named districts. The same logic runs
+    from `python -m app.ingestion.cli flood-extent`.
     """
-    target = reference_date or await _latest_scored_date(db, "flood")
-    if target is None:
-        raise HTTPException(
-            status_code=409,
-            detail="no flood scores have been computed; run a cycle first",
-        )
-
-    rows = (
-        await db.execute(
-            select(HazardScore).where(
-                HazardScore.hazard == "flood",
-                HazardScore.reference_date == target,
-                HazardScore.level.in_(flood_extent_service.DEFAULT_SEVERITIES),
-            )
-        )
-    ).scalars().all()
-
-    if not rows:
-        return {
-            "status": "success",
-            "reference_date": target.isoformat(),
-            "regions_requested": 0,
-            "detail": "no district reached a flood severity worth vectorising",
-        }
-
-    targets = [
-        (
-            r.region_id,
-            r.level,
-            ((r.contributors or {}).get("assessment") or {}).get(
-                "new_flooded_area_km2"
-            ),
-        )
-        for r in rows
-    ]
-
     try:
-        result = await flood_extent_service.vectorise_and_store(
+        result = await flood_extent_service.detect_for_date(
             db,
-            regions=targets,
-            window_start=target - timedelta(days=window_days),
-            window_end=target,
+            reference_date=reference_date,
+            window_days=window_days,
+            pre_window_days=pre_window_days,
+            region_ids=region_id,
         )
+    except flood_extent_service.NoTargets as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except flood_extent_service.UnknownRegions as exc:
+        raise HTTPException(
+            status_code=404, detail=f"unknown region_id: {', '.join(exc.region_ids)}"
+        ) from exc
     except flood_extent_service.ExtentUnavailable as exc:
-        # Earth Engine failing is a 503, not a 500: it is an upstream
-        # dependency being unavailable, and the caller may usefully retry.
+        # Earth Engine failing is a 503, not a 500: an upstream dependency
+        # being unavailable, which the caller may usefully retry.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    db.add(
-        AuditLog(
-            actor=user.username,
-            actor_role=user.role,
-            action="flood.extent_vectorised",
-            entity_type="flood_extent",
-            entity_id=target.isoformat(),
-            detail=result.to_json(),
+    if result.get("regions_requested"):
+        db.add(
+            AuditLog(
+                actor=user.username,
+                actor_role=user.role,
+                action="flood.extent_vectorised",
+                entity_type="flood_extent",
+                entity_id=result["reference_date"],
+                detail=result,
+            )
         )
-    )
-    await db.commit()
-    return {"status": "success", "reference_date": target.isoformat(), **result.to_json()}
+        await db.commit()
+    return {"status": "success", **result}
 
 
 @router.get("/damage")
