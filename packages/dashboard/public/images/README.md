@@ -13,11 +13,11 @@ can be mistaken for imagery the platform produced, a contour drawing cannot.
 
 ## `geovision-dashboard.jpg` — optional
 
-`PageHero` looks for this file. **It is optional.** With it absent the hero
-renders its layered CSS + SVG backdrop and looks finished; the failed request is
-swallowed by the component's `onError` and nothing is logged. Drop the file in
-and it is picked up with no code change — the same arrangement as
-`public/videos/README.md`.
+**It is optional.** Without it the hero renders its layered CSS + SVG backdrop
+and looks finished. `PageHero` no longer requests it by default — requesting an
+absent file logged a 404 in the browser console on every dashboard load, which
+`onError` cannot suppress. To use it, add the file here and pass
+`imageSrc="/images/geovision-dashboard.jpg"` to the dashboard's `<PageHero>`.
 
 | File | Purpose | Required |
 |---|---|---|
