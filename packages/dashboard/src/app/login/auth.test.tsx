@@ -53,14 +53,22 @@ describe('login page', () => {
     expect(screen.queryByText(/request access/i)).not.toBeInTheDocument()
   })
 
-  it('keeps both sign-in buttons disabled until the CAPTCHA is solved', async () => {
+  it('keeps Sign in disabled until the CAPTCHA is solved', async () => {
     render(<LoginPage />)
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /continue with google/i })).toBeDisabled()
 
     await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: /continue with google/i })).toBeEnabled()
+  })
+
+  it('keeps Google clickable but will not leave the page without the security code', async () => {
+    render(<LoginPage />)
+    const google = screen.getByRole('button', { name: /continue with google/i })
+    expect(google).toBeEnabled()
+
+    await userEvent.click(google)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/security code/i)
+    expect(window.location.href).toBe('http://localhost/')
   })
 
   it('sends the CAPTCHA token with the credentials', async () => {
