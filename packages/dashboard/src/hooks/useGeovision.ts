@@ -13,6 +13,7 @@ import geovisionApi, {
   eventsApi,
   intelligenceApi,
   type DatasetName,
+  type FloodExtentQuery,
   type HazardKey,
   type MetricKey,
 } from '@/services/api/geovisionApi'
@@ -213,16 +214,25 @@ export function useRefreshAll() {
  * that could disagree about which cycle they describe.
  */
 /**
- * Module 3 — vectorised flood extent polygons.
+ * Module 9.3 — newly inundated area polygons (Sentinel-1 pre vs during flood).
  *
  * Separate from useHazards('flood'), which gives per-district severity: this
- * is the geometry of where the water is, and a district is either in the
- * result or it has not been vectorised.
+ * is the geometry of where the NEW water is. Without a date range it is the
+ * current picture (each district's latest extent).
  */
-export function useFloodExtent() {
+export function useFloodExtent(query: FloodExtentQuery = {}) {
   return useQuery({
-    queryKey: [ROOT, 'intel', 'flood-extent'],
-    queryFn: () => intelligenceApi.floodExtent(),
+    queryKey: [ROOT, 'intel', 'flood-extent', query.province ?? '', query.start ?? '', query.end ?? ''],
+    queryFn: () => intelligenceApi.floodExtent(query),
+  })
+}
+
+/** Module 9.3 — one district's flood over time, phase-labelled. */
+export function useFloodProgression(regionId: string | null) {
+  return useQuery({
+    queryKey: [ROOT, 'intel', 'flood-progression', regionId],
+    queryFn: () => intelligenceApi.floodProgression(regionId!),
+    enabled: Boolean(regionId),
   })
 }
 

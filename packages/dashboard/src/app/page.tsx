@@ -20,13 +20,23 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import {
+  Activity,
   ArrowRight,
+  Bell,
+  Building2,
   CloudRain,
+  Database,
   Droplets,
+  Gauge,
   Layers,
+  LineChart,
   Radio,
+  ShieldCheck,
   Sprout,
+  Sun,
+  Waves,
 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import AnomalySignal from '@/components/landing/AnomalySignal'
 import HeroCanvas from '@/components/landing/HeroCanvas'
 import HeroVideo from '@/components/landing/HeroVideo'
@@ -85,6 +95,86 @@ const SOURCES = [
     icon: Radio,
     tone: 'text-domain-disaster',
   },
+]
+
+// What the console does today. Every entry maps to a working module and a
+// live API, named in `where`. Subsystems whose routes exist but which serve
+// placeholder data are listed separately in NOT_CONNECTED, never here.
+const CAPABILITIES: {
+  title: string
+  body: string
+  where: string
+  icon: LucideIcon
+  tone: string
+}[] = [
+  {
+    title: 'Drought monitoring',
+    body: 'A weekly Drought Score per district from vegetation (NDVI), rainfall (SPI) and land-surface temperature. A change in severity must hold for two weeks before it registers.',
+    where: 'District map · Trends',
+    icon: Sun,
+    tone: 'text-sev-watch',
+  },
+  {
+    title: 'Flood mapping',
+    body: 'Open water detected from Sentinel-1 radar, which sees through cloud, and drawn as flood-extent outlines rather than whole districts painted blue.',
+    where: 'GIS Command',
+    icon: Waves,
+    tone: 'text-domain-water',
+  },
+  {
+    title: 'Multi-hazard risk index',
+    body: 'Drought, flood, heat and crop stress fused into one ranking per district, with the drivers behind each score and recommended actions.',
+    where: 'Risk Index',
+    icon: Gauge,
+    tone: 'text-domain-disaster',
+  },
+  {
+    title: 'Event tracking',
+    body: 'Hazards followed as events from first detection to resolution, with hotspots, a timeline of every state change and recovery measured afterwards.',
+    where: 'GIS Command',
+    icon: Activity,
+    tone: 'text-accent',
+  },
+  {
+    title: 'Alerts and notification',
+    body: 'Raised only when a signal persists with enough confidence, then acknowledged and audited. Delivered by email or push wherever a channel is configured.',
+    where: 'Alerts',
+    icon: Bell,
+    tone: 'text-sev-high',
+  },
+  {
+    title: 'Building damage assessment',
+    body: 'Built-up surface intersected with mapped flood extent to estimate structures as destroyed, partially affected or safe.',
+    where: 'Risk Index',
+    icon: Building2,
+    tone: 'text-domain-disaster',
+  },
+  {
+    title: 'Trends and reports',
+    body: 'Drought score, NDVI, SPI and temperature over time for any district, and configurable PDF reports built from the same figures shown on screen.',
+    where: 'Trends · Reports',
+    icon: LineChart,
+    tone: 'text-brand',
+  },
+  {
+    title: 'Data quality and lineage',
+    body: 'Every observation carries a quality score and every ingestion run is logged with its sources, so any figure can be traced to the scenes behind it.',
+    where: 'Data Pipeline',
+    icon: Database,
+    tone: 'text-domain-agriculture',
+  },
+  {
+    title: 'Role-based access',
+    body: 'Separate administrator, operator and viewer roles, a security code on every sign-in, and an audit trail of privileged actions.',
+    where: 'Administration',
+    icon: ShieldCheck,
+    tone: 'text-content-muted',
+  },
+]
+
+const NOT_CONNECTED = [
+  { name: 'Flood SCADA', detail: 'barrage gate and water-level telemetry' },
+  { name: 'Soil & Crop', detail: 'in-field soil moisture and salinity sensors' },
 ]
 
 const PIPELINE = [
@@ -311,11 +401,69 @@ export default function Home() {
       </div>
 
       {/* ==================================================================
+          CAPABILITIES — what the console does, each tied to a real module.
+         ================================================================== */}
+      <section id="capabilities" className="bg-canvas py-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <SectionLabel index="01">Capabilities</SectionLabel>
+          <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end">
+            <h2 className="max-w-2xl text-display-sm font-semibold tracking-[-0.025em]">
+              One console for drought, flood, heat and crop stress
+            </h2>
+            <p className="max-w-xl text-sm leading-relaxed text-content-muted lg:justify-self-end">
+              Each capability below is a working module in the console, named under
+              its description. Signing in opens all of them on the same district map.
+            </p>
+          </div>
+
+          <ul className="mt-12 grid gap-px overflow-hidden rounded border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+            {CAPABILITIES.map((c) => (
+              <li
+                key={c.title}
+                className="flex flex-col bg-surface p-6 transition-colors duration-gv hover:bg-surface-raised"
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex h-9 w-9 items-center justify-center rounded border border-line bg-canvas"
+                >
+                  <c.icon className={`h-[18px] w-[18px] ${c.tone}`} />
+                </span>
+                <h3 className="mt-4 text-base font-semibold tracking-tight">{c.title}</h3>
+                <p className="mt-2 flex-1 text-caption leading-relaxed text-content-muted">
+                  {c.body}
+                </p>
+                <p className="mt-4 text-micro uppercase tracking-[0.18em] text-content-subtle">
+                  <span className="sr-only">Where: </span>
+                  {c.where}
+                </p>
+              </li>
+            ))}
+          </ul>
+
+          {/* Stated as what it is: these routes exist but carry no live feed. */}
+          <div className="mt-6 flex flex-col gap-2 rounded border border-dashed border-line-strong px-5 py-4 sm:flex-row sm:items-baseline sm:gap-4">
+            <span className="shrink-0 text-micro font-semibold uppercase tracking-[0.18em] text-content-subtle">
+              Not yet connected
+            </span>
+            <p className="text-caption leading-relaxed text-content-muted">
+              {NOT_CONNECTED.map((m, i) => (
+                <span key={m.name}>
+                  {i > 0 && '; '}
+                  <span className="font-medium text-content">{m.name}</span> ({m.detail})
+                </span>
+              ))}
+              . Their pages exist and say so, but no live data reaches them yet.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================================================================
           METHOD — the anomaly diagram. The centrepiece of the page.
          ================================================================== */}
-      <section id="method" className="relative overflow-hidden bg-canvas py-24">
+      <section id="method" className="relative overflow-hidden border-t border-line bg-canvas py-24">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionLabel index="01">The method</SectionLabel>
+          <SectionLabel index="02">The method</SectionLabel>
 
           <div className="mt-8 grid gap-12 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-center">
             <div>
@@ -367,7 +515,7 @@ export default function Home() {
       <section className="relative overflow-hidden border-t border-line bg-surface py-24">
         <div className="absolute inset-0 gv-grid opacity-30" aria-hidden="true" />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionLabel index="02">Cadence</SectionLabel>
+          <SectionLabel index="03">Cadence</SectionLabel>
 
           <div className="mt-8 grid gap-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center">
             <div className="gv-bracket order-2 rounded border border-line bg-canvas p-5 lg:order-1">
@@ -403,7 +551,7 @@ export default function Home() {
          ================================================================== */}
       <section id="pipeline" className="border-t border-line bg-canvas py-24">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionLabel index="03">Pipeline</SectionLabel>
+          <SectionLabel index="04">Pipeline</SectionLabel>
           <h2 className="mt-8 max-w-2xl text-display-sm font-semibold tracking-[-0.025em]">
             From orbit to alert, in six auditable stages
           </h2>
@@ -443,7 +591,7 @@ export default function Home() {
          ================================================================== */}
       <section id="sources" className="border-t border-line bg-surface py-24">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionLabel index="04">Sources</SectionLabel>
+          <SectionLabel index="05">Sources</SectionLabel>
           <h2 className="mt-8 max-w-2xl text-display-sm font-semibold tracking-[-0.025em]">
             Public Earth observation, read at source
           </h2>
@@ -502,7 +650,7 @@ export default function Home() {
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <span className="gv-index text-micro font-bold text-[hsl(var(--gv-accent))]">
-              05
+              06
             </span>
             <span className="h-px w-8 bg-white/25" aria-hidden="true" />
             <span className="text-micro font-semibold uppercase tracking-[0.22em] text-white/45">

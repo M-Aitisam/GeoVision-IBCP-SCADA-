@@ -26,6 +26,14 @@ def validate_datasets(datasets: list[str] | None) -> list[str]:
     unknown = sorted(set(selected) - set(DATASETS))
     if unknown:
         raise ValueError(f"unknown backfill dataset(s): {', '.join(unknown)}")
+    # A known dataset with no chunk size (sentinel2, excluded above) used to
+    # pass here and then fail in planned_rows with a bare KeyError.
+    unplannable = sorted(set(selected) - set(BACKFILL_CHUNK_DAYS))
+    if unplannable:
+        raise ValueError(
+            f"not part of the automated backfill: {', '.join(unplannable)} "
+            f"(plannable: {', '.join(BACKFILL_DATASETS)})"
+        )
     return selected
 
 

@@ -37,7 +37,9 @@ google-auth==2.37.0
 
 # Tests
 pytest==8.3.4
-pytest-asyncio==0.25.0
+# 1.x: 0.25 replaced the event loop after every async test without closing
+# the old one (ResourceWarning: unclosed event loop).
+pytest-asyncio==1.4.0
 
 
 #9.2 module

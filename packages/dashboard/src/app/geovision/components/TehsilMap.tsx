@@ -19,7 +19,7 @@ import { useMemo, useState } from 'react'
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import type { RegionProps } from '@/components/map/ChoroplethMap'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
-import { useHazards, useRegionGeometry } from '@/hooks/useGeovision'
+import { useFloodExtent, useHazards, useRegionGeometry } from '@/hooks/useGeovision'
 import { useDroughtScores, useLatestRegions } from '@/hooks/useOperations'
 import { cn } from '@/lib/cn'
 import {
@@ -38,6 +38,10 @@ import SeverityLegend from './SeverityLegend'
 import TehsilDetailsPanel from './TehsilDetailsPanel'
 import TehsilPopup, { type DistrictIdentity } from './TehsilPopup'
 
+// Module 9.3 flood extent overlay. A strong blue, distinct from every severity
+// fill underneath, so new water reads as water and not as another tier.
+const FLOOD_EXTENT_COLOUR = '#1d4ed8'
+
 function byRegion<T extends { region_id: string }>(rows: T[] | undefined): Map<string, T> | undefined {
   if (!rows) return undefined
   return new Map(rows.map((r) => [r.region_id, r]))
@@ -51,6 +55,7 @@ export default function TehsilMap() {
   const heat = useHazards('heat_stress')
   const damage = useHazards('building_damage')
   const risk = useHazards('multi_hazard')
+  const extent = useFloodExtent()
 
   // null until the user picks one; until then the map shows the first layer
   // that actually has data (see below).
@@ -126,6 +131,29 @@ export default function TehsilMap() {
 
   const selected = selectedId ? identities.get(selectedId) : undefined
 
+  // Only on the flood layer, where new water is the question being asked.
+  const extentGeojson = extent.data?.geojson as FeatureCollection | undefined
+  const extentCount = extentGeojson?.features.length ?? 0
+  const overlay =
+    layer === 'flood' && extentGeojson && extentCount > 0
+      ? { geojson: extentGeojson, key: String(extent.dataUpdatedAt), colour: FLOOD_EXTENT_COLOUR }
+      : null
+  const extentDates = (extent.data?.regions ?? []).map((r) => r.observation_date).sort()
+  const extentNote =
+    layer !== 'flood'
+      ? null
+      : extent.isError
+        ? `Flood extent could not be loaded: ${apiErrorMessage(extent.error)}`
+        : extentCount > 0
+          ? `Blue: newly inundated area (Sentinel-1, pre-flood vs during-flood), ${
+              extentDates[0] === extentDates[extentDates.length - 1]
+                ? extentDates[0]
+                : `${extentDates[0]} to ${extentDates[extentDates.length - 1]}`
+            }`
+          : extent.isLoading
+            ? null
+            : 'No flood extent has been computed yet; district colours show flood severity only.'
+
   if (geometry.isLoading) {
     return (
       <div className="rounded border border-line bg-surface">
@@ -171,6 +199,18 @@ export default function TehsilMap() {
             {features.length} districts · click a district for details
           </p>
         </div>
+        {extentNote && (
+          <p className="flex items-center gap-2 text-caption text-content-muted">
+            {overlay && (
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
+                style={{ background: FLOOD_EXTENT_COLOUR }}
+              />
+            )}
+            {extentNote}
+          </p>
+        )}
 
         <div className="relative h-[60vh] min-h-[22rem] overflow-hidden rounded border border-line lg:h-[calc(100vh-25.5rem)]">
           <ChoroplethMapLazy
@@ -181,6 +221,7 @@ export default function TehsilMap() {
             onSelect={select}
             styleKey={`${layer}:${view.valueCount}:${layerLoading}`}
             ariaLabel={`District map, ${view.label} layer`}
+            overlay={overlay}
             popup={
               selected && popupAt
                 ? {

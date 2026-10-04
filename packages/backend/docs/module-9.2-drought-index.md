@@ -179,11 +179,64 @@ The job uses the app's single engine through `AsyncSessionLocal`, never
   unscored), and checks range, labels, stored rows and duplicates. Exit
   status 2 means the checks passed but fewer than 5 districts could be scored.
 
-## Current data status (2026-09-22)
+## Minimal inputs: scoring within the free tier
 
-The live CHIRPS archive holds only Jan–May 2016, Jan–Feb 2024 and
-Jun–Jul 2026, with 1–12 July 2026 absent. No district has a complete current
-window plus 10 prior years, so **the job currently scores 0 of 119 districts**,
-each skipped with an explicit reason. NDVI and LST inputs are present. Scores
-appear as the automated backfill queue (`gee_backfill_progress`, CHIRPS chunks
-pending) fills the rainfall record. No code change is needed.
+The full 2016–present CHIRPS + MOD13Q1 + MOD11A2 archive is ~690k rows
+(~630 MB with indexes). That does not fit next to the Sentinel archive on the
+Supabase free tier (500 MB), and the score does not need it. One command
+fetches only what a few weeks of scores need, scores them, and prunes the
+reference history again:
+
+    python -m app.ingestion.cli drought-inputs --plan --until 2026-08-13  # offline: windows + size
+    python -m app.ingestion.cli drought-inputs                           # fetch, score, prune
+    python -m app.ingestion.cli drought-inputs --weeks 6 --keep-reference
+
+Or from GitHub Actions: **GEE daily ingestion → Run workflow → mode
+`drought-inputs`** (`end_date` becomes `--until`). That is where the Earth
+Engine key lives.
+
+For `--weeks W` scores ending at the newest week every source has published
+(`app/services/features/drought_inputs.py`):
+
+| Fetched | Window | Why | Kept after |
+|---|---|---|---|
+| MOD13Q1 | first score − 32 d … last score | NDVI input | yes |
+| MOD11A2 | first score − 16 d … last score | LST input | yes |
+| MOD11A2 | the same calendar months, each year since 2016 | rebuild that month's LST climatology | **pruned** |
+| CHIRPS | 30 d before first score … last score, current year | SPI input | yes |
+| CHIRPS | the same calendar window, each year since 2016 | SPI gamma-fit reference (≥ 10 years) | **pruned** |
+
+Default 4 weeks: about **6.6 MB kept**, ~71 MB transiently during the run.
+Every input that matters (raw NDVI/SPI/LST, scaled components, observation
+dates, reference years) is stored on the `drought_scores` row, so the API, map
+popup, district panel and trend chart need none of the pruned rows.
+
+Safety rules the command keeps:
+
+- All fetching goes through the existing `IngestionPipeline` in `test` mode,
+  so the backfill cursors and the `gee_backfill_progress` queue are untouched.
+- The daily job's resume watermark is restored afterwards (a 2016 window would
+  otherwise pull it back and the next daily run would re-fetch a decade).
+- Only windows that were **empty before the run** are pruned, so it can never
+  delete archive data that was already stored.
+- Weeks are scored oldest first, so two-week hysteresis has its context.
+
+### Baselines are never shrunk
+
+`persist_baselines` (Phase 9) now refuses to replace a stored baseline with
+one built from fewer sample years. Fewer years on recompute means raw history
+was pruned, not that the climate changed. Before this guard, the nightly
+analytics cascade had already rebuilt the Feb–Dec `lst_day_c` climatology
+from the two years then left in the store (2025–2026, `is_sufficient=false`),
+which would have skipped every district with `missing_lst_baseline`.
+`drought-inputs` rebuilds the months it needs from the fetched reference
+years.
+
+## Current data status (2026-10-04)
+
+The CHIRPS, MOD13Q1 and MOD11A2 rows were deleted from
+`gee_satellite_observations` after the 3 Oct backfill to fit the free tier
+(3.98M row deletes recorded; the backfill ledger still says `completed`).
+`drought_scores` is empty and the job reports "no NDVI, rainfall or LST
+observations stored". Running `drought-inputs` once restores current scores
+and a 4-week trend.
