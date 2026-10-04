@@ -32,15 +32,28 @@ export interface RegisterData {
   email: string
   full_name?: string
   password: string
+  /** CAPTCHA challenge + typed answer; verified before the account is created. */
+  captcha_id: string
+  captcha_answer: string
+}
+
+export interface CaptchaAnswer {
+  id: string
+  answer: string
+}
+
+export interface RegisterResult {
+  /** Real delivery outcome of the welcome email: 'sent' | 'skipped' | 'failed'. */
+  welcomeEmail: string
 }
 
 interface AuthContextType {
   user: User | null
   /** True until the stored session has been verified against the server. */
   loading: boolean
-  login: (username: string, password: string) => Promise<void>
+  login: (username: string, password: string, captcha: CaptchaAnswer) => Promise<void>
   loginWithToken: (token: string, user: User) => void
-  register: (data: RegisterData) => Promise<void>
+  register: (data: RegisterData) => Promise<RegisterResult>
   logout: () => void
   isAuthenticated: boolean
 }
@@ -112,11 +125,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const login = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string, captcha: CaptchaAnswer) => {
       // The token endpoint is OAuth2 password flow: form-encoded, not JSON.
       const form = new URLSearchParams()
       form.append('username', username)
       form.append('password', password)
+      form.append('captcha_id', captcha.id)
+      form.append('captcha_answer', captcha.answer)
 
       const { data } = await apiClient.post('/auth/token', form, {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -138,22 +153,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const register = useCallback(
-    async (data: RegisterData) => {
+    async (data: RegisterData): Promise<RegisterResult> => {
+      let response
       try {
-        await apiClient.post('/auth/register', data)
+        response = await apiClient.post<{
+          access_token: string
+          user: User
+          welcome_email: string
+        }>('/auth/register', data)
       } catch (error) {
         throw new Error(apiErrorMessage(error, 'Registration failed'))
       }
-      // Sign in with the same credentials so the user lands authenticated.
-      try {
-        await login(data.username, data.password)
-      } catch (error) {
-        throw new Error(
-          apiErrorMessage(error, 'Account created, but automatic sign-in failed.')
-        )
-      }
+      // The backend signs the new account in and returns the session, so the
+      // user lands authenticated without solving a second CAPTCHA.
+      writeSession(response.data.access_token, response.data.user)
+      setUser(response.data.user)
+      router.push('/dashboard')
+      return { welcomeEmail: response.data.welcome_email }
     },
-    [login]
+    [router]
   )
 
   const logout = useCallback(() => {

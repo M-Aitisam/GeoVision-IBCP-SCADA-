@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     # are unaffected either way.
     ALLOW_SELF_REGISTRATION: bool = False
 
+    # The sign-in / register CAPTCHA is self-hosted (app/core/captcha.py) and
+    # needs no configuration: answers are HMAC'd with SECRET_KEY above.
+
     # ---------------------------------------------------------------
     # Section 9.7 — alert notification delivery
     # ---------------------------------------------------------------
@@ -230,6 +233,21 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",")]
         return [o for o in origins if o]
+
+    @property
+    def cors_origin_regex(self) -> Optional[str]:
+        """CORS_ORIGIN_REGEX, plus any local port outside production.
+
+        `next dev` moves to 3001, 3002, ... when 3000 is taken, and the exact
+        CORS_ORIGINS list then rejects the preflight with a bare 400, which the
+        browser reports as "Cannot reach the API". Production is unaffected.
+        """
+        local = r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+        if self.is_production:
+            return self.CORS_ORIGIN_REGEX
+        if not self.CORS_ORIGIN_REGEX:
+            return local
+        return f"(?:{self.CORS_ORIGIN_REGEX})|(?:{local})"
 
     @property
     def is_production(self) -> bool:
