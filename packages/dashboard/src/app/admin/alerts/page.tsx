@@ -19,6 +19,7 @@ import Link from 'next/link'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
@@ -112,7 +113,7 @@ function AlertConfig() {
 
   return (
     <AppShell title="Alert configuration">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         <Panel flush>
@@ -180,7 +181,7 @@ function AlertConfig() {
         <Panel flush>
           <PanelHeader
             title="Alert engine thresholds"
-            subtitle="Read-only — these are code constants, not settings"
+            subtitle="Read-only: these are code constants, not settings"
           />
           <PanelBody className="space-y-3">
             <p role="note" className="rounded border border-sev-watch/40 bg-sev-watch-soft p-3 text-caption text-content">
@@ -190,7 +191,7 @@ function AlertConfig() {
               </code>
               . There is no settings table and no endpoint to change them, so nothing here is
               editable. Changing one is a code change and a redeploy. The table below is a mirror
-              for diagnosing why an alert did or did not fire — the backend does not read it.
+              for diagnosing why an alert did or did not fire. The backend does not read it.
             </p>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[42rem] text-left text-caption">
@@ -267,7 +268,7 @@ function AlertConfig() {
           </Link>
           .
         </p>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

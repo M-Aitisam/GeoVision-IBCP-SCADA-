@@ -80,8 +80,10 @@ module.exports = {
         lg: 'var(--gv-shadow-lg)',
       },
       fontFamily: {
-        // Inter is already loaded in layout.tsx via next/font.
-        sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        // Plus Jakarta Sans, loaded in layout.tsx via next/font. The fallback
+        // stack is a real one: if the webfont fails the page still sets in a
+        // humanist sans rather than dropping to a serif.
+        sans: ['var(--font-sans)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         mono: [
           'ui-monospace',
           'SFMono-Regular',
@@ -104,6 +106,16 @@ module.exports = {
         label: ['max(0.75rem, 11.5px)', { lineHeight: '1.125rem' }],
         xs: ['max(0.75rem, 11px)', { lineHeight: '1rem' }],
         sm: ['max(0.875rem, 12.5px)', { lineHeight: '1.25rem' }],
+        // Named steps for the product type scale. Sizes are expressed in rem
+        // against the app's 80% root (see tokens.css), so the rendered pixel
+        // value is the blueprint's figure: page-title at 2rem x 0.8 x 16px =
+        // 25.6px, section at 1.5rem -> 19.2px, card at 1rem -> 12.8px. On the
+        // landing page, which keeps the full root size, they render larger.
+        'page-title': ['2rem', { lineHeight: '2.375rem', fontWeight: '700', letterSpacing: '-0.025em' }],
+        section: ['1.5rem', { lineHeight: '1.875rem', fontWeight: '700', letterSpacing: '-0.015em' }],
+        'card-title': ['1rem', { lineHeight: '1.375rem', fontWeight: '600' }],
+        body: ['0.9375rem', { lineHeight: '1.5rem', fontWeight: '400' }],
+        nav: ['0.875rem', { lineHeight: '1.25rem', fontWeight: '600' }],
         metric: ['1.75rem', { lineHeight: '2rem', letterSpacing: '-0.02em' }],
         'metric-lg': ['2.5rem', { lineHeight: '2.75rem', letterSpacing: '-0.03em' }],
         display: ['clamp(2.5rem, 6vw, 4.5rem)', { lineHeight: '1.04', letterSpacing: '-0.035em' }],
