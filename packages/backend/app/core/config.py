@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     # Same dispatch mechanism, separate workflow: retraining the drought model
     # is CPU/IO-bound and takes minutes, well outside a Vercel function budget.
     ML_TRAINING_WORKFLOW_FILE: str = "ml-training.yml"
+    # Drought forecast model served by /ml/predict*. The artifact is
+    # app/services/ml/artifacts/<ML_FORECAST_ARTIFACT>.json, exported by
+    # packages/ml-pipeline/serving/export_model.py. ML_FORECAST_ENABLED=false
+    # turns the new endpoints off (they answer 503) without a redeploy of
+    # anything else; the legacy /ml/predict/drought endpoint is unaffected.
+    ML_FORECAST_ENABLED: bool = True
+    ML_FORECAST_ARTIFACT: str = "drought_catboost_v2"
 
     # Google OAuth
     GOOGLE_CLIENT_ID: Optional[str] = None

@@ -1,0 +1,12 @@
+{
+  "tabnet": {
+    "exit_code": 0,
+    "seconds": 5121.5,
+    "finished": "2026-10-04 18:23:19"
+  },
+  "cnn1d": {
+    "exit_code": 0,
+    "seconds": 469.8,
+    "finished": "2026-10-04 18:31:08"
+  }
+}

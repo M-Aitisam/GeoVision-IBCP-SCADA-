@@ -1,0 +1,9 @@
+# packages/ml-pipeline/requirements-ml.txt
+# Minimal set for the offline preprocessing pipeline (preprocess/) and its
+# tests. Versions match requirements.txt where the package appears there.
+# The heavier training/GIS stack stays in requirements.txt.
+pandas==2.2.3
+numpy==2.1.3
+scipy==1.14.1
+pyarrow==25.0.1
+pytest==9.1.1

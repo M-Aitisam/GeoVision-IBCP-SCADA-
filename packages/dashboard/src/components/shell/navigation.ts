@@ -20,6 +20,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sprout,
+  TrendingUp,
   Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -142,6 +143,12 @@ export const NAV_SECTIONS: NavSection[] = [
         href: '/geovision/trends',
         icon: LineChart,
         description: 'Drought score, NDVI, SPI and LST over time',
+      },
+      {
+        name: 'Forecast',
+        href: '/predictions',
+        icon: TrendingUp,
+        description: '14-day drought forecast by district (CatBoost model)',
       },
       {
         name: 'Reports',
