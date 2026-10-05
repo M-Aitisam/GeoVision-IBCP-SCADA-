@@ -84,6 +84,13 @@ function Reports() {
   useEffect(() => {
     const region = params.get('region')
     const type = params.get('type')
+    // ?type= alone (e.g. from the command palette) opens that report type
+    // nationally; an unknown type is ignored rather than shown empty.
+    if (!region && type && REPORT_TYPES.some((t) => t.key === type)) {
+      setDraft((c) => ({ ...c, type: type as ReportType }))
+      setTypeChosen(true)
+      return
+    }
     if (!region || regions.length === 0) return
     const match = regions.find((r) => r.region_id === region)
     if (!match) return
