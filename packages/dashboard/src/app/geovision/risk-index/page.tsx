@@ -10,12 +10,14 @@
 // real numbers are. Score, level, reason and cycle date are the backend's.
 // The page computes only counts and orderings.
 import type { FeatureCollection } from 'geojson'
-import { AlertTriangle, Info } from 'lucide-react'
+import { AlertTriangle, Info, PanelRightOpen } from 'lucide-react'
 import { Suspense, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
 import dynamic from 'next/dynamic'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
+import Button from '@/components/ui/Button'
+import { openRegion } from '@/store/intelligenceDrawer'
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
@@ -165,7 +167,24 @@ function RiskIndex() {
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <Panel flush>
-            <PanelHeader title={`${name} map`} subtitle="Click a district for its reason" />
+            <PanelHeader
+              title={`${name} map`}
+              subtitle={
+                selectedId
+                  ? `Selected: ${byId.get(selectedId)?.name ?? selectedId}`
+                  : 'Click a district for its reason'
+              }
+              actions={
+                selectedId ? (
+                  // Alerts, events, damage, explanation and field reports for
+                  // the selected district, without leaving the risk view.
+                  <Button size="sm" variant="secondary" onClick={() => openRegion(selectedId)}>
+                    <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    District intelligence
+                  </Button>
+                ) : undefined
+              }
+            />
             <PanelBody>
               {geometry.isError ? (
                 <ErrorState title="Unable to load district boundaries." message={apiErrorMessage(geometry.error)} onRetry={() => geometry.refetch()} />

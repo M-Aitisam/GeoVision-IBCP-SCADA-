@@ -211,3 +211,80 @@ def test_built_up_sync_is_restricted_to_operators(client):
 
 def test_the_damage_vocabulary_is_the_briefs_three_classes():
     assert damage_engine.DAMAGE_LEVELS == ("DESTROYED", "PARTIAL", "SAFE")
+
+
+# --- Risk history (per-region stored cycles) ---------------------------------
+
+
+class _Rows:
+    """A session whose one query returns fixed rows, newest first like the SQL."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def execute(self, _stmt):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+def _point(day: int, score, level: str):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        reference_date=date(2026, 9, day), score=score, level=level, confidence=0.8
+    )
+
+
+def test_risk_history_reports_direction_from_the_last_two_scored_cycles(client):
+    _as(_user("viewer"), _Rows([
+        _point(27, None, "INSUFFICIENT_DATA"),
+        _point(20, 71.0, "HIGH"),
+        _point(13, 58.0, "MEDIUM"),
+    ]))
+    body = client.get("/api/v1/intelligence/hazards/PK-1/history").json()
+    assert [p["reference_date"] for p in body["points"]] == [
+        "2026-09-13", "2026-09-20", "2026-09-27",
+    ]
+    # The unscored cycle stays null; it is not dropped or filled in.
+    assert body["points"][-1]["score"] is None
+    assert body["direction"] == "increasing"
+    assert body["delta"] == 13.0
+
+
+def test_risk_history_has_no_direction_without_two_scored_cycles(client):
+    _as(_user("viewer"), _Rows([_point(27, None, "INSUFFICIENT_DATA")]))
+    body = client.get("/api/v1/intelligence/hazards/PK-1/history").json()
+    assert body["direction"] is None
+    assert body["scored_count"] == 0
+    assert body["detail"]
+
+
+# --- Hazard coverage ------------------------------------------------------------
+
+
+class _Coverage:
+    """Empty store: no cycles, no observations, no ingestion runs."""
+
+    async def execute(self, _stmt):
+        return self
+
+    def all(self):
+        return []
+
+    async def scalar(self, _stmt=None):
+        return None
+
+
+def test_hazard_coverage_reports_gaps_without_inventing_scores(client):
+    _as(_user("viewer"), _Coverage())
+    body = client.get("/api/v1/intelligence/hazard-coverage").json()
+    assert body["latest_cycle"] is None
+    names = [h["hazard"] for h in body["hazards"]]
+    assert names == ["multi_hazard", "drought", "crop_stress", "heat_stress", "flood"]
+    for h in body["hazards"]:
+        assert h["scored_in_latest_cycle"] == 0
+        assert h["latest_scored_cycle"] is None
+        assert all(i["latest_observation"] is None for i in h["inputs"])
+    assert body["ingestion"]["last_daily_success"] is None
