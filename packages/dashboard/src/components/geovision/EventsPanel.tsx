@@ -16,6 +16,7 @@ import {
   useReplay,
 } from '@/hooks/useGeovision'
 import { useGeovisionFilters } from '@/store/geovisionFilters'
+import { openEvent } from '@/store/intelligenceDrawer'
 import type { EventStatus } from '@/services/api/geovisionApi'
 import { formatDate, NO_VALUE, Panel, QueryBoundary, ScrollX } from './primitives'
 
@@ -120,10 +121,17 @@ export default function EventsPanel() {
                     onClick={() => {
                       setSelected(e.event_id)
                       selectRegion(e.region_id)
+                      // Investigate: event → location → evidence → impact → risk → report.
+                      openEvent(e.event_id)
                     }}
-                    className={`cursor-pointer ${
+                    onKeyDown={(k) => {
+                      if (k.key === 'Enter') openEvent(e.event_id)
+                    }}
+                    tabIndex={0}
+                    title="Open the event investigation"
+                    className={`cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
                       selected === e.event_id
-                        ? 'bg-brand/10/40'
+                        ? 'bg-brand/10'
                         : 'hover:bg-surface-sunken/50'
                     }`}
                   >

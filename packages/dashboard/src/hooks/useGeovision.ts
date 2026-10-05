@@ -6,12 +6,14 @@
 // Each hook derives its cache key from the shared filter store, so two panels
 // showing the same underlying query issue one request rather than two, and a
 // filter change invalidates exactly the queries that depend on it.
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 
 import geovisionApi, {
   eventsApi,
+  fieldApi,
   intelligenceApi,
+  type NewFieldReport,
   type DatasetName,
   type FloodExtentQuery,
   type HazardKey,
@@ -262,6 +264,25 @@ export function useRegionHazards(regionId: string | null) {
   })
 }
 
+/** Per-hazard coverage: scored now, last scored, and why not. */
+export function useHazardCoverage() {
+  return useQuery({
+    queryKey: [ROOT, 'intel', 'hazard-coverage'],
+    queryFn: () => intelligenceApi.hazardCoverage(),
+    staleTime: 300_000,
+  })
+}
+
+/** Stored per-cycle scores for one district; the source of "is risk rising?". */
+export function useRegionHazardHistory(regionId: string | null, hazard: HazardKey = 'multi_hazard') {
+  return useQuery({
+    queryKey: [ROOT, 'intel', 'region-hazard-history', regionId, hazard],
+    queryFn: () => intelligenceApi.regionHazardHistory(regionId!, hazard),
+    enabled: Boolean(regionId),
+    staleTime: 300_000,
+  })
+}
+
 export function useAlerts(status = 'active') {
   const poll = usePollInterval()
   return useQuery({
@@ -331,6 +352,57 @@ export function useEventTimeline(eventId: string | null) {
     queryKey: [ROOT, 'intel', 'event-timeline', eventId],
     queryFn: () => eventsApi.timeline(eventId!),
     enabled: Boolean(eventId),
+  })
+}
+
+export function useEventDetail(eventId: string | null) {
+  return useQuery({
+    queryKey: [ROOT, 'intel', 'event', eventId],
+    queryFn: () => eventsApi.detail(eventId!),
+    enabled: Boolean(eventId),
+  })
+}
+
+export function useVerifyEvent() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: {
+      eventId: string
+      status: 'CONFIRMED' | 'REJECTED' | 'NEEDS_INVESTIGATION'
+      note?: string
+    }) => eventsApi.verify(v.eventId, v.status, v.note),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'intel'] }),
+  })
+}
+
+export function useFieldReports(query: { region_id?: string; event_id?: string }, enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'field-reports', query.region_id ?? '', query.event_id ?? ''],
+    queryFn: () => fieldApi.list({ ...query, limit: 50 }),
+    enabled: enabled && Boolean(query.region_id || query.event_id),
+  })
+}
+
+export function useSubmitFieldReport() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (report: NewFieldReport) => fieldApi.submit(report),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: [ROOT, 'field-reports'] })
+      client.invalidateQueries({ queryKey: [ROOT, 'intel', 'event'] })
+    },
+  })
+}
+
+export function useReviewFieldReport() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { reportId: string; status: string; notes?: string }) =>
+      fieldApi.review(v.reportId, v.status, v.notes),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: [ROOT, 'field-reports'] })
+      client.invalidateQueries({ queryKey: [ROOT, 'intel', 'event'] })
+    },
   })
 }
 

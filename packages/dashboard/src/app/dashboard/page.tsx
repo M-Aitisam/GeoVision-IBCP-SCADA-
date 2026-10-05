@@ -25,6 +25,7 @@ import {
   Sprout,
 } from 'lucide-react'
 
+import NationalSituation from '@/components/intelligence/NationalSituation'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
@@ -116,7 +117,7 @@ function DashboardContent() {
         <PageHero
           eyebrow="Environmental intelligence"
           title={`Welcome, ${user?.full_name || user?.username}`}
-          description="Satellite-derived drought, flood and vegetation conditions across the monitored districts. Figures below reflect what the ingestion pipeline has actually stored."
+          description="The national situation first: severity levels, active events, alerts and priority districts, then the health of the data behind them. Press Ctrl+K to find any district."
           actions={
             <>
               <Link href="/geovision">
@@ -166,6 +167,8 @@ function DashboardContent() {
             </div>
           }
         />
+
+        <NationalSituation />
 
         {/* Coverage and pipeline health side by side: both come from the one
             overview response, and reading them together is what tells an

@@ -36,7 +36,8 @@ def build_feature_frame(observations: pd.DataFrame, config: PipelineConfig) -> p
     bounds = clean.fit_clip_bounds(wide, config.fit_end, config.clip_quantiles)
     wide = clean.apply_clip(wide, bounds)
     daily = clean.forward_fill(clean.reindex_daily(wide))
-    frame = features.build_features(daily, spi_window_days=config.spi_window_days, fit_end=config.fit_end)
+    frame = features.build_features(daily, spi_window_days=config.spi_window_days, fit_end=config.fit_end,
+                                    spi_fit_end=config.spi_fit_end)
     frame = frame.merge(meta, left_on="region_id", right_index=True, how="left")
     frame = target.add_target(frame, config.horizon_days, use_vci=config.use_vci_for_ndvi,
                               fit_end=config.fit_end)

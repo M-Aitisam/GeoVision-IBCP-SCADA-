@@ -14,6 +14,7 @@ const freshness = {
   last_ingested_at: '2026-10-03T01:12:07Z',
   age_days: 37,
   as_of: '2026-10-05',
+  status: 'ok' as const,
 }
 
 describe('CommandHeader stale-window notice', () => {

@@ -13,7 +13,7 @@
 // state is read: after that the selects own it, so changing a filter does not
 // fight the URL.
 import { BellRing } from 'lucide-react'
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
@@ -29,6 +29,7 @@ import { canOperate } from '@/lib/roles'
 import { ALERT_SEVERITIES } from '@/lib/severity'
 import type { AlertRecord } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
+import HazardCoverage from '@/components/intelligence/HazardCoverage'
 import AlertCard from './components/AlertCard'
 import AlertDetails from './components/AlertDetails'
 import AlertFilters, { DEFAULT_ALERT_FILTERS, type AlertFilterState } from './components/AlertFilters'
@@ -59,6 +60,17 @@ function AlertCenter() {
   })
 
   const list = alerts.data?.alerts ?? []
+
+  // ?alert=<id> (from the intelligence drawer, search or a shared link) opens
+  // that alert's details once it is in the loaded feed. Once only, so closing
+  // the dialog is not undone by the next refetch.
+  const requestedAlert = useRef(params.get('alert'))
+  useEffect(() => {
+    if (!requestedAlert.current || !alerts.data) return
+    const match = alerts.data.alerts.find((a) => a.alert_id === requestedAlert.current)
+    if (match) setOpenAlert(match)
+    requestedAlert.current = null
+  }, [alerts.data])
   // A full page means there may be more; fewer means we have them all.
   const mayHaveMore = list.length >= limit && limit < MAX
 
@@ -70,6 +82,16 @@ function AlertCenter() {
             {alerts.data.disclaimer}
           </p>
         )}
+
+        <Panel flush>
+          <PanelHeader
+            title="Alert coverage by hazard"
+            subtitle="Alerts can only be raised for hazards the latest analytics cycle could score"
+          />
+          <PanelBody>
+            <HazardCoverage compact />
+          </PanelBody>
+        </Panel>
 
         <Panel flush>
           <PanelHeader
