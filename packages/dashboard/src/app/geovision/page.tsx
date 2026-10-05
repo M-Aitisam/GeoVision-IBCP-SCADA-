@@ -1,8 +1,8 @@
 // packages/dashboard/src/app/geovision/page.tsx
 'use client'
 
-import { Database, LayoutGrid, Siren } from 'lucide-react'
-import { useState } from 'react'
+import { Database, LayoutGrid, Map as MapIcon, Siren } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 import AppShell from '@/components/shell/AppShell'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
@@ -18,6 +18,7 @@ import SituationCenter from '@/components/geovision/SituationCenter'
 import SystemStatusBar from '@/components/geovision/SystemStatusBar'
 import TrendPanel from '@/components/geovision/TrendPanel'
 import VegetationTable from '@/components/geovision/VegetationTable'
+import TehsilMap from './components/TehsilMap'
 import { EmptyState, ErrorState, errorMessage } from '@/components/geovision/primitives'
 import {
   useHierarchy,
@@ -48,7 +49,12 @@ function GeoVisionContent() {
   // Two views over one filter state, rather than a second page: the existing
   // monitoring dashboard is unchanged and the operational view sits beside it,
   // so nothing that already worked is disturbed.
-  const [view, setView] = useState<'monitoring' | 'situation'>('monitoring')
+  const [view, setView] = useState<'monitoring' | 'situation' | 'map'>('monitoring')
+
+  // /geovision#map (the navigation's "District map" entry) opens that view.
+  useEffect(() => {
+    if (window.location.hash === '#map') setView('map')
+  }, [])
 
   async function handleRefresh() {
     setRefreshing(true)
@@ -85,7 +91,7 @@ function GeoVisionContent() {
 
       <div className="max-w-[1600px] mx-auto px-4 pt-3">
         <div
-          className="inline-flex rounded border border-slate-300 dark:border-slate-700 overflow-hidden"
+          className="inline-flex rounded border border-line-strong overflow-hidden"
           role="tablist"
           aria-label="GeoVision view"
         >
@@ -93,6 +99,7 @@ function GeoVisionContent() {
             [
               ['monitoring', 'Monitoring', LayoutGrid],
               ['situation', 'Situation Center', Siren],
+              ['map', 'District map', MapIcon],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
@@ -101,10 +108,10 @@ function GeoVisionContent() {
               role="tab"
               aria-selected={view === key}
               onClick={() => setView(key)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border-r last:border-r-0 border-slate-300 dark:border-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border-r last:border-r-0 border-line-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
                 view === key
-                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                  : 'bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                  ? 'bg-brand text-brand-fg'
+                  : 'bg-surface text-content-muted hover:bg-surface-sunken'
               }`}
             >
               <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -117,8 +124,10 @@ function GeoVisionContent() {
       <div className="max-w-[1600px] mx-auto px-4 py-4 space-y-4">
         {view === 'situation' && <SituationCenter />}
 
+        {view === 'map' && <TehsilMap />}
+
         {view === 'monitoring' && overview.isError && (
-          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-lg">
+          <div className="rounded border border-sev-critical/30 bg-surface">
             <ErrorState
               title="Unable to load the command centre"
               detail={errorMessage(overview.error)}
@@ -128,7 +137,7 @@ function GeoVisionContent() {
         )}
 
         {view === 'monitoring' && !overview.isLoading && !overview.isError && !hasData && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+          <div className="bg-surface border border-line rounded">
             <EmptyState
               icon={Database}
               title="No satellite observations stored yet"
@@ -136,15 +145,15 @@ function GeoVisionContent() {
                 <>
                   The Earth Engine acquisition pipeline has not stored any data.
                   From{' '}
-                  <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
+                  <code className="px-1 py-0.5 rounded bg-surface-sunken text-[11px]">
                     packages/backend
                   </code>
                   , run{' '}
-                  <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
+                  <code className="px-1 py-0.5 rounded bg-surface-sunken text-[11px]">
                     python -m app.ingestion.cli check-config
                   </code>{' '}
                   then{' '}
-                  <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
+                  <code className="px-1 py-0.5 rounded bg-surface-sunken text-[11px]">
                     python -m app.ingestion.cli daily
                   </code>
                   .
@@ -160,10 +169,12 @@ function GeoVisionContent() {
 
         {/* The map stays visible in BOTH views: an operator reading the
             situation summary still needs to see where the regions are. */}
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
-          <GisMapPanel />
-          <RegionDetailPanel />
-        </div>
+        {view !== 'map' && (
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
+            <GisMapPanel />
+            <RegionDetailPanel />
+          </div>
+        )}
 
         {view === 'monitoring' && (
           <>
@@ -175,7 +186,7 @@ function GeoVisionContent() {
           </>
         )}
 
-        <footer className="pt-2 pb-6 text-[10px] text-slate-400 dark:text-slate-500">
+        <footer className="pt-2 pb-6 text-[10px] text-content-subtle">
           GeoVision AI is a satellite monitoring and analysis system. Indicators
           shown here are derived from Earth observation data and are not official
           disaster warnings.

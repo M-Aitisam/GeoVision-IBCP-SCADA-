@@ -226,6 +226,47 @@ async def model_info(
             "features": predictor.features,
             "classes": predictor.classes,
             "registered_in_db": registered is not None,
+            # Already present in the artifact train_xgboost.py writes, and
+            # previously dropped here. The admin model-performance view needs the
+            # confusion matrix to show WHERE the model is wrong, and the test-set
+            # size to say how much evidence the scores rest on.
+            "confusion_matrix": predictor.metadata.get("confusion_matrix"),
+            "n_test": predictor.metadata.get("n_test"),
+            # Metrics the training script does not compute. Named explicitly so
+            # the UI can say "not computed" rather than leaving a blank that
+            # reads as "zero" or "failed to load".
+            "metrics_not_computed": [
+                name
+                for name in ("accuracy", "precision", "recall", "mae")
+                if predictor.metadata.get(name) is None
+            ],
+            # Richer metrics only exist once a training run registers itself in
+            # gv_model_versions. Nothing does yet, so this is null in practice —
+            # reported rather than omitted so the gap is visible.
+            "registered": (
+                None
+                if registered is None
+                else {
+                    "model_type": registered.model_type,
+                    "target": registered.target,
+                    "precision_score": registered.precision_score,
+                    "recall_score": registered.recall_score,
+                    "f1_score": registered.f1_score,
+                    "r2_score": registered.r2_score,
+                    "validation_metrics": registered.validation_metrics,
+                    "status": registered.status,
+                    "training_start": (
+                        registered.training_start.isoformat()
+                        if registered.training_start
+                        else None
+                    ),
+                    "training_end": (
+                        registered.training_end.isoformat()
+                        if registered.training_end
+                        else None
+                    ),
+                }
+            ),
         },
     }
 

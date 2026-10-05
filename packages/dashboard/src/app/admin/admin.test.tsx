@@ -1,0 +1,554 @@
+// packages/dashboard/src/app/admin/admin.test.tsx
+//
+// F7 contract tests. Two things matter more than markup here:
+//
+//   1. an unauthorised user must not be shown admin content, and
+//   2. an unavailable metric must not be rendered as a number.
+//
+// Both are properties an admin panel gets wrong quietly.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ThemeProvider } from '@/context/ThemeContext'
+import { ToastProvider } from '@/components/ui/Toast'
+import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
+import { adminApi, type AuditLogResponse, type ModelInfo } from '@/services/api/operationsApi'
+import { intelligenceApi } from '@/services/api/geovisionApi'
+import { countByRole, filterUsers } from '@/lib/adminUsers'
+import { EMPTY_NEW_USER, toCreatePayload, validateNewUser } from '@/lib/newUser'
+import type { AdminUser } from '@/services/api/operationsApi'
+import AuditLogsPage from './audit-logs/page'
+import ModelPerformancePage from './model-performance/page'
+import UsersPage from './users/page'
+
+// AuthContext reads /auth/me through the shared axios client; the role is the
+// only part these tests care about, so it is stubbed at the context boundary.
+const authState = { user: { role: 'admin', username: 'root', id: 'u1' }, isAuthenticated: true, loading: false }
+vi.mock('@/context/AuthContext', () => ({
+  useAuth: () => authState,
+}))
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/admin/audit-logs',
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+
+// AppShell's notification bell queries active alerts on every page, so a
+// page-level test that does not stub it makes a real XHR to the API and
+// jsdom logs the connection failure. Stubbed once here rather than in each
+// test: the bell is shell furniture, not the subject of any of them.
+beforeEach(() => {
+  vi.spyOn(intelligenceApi, 'alerts').mockResolvedValue({
+    status: 'success',
+    count: 0,
+    active_by_severity: {},
+    alerts: [],
+    disclaimer: '',
+  })
+})
+
+function wrap(ui: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  // AppShell renders the theme toggle, so a page-level test needs the theme
+  // provider as well as the query client and toasts.
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider>
+        <ToastProvider>{ui}</ToastProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  )
+}
+
+afterEach(() => {
+  authState.user = { role: 'admin', username: 'root', id: 'u1' }
+  vi.restoreAllMocks()
+})
+
+// ---------------------------------------------------------------------------
+// Authorisation
+// ---------------------------------------------------------------------------
+
+describe('admin navigation visibility', () => {
+  const names = (role: string | null | undefined) =>
+    visibleSections(role).flatMap((s) => s.items.map((i) => i.name))
+
+  it('shows the admin-only sections to an admin', () => {
+    expect(names('admin')).toContain('Users')
+    expect(names('admin')).toContain('Audit logs')
+  })
+
+  it('hides accounts and the audit log from an operator', () => {
+    // An operator runs pipelines; reading colleagues' actions is a separate
+    // privilege, and the backend enforces it with require_admin.
+    expect(names('operator')).not.toContain('Users')
+    expect(names('operator')).not.toContain('Audit logs')
+    expect(names('operator')).toContain('Data quality')
+  })
+
+  it.each([null, undefined, 'user', 'viewer'])('hides every admin entry from %p', (role) => {
+    const visible = names(role as string | null | undefined)
+    for (const item of ADMIN_ITEMS) {
+      expect(visible).not.toContain(item.name)
+    }
+  })
+
+  it('gives every admin entry a route under /admin', () => {
+    expect(ADMIN_ITEMS.every((i) => i.href.startsWith('/admin'))).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Users: filtering (the CSV export and the table read from this)
+// ---------------------------------------------------------------------------
+
+const USERS: AdminUser[] = [
+  { id: '1', username: 'ayesha', full_name: 'Ayesha Khan', email: 'a@ndma.gov.pk', role: 'admin', team: 'NDMA', is_active: true, created_at: '2026-01-01T00:00:00Z', last_login_at: '2026-09-20T08:00:00Z', auth_method: 'password' },
+  { id: '2', username: 'bilal', full_name: 'Bilal Ahmed', email: 'b@pdma.gov.pk', role: 'operator', team: 'PDMA Sindh', is_active: true, created_at: '2026-02-01T00:00:00Z', last_login_at: null, auth_method: 'google' },
+  { id: '3', username: 'chand', full_name: null, email: 'c@example.org', role: 'user', team: null, is_active: false, created_at: '2026-03-01T00:00:00Z', last_login_at: null, auth_method: 'password' },
+]
+
+describe('filterUsers', () => {
+  const none = { search: '', role: '', status: '' }
+
+  it('returns everything with no filters', () => {
+    expect(filterUsers(USERS, none)).toHaveLength(3)
+  })
+
+  it('matches on username, name, email and team', () => {
+    expect(filterUsers(USERS, { ...none, search: 'ayesha' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, search: 'Bilal Ahmed' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, search: 'pdma.gov' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, search: 'PDMA Sindh' })).toHaveLength(1)
+  })
+
+  it('is case insensitive', () => {
+    expect(filterUsers(USERS, { ...none, search: 'AYESHA' })).toHaveLength(1)
+  })
+
+  it('does not crash on accounts with a null name or team', () => {
+    expect(filterUsers(USERS, { ...none, search: 'chand' })).toHaveLength(1)
+  })
+
+  it('filters by role and by status', () => {
+    expect(filterUsers(USERS, { ...none, role: 'operator' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, status: 'inactive' })).toHaveLength(1)
+    expect(filterUsers(USERS, { ...none, status: 'active' })).toHaveLength(2)
+  })
+
+  it('combines filters conjunctively', () => {
+    expect(filterUsers(USERS, { search: 'a', role: 'admin', status: 'active' })).toHaveLength(1)
+    expect(filterUsers(USERS, { search: 'a', role: 'admin', status: 'inactive' })).toHaveLength(0)
+  })
+})
+
+describe('countByRole', () => {
+  it('counts each role present and omits roles with none', () => {
+    expect(countByRole(USERS)).toEqual({ admin: 1, operator: 1, user: 1 })
+    expect(countByRole([])).toEqual({})
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Model performance: never present a target as an achieved result
+// ---------------------------------------------------------------------------
+
+function modelInfo(overrides: Partial<NonNullable<ModelInfo['model']>> = {}): ModelInfo {
+  return {
+    status: 'ok',
+    model: {
+      version: 'v1',
+      trained_at: '2026-09-01T00:00:00Z',
+      f1_score: 0.812,
+      r2_score: 0.744,
+      rmse: 0.51,
+      meets_target: true,
+      lead_time_weeks: 2,
+      features: ['ndvi_t1', 'spi_30d'],
+      classes: ['Normal', 'Watch', 'Moderate', 'Severe', 'Extreme'],
+      registered_in_db: false,
+      confusion_matrix: [[3, 1], [0, 4]],
+      n_test: 120,
+      metrics_not_computed: ['accuracy', 'precision', 'recall', 'mae'],
+      registered: null,
+      ...overrides,
+    },
+  }
+}
+
+describe('ModelPerformancePage', () => {
+  it('says no evaluation data when no model is trained', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue({
+      status: 'not_implemented',
+      detail: 'no trained model at .../drought_xgboost_v1.pkl',
+      model: null,
+    })
+    wrap(<ModelPerformancePage />)
+
+    expect(await screen.findByText('No evaluation data available.')).toBeInTheDocument()
+    // The proposal's target numbers must not appear as if achieved.
+    expect(screen.queryByText('0.70')).not.toBeInTheDocument()
+  })
+
+  it('shows the real metrics when a model exists', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(modelInfo())
+    wrap(<ModelPerformancePage />)
+
+    expect(await screen.findByText('0.81')).toBeInTheDocument()
+    expect(screen.getByText('120')).toBeInTheDocument()
+    expect(screen.getByText('Met')).toBeInTheDocument()
+  })
+
+  it('names the metrics the training script does not compute', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(modelInfo())
+    wrap(<ModelPerformancePage />)
+
+    expect(
+      await screen.findByText(/accuracy, precision, recall, mae/i)
+    ).toBeInTheDocument()
+  })
+
+  it('reports an unmet target as unmet', async () => {
+    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(
+      modelInfo({ meets_target: false, f1_score: 0.41 })
+    )
+    wrap(<ModelPerformancePage />)
+    expect(await screen.findByText('Not met')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit logs
+// ---------------------------------------------------------------------------
+
+function auditResponse(overrides: Partial<AuditLogResponse> = {}): AuditLogResponse {
+  return {
+    status: 'success',
+    count: 2,
+    total: 2,
+    limit: 100,
+    offset: 0,
+    actions: ['alert.acknowledge', 'user.role_change'],
+    actors: ['ayesha', 'bilal'],
+    entries: [
+      {
+        id: 2,
+        occurred_at: '2026-09-23T09:15:00Z',
+        actor: 'ayesha',
+        actor_role: 'admin',
+        action: 'user.role_change',
+        entity_type: 'user',
+        entity_id: 'u3',
+        outcome: 'success',
+        detail: { from_role: 'user', to_role: 'operator' },
+      },
+      {
+        id: 1,
+        occurred_at: '2026-09-23T08:00:00Z',
+        actor: 'bilal',
+        actor_role: 'operator',
+        action: 'alert.acknowledge',
+        entity_type: 'alert',
+        entity_id: 'GV-DROUGHT-20260923-abc123',
+        outcome: 'success',
+        detail: null,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe('AuditLogsPage', () => {
+  // Action names also appear in the filter dropdown, so every table assertion
+  // is scoped to the table rather than the whole page.
+  const table = () => within(screen.getByRole('table'))
+
+  it('renders the recorded entries with actor, action and resource', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+    await screen.findByRole('table')
+
+    expect(table().getByText('user.role_change')).toBeInTheDocument()
+    expect(table().getByText('alert.acknowledge')).toBeInTheDocument()
+    expect(table().getByText('GV-DROUGHT-20260923-abc123')).toBeInTheDocument()
+    expect(table().getByText('ayesha')).toBeInTheDocument()
+  })
+
+  it('renders an open detail dict generically rather than assuming its shape', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+    await screen.findByRole('table')
+
+    expect(table().getByText('from_role')).toBeInTheDocument()
+    expect(table().getByText('to_role')).toBeInTheDocument()
+    // The value, rendered generically from the dict rather than a known shape.
+    expect(table().getAllByText('operator').length).toBeGreaterThan(0)
+  })
+
+  it('passes the chosen filters to the server rather than filtering a page', async () => {
+    const spy = vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+    await screen.findByRole('table')
+
+    await userEvent.selectOptions(screen.getByLabelText('Actor'), 'ayesha')
+
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ actor: 'ayesha', offset: 0 }))
+    )
+  })
+
+  it('states the empty case instead of showing a blank table', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(
+      auditResponse({ count: 0, total: 0, entries: [] })
+    )
+    wrap(<AuditLogsPage />)
+    expect(await screen.findByText('No entries match these filters.')).toBeInTheDocument()
+  })
+
+  it('surfaces a failure with a retry rather than an empty log', async () => {
+    vi.spyOn(adminApi, 'auditLogs').mockRejectedValue(new Error('boom'))
+    wrap(<AuditLogsPage />)
+    expect(await screen.findByText('Unable to load the audit log.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
+  it('blocks a non-admin, because the log names who did what', async () => {
+    authState.user = { role: 'operator', username: 'bilal', id: 'u2' }
+    vi.spyOn(adminApi, 'auditLogs').mockResolvedValue(auditResponse())
+    wrap(<AuditLogsPage />)
+
+    expect(await screen.findByText('Access restricted')).toBeInTheDocument()
+    expect(screen.queryByText('user.role_change')).not.toBeInTheDocument()
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+// Account creation: validation (mirrors the server's CreateUserRequest)
+// ---------------------------------------------------------------------------
+
+describe('validateNewUser', () => {
+  const valid = {
+    ...EMPTY_NEW_USER,
+    username: 'newcomer',
+    email: 'newcomer@example.org',
+    // The password rules only apply when a password is being set, so these
+    // cases are explicit about the sign-in method rather than relying on the
+    // form's default.
+    signIn: 'password' as const,
+    password: 'a-strong-enough-password',
+  }
+
+  it('accepts a complete form', () => {
+    expect(validateNewUser(valid)).toEqual({})
+  })
+
+  it('requires a username the server would also accept', () => {
+    expect(validateNewUser({ ...valid, username: 'ab' })).toHaveProperty('username')
+    expect(validateNewUser({ ...valid, username: 'has space' })).toHaveProperty('username')
+    expect(validateNewUser({ ...valid, username: 'a'.repeat(51) })).toHaveProperty('username')
+    expect(validateNewUser({ ...valid, username: 'ok.name-1_2' })).not.toHaveProperty('username')
+  })
+
+  it('requires an email address', () => {
+    expect(validateNewUser({ ...valid, email: 'not-an-address' })).toHaveProperty('email')
+  })
+
+  it('enforces the password length the backend enforces', () => {
+    expect(validateNewUser({ ...valid, password: 'short' })).toHaveProperty('password')
+  })
+
+  it('measures the password limit in bytes, as bcrypt does', () => {
+    // 72 accented characters are 144 bytes: within any character count, past
+    // the byte limit the server rejects.
+    expect(validateNewUser({ ...valid, password: 'é'.repeat(72) })).toHaveProperty('password')
+    expect(validateNewUser({ ...valid, password: 'a'.repeat(72) })).not.toHaveProperty('password')
+  })
+
+  it('does not demand a password for a Google account', () => {
+    // A Google-authorized account is provisioned without one; requiring a
+    // password the server discards would be a field filled in for nothing.
+    const google = { ...valid, signIn: 'google' as const, password: '' }
+    expect(validateNewUser(google)).not.toHaveProperty('password')
+    expect(validateNewUser(google)).toEqual({})
+  })
+
+  it('still validates the address for a Google account', () => {
+    // The address is the whole authorization: it is what the Google callback
+    // matches on, so a typo here authorizes nobody.
+    const google = { ...valid, signIn: 'google' as const, password: '', email: 'nope' }
+    expect(validateNewUser(google)).toHaveProperty('email')
+  })
+})
+
+describe('toCreatePayload sign-in method', () => {
+  const base = {
+    ...EMPTY_NEW_USER,
+    username: 'colleague',
+    email: 'colleague@example.org',
+  }
+
+  it('sends no password for a Google account', () => {
+    // null, not '': the server's min_length would reject an empty string, and
+    // null is what marks the row as password-less and Google-claimable.
+    const payload = toCreatePayload({ ...base, signIn: 'google', password: 'ignored' })
+    expect(payload.password).toBeNull()
+  })
+
+  it('sends the password for a password account', () => {
+    const payload = toCreatePayload({
+      ...base,
+      signIn: 'password',
+      password: 'a-strong-enough-password',
+    })
+    expect(payload.password).toBe('a-strong-enough-password')
+  })
+})
+
+describe('toCreatePayload', () => {
+  it('sends blank optional fields as null, not an empty string', () => {
+    const payload = toCreatePayload({
+      ...EMPTY_NEW_USER,
+      username: ' newcomer ',
+      email: ' newcomer@example.org ',
+      password: 'a-strong-enough-password',
+    })
+    expect(payload.full_name).toBeNull()
+    expect(payload.team).toBeNull()
+    expect(payload.username).toBe('newcomer')
+    expect(payload.email).toBe('newcomer@example.org')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// /admin/users: creating and disabling accounts
+// ---------------------------------------------------------------------------
+
+function usersResponse(users: AdminUser[] = USERS) {
+  return { count: users.length, roles: ['admin', 'operator', 'user', 'viewer'], users }
+}
+
+describe('users page', () => {
+  it('creates an account through the API rather than in the browser', async () => {
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
+      ...USERS[1],
+      id: '9',
+      username: 'newcomer',
+      role: 'operator',
+    })
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    // Scoped to the dialog: the filter bar behind it also has a Role select,
+    // and typing into the wrong one would make this pass for the wrong reason.
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText(/Username/), 'newcomer')
+    await userEvent.type(dialog.getByLabelText(/Email/), 'newcomer@example.org')
+    await userEvent.selectOptions(dialog.getByLabelText(/Sign-in method/), 'password')
+    await userEvent.type(dialog.getByLabelText(/Temporary password/), 'a-strong-enough-password')
+    await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'operator')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          username: 'newcomer',
+          role: 'operator',
+          password: 'a-strong-enough-password',
+        })
+      )
+    )
+  })
+
+  it('authorizes a Google address without asking for a password', async () => {
+    // The provisioning path for this platform's normal user: the administrator
+    // authorizes an email address, and the person signs in with Google.
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
+      ...USERS[1],
+      id: '10',
+      username: 'googler',
+      role: 'viewer',
+    })
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    // Google is the default, so no password field is even offered.
+    expect(dialog.queryByLabelText(/Temporary password/)).not.toBeInTheDocument()
+    await userEvent.type(dialog.getByLabelText(/Username/), 'googler')
+    await userEvent.type(dialog.getByLabelText(/Email/), 'googler@example.org')
+    await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'viewer')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          username: 'googler',
+          email: 'googler@example.org',
+          role: 'viewer',
+          // The marker that makes this account Google-claimable.
+          password: null,
+        })
+      )
+    )
+  })
+
+  it('does not call the API when the form is invalid', async () => {
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    const create = vi.spyOn(adminApi, 'createUser')
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText(/Username/), 'ab')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+
+    expect(await screen.findByText('Between 3 and 50 characters.')).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('disables an account through the API, after a confirmation', async () => {
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    const setStatus = vi
+      .spyOn(adminApi, 'setStatus')
+      .mockResolvedValue({ ...USERS[1], is_active: false })
+    wrap(<UsersPage />)
+    const table = await screen.findByRole('table')
+
+    const row = within(table).getByText('bilal').closest('tr') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Disable' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Disable account' }))
+
+    await waitFor(() => expect(setStatus).toHaveBeenCalledWith('2', false))
+  })
+
+  it('will not offer to disable the signed-in administrator', async () => {
+    // ayesha is the signed-in user in this test (authState id u1 -> row 1).
+    authState.user = { role: 'admin', username: 'ayesha', id: '1' }
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    const table = await screen.findByRole('table')
+
+    const row = within(table).getByText('ayesha').closest('tr') as HTMLElement
+    expect(within(row).getByRole('button', { name: 'Disable' })).toBeDisabled()
+  })
+
+  it('says "Never" for an account that has not signed in, rather than a dash', async () => {
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    const table = await screen.findByRole('table')
+
+    const row = within(table).getByText('bilal').closest('tr') as HTMLElement
+    expect(within(row).getByText('Never')).toBeInTheDocument()
+  })
+})

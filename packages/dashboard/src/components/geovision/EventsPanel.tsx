@@ -58,7 +58,7 @@ export default function EventsPanel() {
     <div className="space-y-4">
       <Panel
         title="Hazard events"
-        subtitle="One event per hazard per region — updated as observations arrive, not duplicated"
+        subtitle="One event per hazard per region, updated as observations arrive, not duplicated"
         bodyClassName=""
         actions={
           <div
@@ -123,7 +123,7 @@ export default function EventsPanel() {
                     }}
                     className={`cursor-pointer ${
                       selected === e.event_id
-                        ? 'bg-blue-50 dark:bg-blue-950/40'
+                        ? 'bg-brand/10/40'
                         : 'hover:bg-surface-sunken/50'
                     }`}
                   >
@@ -155,7 +155,7 @@ export default function EventsPanel() {
       {/* Timeline for the selected event — the replay of one occurrence. */}
       {selected && (
         <Panel
-          title={`Event timeline — ${selected}`}
+          title={`Event timeline: ${selected}`}
           subtitle="What the system believed on each cycle, as recorded at the time"
         >
           <QueryBoundary
@@ -243,7 +243,7 @@ export default function EventsPanel() {
 
         <Panel
           title="Historical replay"
-          subtitle="Stored event state per past cycle — never a recomputation"
+          subtitle="Stored event state per past cycle, never a recomputation"
         >
           <QueryBoundary
             isLoading={replay.isLoading}

@@ -1,8 +1,23 @@
 # Hero video assets
 
-`HeroVideo.tsx` looks for these files. **All are optional** — with none of them
-present the hero renders its designed CSS backdrop and looks finished. Drop the
-files in and the component picks them up with no code change.
+Footage is **opt-in**. `HeroVideo` renders no `<video>` element at all unless it
+is given a `src` or `webmSrc`, so with no files present the page makes **no
+request** and logs no 404. Previously these paths were component defaults, which
+meant every landing-page view fired three requests that failed.
+
+The hero is not blank without them: an authored orbital still
+(`public/images/hero-orbit.svg`) is always painted underneath, over the designed
+gradient backdrop. That is the finished look, not a degraded one.
+
+To enable footage, drop the files in and pass the paths on the landing page:
+
+```tsx
+<HeroVideo
+  src="/videos/geovision-hero.mp4"
+  webmSrc="/videos/geovision-hero.webm"
+  poster="/videos/geovision-hero-poster.jpg"
+/>
+```
 
 | File | Purpose | Required |
 |---|---|---|
