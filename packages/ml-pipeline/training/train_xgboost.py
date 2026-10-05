@@ -35,7 +35,7 @@ from training.weights import sample_weights
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train the XGBoost drought baseline")
     parser.add_argument("--name", default="xgboost", help="Output name for model and results files")
-    parser.add_argument("--params", choices=("auto", "tuned", "default", "baseline"), default="auto")
+    parser.add_argument("--params", choices=("auto", "tuned", "default", "baseline", "spec"), default="auto")
     parser.add_argument("--seeds", type=int, nargs="+", default=[42])
     parser.add_argument("--class-weight", choices=("balanced", "none"), default=cfg.CLASS_WEIGHT)
     parser.add_argument("--time-decay-tau", type=float, default=cfg.TIME_DECAY_TAU_YEARS,
@@ -58,6 +58,13 @@ def prepare(metadata, splits, class_weight, tau):
     val_known = np.isin(y["validation"], classes)
     w_val = np.vectorize(lambda c: cw.get(c, 1.0))(y["validation"][val_known]).astype("float32")
     return features, X, y, classes, remap, w_train, w_val, val_known, cw
+
+
+def _best_iteration(model) -> int:
+    try:
+        return int(model.best_iteration)
+    except AttributeError:
+        return int(model.get_booster().num_boosted_rounds()) - 1
 
 
 def fit_one(params, seed, X, y, remap, w_train, w_val, val_known, record_curve=True):
@@ -89,7 +96,10 @@ def main(argv=None) -> None:
     for seed in args.seeds:
         print(f"\n--- seed {seed} ---")
         model, train_seconds = fit_one(params, seed, X, y, remap, w_train, w_val, val_known)
-        print(f"trained in {train_seconds:.1f}s, best iteration {model.best_iteration}")
+        # Without early stopping (the spec set keeps all trees) there is no
+        # best_iteration; the number of trees fitted is the honest answer.
+        best_it = _best_iteration(model)
+        print(f"trained in {train_seconds:.1f}s, best iteration {best_it}")
         proba = {"training": evaluate.pad_proba(model.predict_proba(X["training"]), classes),
                  "validation": evaluate.pad_proba(model.predict_proba(X["validation"]), classes)}
         started = time.perf_counter()
@@ -100,7 +110,7 @@ def main(argv=None) -> None:
         curve = model.evals_result()
         extras[seed] = {
             "training_seconds": train_seconds,
-            "best_iteration": int(model.best_iteration),
+            "best_iteration": _best_iteration(model),
             "learning_curve": {"metric": "mlogloss (unweighted)",
                                "training": curve["validation_0"]["mlogloss"],
                                "validation": curve["validation_1"]["mlogloss"]},

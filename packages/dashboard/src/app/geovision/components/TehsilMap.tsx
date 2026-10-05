@@ -45,6 +45,7 @@ import {
 } from '@/services/api/buildingDamageApi'
 import type { HazardRegion, RegionSummary } from '@/services/api/geovisionApi'
 import type { DroughtScoreItem } from '@/services/api/operationsApi'
+import { useGeovisionFilters } from '@/store/geovisionFilters'
 import { apiErrorMessage } from '@/utils/axios'
 import BuildingDamagePanel from './BuildingDamagePanel'
 import LayerSwitcher from './LayerSwitcher'
@@ -61,7 +62,15 @@ function byRegion<T extends { region_id: string }>(rows: T[] | undefined): Map<s
   return new Map(rows.map((r) => [r.region_id, r]))
 }
 
-export default function TehsilMap() {
+export default function TehsilMap({
+  initialRegionId = null,
+  initialLayer = null,
+}: {
+  /** District to select on open (from ?region=). Ignored if unknown. */
+  initialRegionId?: string | null
+  /** Layer to open on (from ?layer=). Ignored if not a known layer key. */
+  initialLayer?: string | null
+} = {}) {
   const geometry = useRegionGeometry()
   const drought = useDroughtScores()
   const regions = useLatestRegions()
@@ -73,10 +82,17 @@ export default function TehsilMap() {
 
   // null until the user picks one; until then the map shows the first layer
   // that actually has data (see below).
-  const [chosenLayer, setLayer] = useState<HazardLayerKey | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [chosenLayer, setLayer] = useState<HazardLayerKey | null>(() =>
+    initialLayer && HAZARD_LAYERS.some((l) => l.key === initialLayer) ? (initialLayer as HazardLayerKey) : null
+  )
+  // Falls back to the district last selected anywhere in the app, so moving
+  // between the risk index, the drawer and the map keeps the same district.
+  const rememberedRegionId = useGeovisionFilters((s) => s.selectedRegionId)
+  const selectRegionGlobally = useGeovisionFilters((s) => s.selectRegion)
+  const [selectedId, setSelectedId] = useState<string | null>(initialRegionId ?? rememberedRegionId)
   const [popupAt, setPopupAt] = useState<LatLng | null>(null)
-  const [detailsOpen, setDetailsOpen] = useState(false)
+  // A district handed over by link opens straight into its details.
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(initialRegionId))
 
   // Module 9.5 — building damage layer state.
   const [damageClasses, setDamageClasses] = useState<BuildingClass[]>(BUILDING_CLASSES)
@@ -253,6 +269,7 @@ export default function TehsilMap() {
     setBuilding(null)
     setAssessmentId(null)
     setSelectedId(id)
+    selectRegionGlobally(id)
     setPopupAt(id ? at : null)
     if (!id) setDetailsOpen(false)
   }

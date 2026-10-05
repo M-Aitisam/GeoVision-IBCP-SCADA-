@@ -54,6 +54,12 @@ class IngestionSettings(BaseSettings):
     GEE_ROI_TEHSIL_PROPERTY: Optional[str] = None
     GEE_ROI_ID_PROPERTY: str = "ADM2_CODE"
     GEE_ROI_PROVINCES: str = "Balochistan,Sindh"
+    # GAUL level-1 units the project does not monitor, removed wherever the
+    # region set is built (ingestion ROI, boundary export, built-up sync) and
+    # from boundaries served out of the cache. GAUL 2015 lists the capital
+    # territory and the former North-West Frontier as level-1 units; the
+    # project decided (2026-10-05) not to treat them as regions.
+    GEE_ROI_EXCLUDED_PROVINCES: str = "Islamabad,North-West Frontier"
     GEE_ROI_COUNTRY_PROPERTY: str = "ADM0_NAME"
     GEE_ROI_COUNTRY: str = "Pakistan"
     # Local GeoJSON overrides the asset entirely, for supplied tehsil files.
@@ -140,6 +146,10 @@ class IngestionSettings(BaseSettings):
     @property
     def roi_provinces(self) -> list[str]:
         return [p.strip() for p in self.GEE_ROI_PROVINCES.split(",") if p.strip()]
+
+    @property
+    def roi_excluded_provinces(self) -> list[str]:
+        return [p.strip() for p in self.GEE_ROI_EXCLUDED_PROVINCES.split(",") if p.strip()]
 
     def service_account_key(self) -> Optional[str]:
         """Return the service account key as a JSON string, or None.
