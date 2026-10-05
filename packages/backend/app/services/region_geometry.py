@@ -234,6 +234,11 @@ def _export_geometry(
         collection = collection.filter(
             ee.Filter.inList(s.GEE_ROI_PROVINCE_PROPERTY, provinces)
         )
+    excluded = s.roi_excluded_provinces
+    if excluded and s.GEE_ROI_PROVINCE_PROPERTY:
+        collection = collection.filter(
+            ee.Filter.inList(s.GEE_ROI_PROVINCE_PROPERTY, excluded).Not()
+        )
     if s.GEE_ROI_LIMIT:
         collection = collection.limit(s.GEE_ROI_LIMIT)
 
@@ -443,4 +448,24 @@ async def region_geometry(
                 f"Region boundaries could not be exported: {type(exc).__name__}"
             ) from None
 
-    return await cache.get_or_set(key, _load, ttl=GEOMETRY_TTL)
+    payload = await cache.get_or_set(key, _load, ttl=GEOMETRY_TTL)
+    return drop_excluded_provinces(payload, settings.roi_excluded_provinces)
+
+
+def drop_excluded_provinces(payload: dict[str, Any], excluded: list[str]) -> dict[str, Any]:
+    """Remove features of excluded provinces from a boundary set.
+
+    Applied on the way out as well as at export, because a boundary set cached
+    before a province was excluded still contains it. Returns a copy; the
+    cached payload is not mutated.
+    """
+    if not excluded:
+        return payload
+    banned = set(excluded)
+    features = [
+        f for f in payload.get("features", [])
+        if (f.get("properties") or {}).get("province") not in banned
+    ]
+    if len(features) == len(payload.get("features", [])):
+        return payload
+    return {**payload, "features": features, "count": len(features)}
