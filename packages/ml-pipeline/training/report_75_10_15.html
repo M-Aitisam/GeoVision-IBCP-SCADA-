@@ -1,0 +1,426 @@
+<title>Drought Forecast Model Report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; each section = heading, one plain sentence, then the evidence. */
+:root {
+  --bg: #f4f6f8; --surface: #ffffff; --sunken: #eaeef2;
+  --ink: #16202a; --ink-2: #485462; --ink-3: #6f7b89; --line: #d8dee5;
+  --accent: #1d5a8c;
+  --xgb: #2f68c8; --cat: #c4621a;
+  --normal: #3c8a55; --watch: #d6b11f; --moderate: #df862a; --severe: #bf3e2c; --extreme: #6b1828;
+  --good: #2f7d4a; --bad: #b23a2a;
+  --display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e1318; --surface: #151c24; --sunken: #1b242e;
+  --ink: #e5eaef; --ink-2: #aab5c1; --ink-3: #808c99; --line: #2a3542;
+  --accent: #7db3e3; --xgb: #6d9cf0; --cat: #ee9a55;
+  --normal: #4fa96b; --watch: #e2c23a; --moderate: #ec9640; --severe: #e0604c; --extreme: #a8344a;
+  --good: #5bbd7a; --bad: #e57060; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --bg: #0e1318; --surface: #151c24; --sunken: #1b242e;
+  --ink: #e5eaef; --ink-2: #aab5c1; --ink-3: #808c99; --line: #2a3542;
+  --accent: #7db3e3; --xgb: #6d9cf0; --cat: #ee9a55;
+  --normal: #4fa96b; --watch: #e2c23a; --moderate: #ec9640; --severe: #e0604c; --extreme: #a8344a;
+  --good: #5bbd7a; --bad: #e57060; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 var(--body); margin: 0; padding-inline: 16px; padding-block: 0 48px; }
+main { max-width: 1100px; margin: 0 auto; display: grid; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: 0.005em; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); font-weight: 600; line-height: 1.1; }
+h2 { font-size: 1.35rem; font-weight: 600; }
+h3 { font-size: 1rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.num, td.n, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-2); } .faint { color: var(--ink-3); }
+.eyebrow { font: 500 0.72rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+
+header.top { padding-block: 36px 4px; display: grid; gap: 12px; }
+header.top .meta { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.85rem; color: var(--ink-2); }
+
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 22px; display: grid; gap: 16px; min-width: 0; }
+section > header { display: grid; gap: 6px; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile { border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+.tile .v { font: 500 1.7rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.tile .l { font-size: 0.82rem; color: var(--ink-2); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.k-xgb { background: var(--xgb); } .k-cat { background: var(--cat); }
+
+.splitbar { display: flex; height: 46px; border-radius: 4px; overflow: hidden; gap: 2px; }
+.splitbar > div { display: grid; align-content: center; padding: 0 10px; min-width: 0; color: #fff; font-size: 0.8rem; line-height: 1.2; white-space: nowrap; overflow: hidden; }
+.splitbar .s-training { background: #33506b; } .splitbar .s-validation { background: #5b7a96; } .splitbar .s-test { background: #8a5a2b; }
+
+.scroll { overflow-x: auto; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
+th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font: 500 0.7rem/1.2 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+td.n, th.n { text-align: right; }
+tr.test td { background: var(--sunken); }
+tr.base td { color: var(--ink-2); font-style: italic; }
+td.best { font-weight: 600; }
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+.two > * { min-width: 0; display: grid; gap: 10px; align-content: start; }
+
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 0.86rem; }
+dl.kv dt { color: var(--ink-2); } dl.kv dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+svg text { fill: var(--ink-3); font: 11px var(--mono); }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+.chart { position: relative; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); font: 12px/1.4 var(--mono); padding: 6px 8px; border-radius: 4px; white-space: nowrap; z-index: 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--ink-2); align-items: center; }
+.legend svg { vertical-align: middle; margin-right: 4px; }
+
+table.cm { width: auto; }
+table.cm td { text-align: center; min-width: 74px; border: 2px solid var(--surface); font-family: var(--mono); font-size: 0.8rem; line-height: 1.25; }
+table.cm th { text-align: center; }
+table.cm th.r { text-align: right; }
+
+.bars { display: grid; gap: 5px; }
+.bar { display: grid; grid-template-columns: minmax(0, 13rem) 1fr 3.4rem; gap: 8px; align-items: center; font-size: 0.8rem; }
+.bar .name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.bar .track { height: 12px; }
+.bar .fill { height: 100%; border-radius: 0 3px 3px 0; }
+.bar .val { font-family: var(--mono); text-align: right; color: var(--ink-2); }
+
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.seg button { font: 500 0.8rem var(--body); padding: 6px 12px; border: 0; background: var(--surface); color: var(--ink-2); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+select, input[type="search"] { font: 0.85rem var(--body); padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.sev { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 0.75rem; font-weight: 500; }
+.c-Normal { background: var(--normal); color: #fff; } .c-Watch { background: var(--watch); color: #1d1a08; }
+.c-Moderate { background: var(--moderate); color: #1e1206; } .c-Severe { background: var(--severe); color: #fff; }
+.c-Extreme { background: var(--extreme); color: #fff; }
+
+table.grid14 { font-size: 0.78rem; }
+table.grid14 td, table.grid14 th { padding: 3px 6px; }
+table.grid14 td.cell { padding: 0; width: 30px; min-width: 30px; height: 22px; border: 1px solid var(--surface); }
+table.grid14 td.cell.dis { outline: 2px solid var(--ink); outline-offset: -3px; }
+table.grid14 th.day { text-align: center; padding: 3px 0; }
+.gridwrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+.gridwrap thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+
+.stack { display: flex; height: 22px; border-radius: 3px; overflow: hidden; gap: 2px; }
+.stack > div { display: grid; place-items: center; font: 0.72rem var(--mono); min-width: 0; overflow: hidden; }
+
+.gloss { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; margin: 0; }
+.gloss div { display: grid; gap: 2px; } .gloss dt { font-weight: 600; font-size: 0.88rem; } .gloss dd { margin: 0; font-size: 0.85rem; color: var(--ink-2); }
+.note { border-left: 3px solid var(--watch); padding: 8px 12px; background: var(--sunken); font-size: 0.86rem; }
+@media (prefers-reduced-motion: no-preference) { .fill, .stack > div { transition: width .3s ease; } }
+</style>
+
+<main id="app">
+  <header class="top">
+    <span class="eyebrow">GeoVision AI · IBCP-SCADA · drought forecasting</span>
+    <h1>Drought forecast models: XGBoost vs CatBoost</h1>
+    <p class="muted" id="lede"></p>
+    <div class="meta" id="meta"></div>
+  </header>
+</main>
+
+<script>
+const R = /*__REPORT_DATA__*/null;
+const MODELS = ['xgboost', 'catboost'];
+const LABEL = { xgboost: 'XGBoost', catboost: 'CatBoost' };
+const COLOR = { xgboost: 'var(--xgb)', catboost: 'var(--cat)' };
+const SPLITS = ['training', 'validation', 'test'];
+const SPLIT_LABEL = { training: 'Training', validation: 'Validation', test: 'Test' };
+const CLASSES = R.classes_present;
+const ALL = ['Normal', 'Watch', 'Moderate', 'Severe', 'Extreme'];
+const PRESENT_IDX = ALL.map((c, i) => [c, i]).filter(([c]) => CLASSES.includes(c)).map(([, i]) => i);
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const f3 = (v) => (v == null ? '–' : v.toFixed(3));
+const f4 = (v) => (v == null ? '–' : v.toFixed(4));
+const pc = (v, d = 1) => (v == null ? '–' : (100 * v).toFixed(d) + '%');
+const int = (v) => Number(v).toLocaleString('en-US');
+const day = (s) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const app = document.getElementById('app');
+const section = (id, title, intro, body) => {
+  const el = document.createElement('section');
+  el.id = id;
+  el.innerHTML = `<header><h2>${title}</h2>${intro ? `<p class="muted">${intro}</p>` : ''}</header>${body}`;
+  app.appendChild(el);
+  return el;
+};
+const test = (m) => R.models[m].metrics.test;
+const winner = test('xgboost').f1_macro >= test('catboost').f1_macro ? 'xgboost' : 'catboost';
+const other = winner === 'xgboost' ? 'catboost' : 'xgboost';
+
+// ---------------------------------------------------------------- header
+const S = R.split;
+document.getElementById('lede').textContent =
+  `Both models predict each district's drought class ${R.horizon_days} days ahead from satellite and rainfall data. ` +
+  `They were trained on the same 75 / 10 / 15 split of ${int(S.training.rows + S.validation.rows + S.test.rows)} district-days, ` +
+  `scored on the same held-out test period, and then used to forecast the next 14 days for every district.`;
+document.getElementById('meta').innerHTML = [
+  `Generated ${esc(R.generated_at.slice(0, 10))}`,
+  `${S.training.regions} districts`,
+  `${R.features.count} input features`,
+  `Data ${day(S.training.start)} – ${day(S.test.end)}`,
+].map((t) => `<span>${t}</span>`).join('');
+
+// --------------------------------------------------------------- summary
+const persist = S.test.persistence;
+section('summary', 'Result in one view',
+  `Scores below are on the test period (${day(S.test.start)} – ${day(S.test.end)}), data neither model saw while training or choosing settings. ` +
+  `F1 macro is the headline score because it weighs the rare classes (Normal, Severe) as much as the common ones.`,
+  `<div class="tiles">
+    ${MODELS.map((m) => `<div class="tile"><span class="l"><span class="key k-${m === 'xgboost' ? 'xgb' : 'cat'}"></span>${LABEL[m]} · test F1 macro</span>
+      <span class="v">${f3(test(m).f1_macro)}</span>
+      <span class="l">accuracy ${pc(test(m).accuracy)} · weighted F1 ${f3(test(m).f1_weighted)}</span></div>`).join('')}
+    <div class="tile"><span class="l">Persistence baseline · test F1 macro</span>
+      <span class="v">${f3(persist.f1_macro)}</span>
+      <span class="l">"in 14 days, same class as today" · accuracy ${pc(persist.accuracy)}</span></div>
+    <div class="tile"><span class="l">Better model on test</span>
+      <span class="v" style="font-family:var(--display)">${LABEL[winner]}</span>
+      <span class="l">by ${f3(test(winner).f1_macro - test(other).f1_macro)} F1 macro · overfitting gap ${f3(R.models[winner].overfitting_gap)}</span></div>
+  </div>
+  <p class="note">${verdict()}</p>`);
+
+function verdict() {
+  const beats = MODELS.filter((m) => test(m).f1_macro > persist.f1_macro);
+  if (beats.length === 2) return `Both models beat the persistence baseline on test, so they add information beyond "drought stays as it is".`;
+  if (beats.length === 1) return `${LABEL[beats[0]]} beats the persistence baseline on test; ${LABEL[MODELS.find((m) => !beats.includes(m))]} does not. Drought classes change slowly, so "same as today" is a strong baseline.`;
+  return `Neither model beats the persistence baseline on test macro F1 (${f3(persist.f1_macro)}). Drought classes change slowly, so "same as today" is hard to beat at 14 days; the models are most useful where the class is about to change. Read forecasts alongside the current class.`;
+}
+
+// ----------------------------------------------------------------- split
+const total = SPLITS.reduce((a, s) => a + S[s].rows, 0);
+section('split', 'How the data was split',
+  `The split is by date, never at random. Neighbouring days of one district are almost identical, so a random split would leak near-copies of test rows into training. ` +
+  `The cut dates were chosen so 75 % of labelled rows come first, 10 % next and the newest 15 % are held out for testing. ` +
+  `${int(R.purged_rows)} rows whose 14-day-ahead label crosses a cut were removed so no label leaks across.`,
+  `<div class="splitbar" role="img" aria-label="Training ${pc(S.training.share)}, validation ${pc(S.validation.share)}, test ${pc(S.test.share)}">
+    ${SPLITS.map((s) => `<div class="s-${s}" style="width:${100 * S[s].share}%"><b>${SPLIT_LABEL[s]} ${pc(S[s].share)}</b><span>${int(S[s].rows)} rows</span></div>`).join('')}
+  </div>
+  <div class="scroll"><table>
+    <thead><tr><th>Split</th><th>Purpose</th><th class="n">Rows</th><th class="n">Share</th><th>From</th><th>To</th>
+      ${CLASSES.map((c) => `<th class="n">${c}</th>`).join('')}</tr></thead>
+    <tbody>${SPLITS.map((s) => `<tr><td>${SPLIT_LABEL[s]}</td><td class="muted">${{ training: 'fit the trees', validation: 'early stopping, calibration', test: 'final score, used once' }[s]}</td>
+      <td class="n">${int(S[s].rows)}</td><td class="n">${pc(S[s].share)}</td><td class="mono">${S[s].start}</td><td class="mono">${S[s].end}</td>
+      ${CLASSES.map((c) => `<td class="n">${int(S[s].class_counts[c])}</td>`).join('')}</tr>`).join('')}</tbody>
+  </table></div>
+  <p class="faint">Class weights used in training (rare classes count more): ${Object.entries(R.class_weights).map(([c, w]) => `${c} ${w.toFixed(2)}`).join(' · ')}.
+  Extreme never occurs with the project's drought score, so it is not predicted.</p>`);
+
+// ------------------------------------------------------------- metrics
+const METRIC_COLS = [
+  ['accuracy', 'Accuracy', pc], ['precision_macro', 'Precision', f3], ['recall_macro', 'Recall', f3],
+  ['f1_macro', 'F1 macro', f3], ['f1_weighted', 'F1 weighted', f3], ['log_loss', 'Log-loss', f3], ['roc_auc_macro', 'ROC-AUC', f3],
+];
+const rowsFor = (label, block, cls = '', key = '') => `<tr class="${cls}"><td>${label}</td><td>${key}</td>${METRIC_COLS.map(([k, , fmt]) => `<td class="n">${block[k] == null ? '–' : fmt(block[k])}</td>`).join('')}</tr>`;
+section('metrics', 'All scores, every split',
+  `Training scores show how well each model fits what it learned from; validation and test show how it does on unseen years. ` +
+  `A large drop from training to validation would mean overfitting. Shaded rows are the test period.`,
+  `<div class="scroll"><table>
+    <thead><tr><th>Model</th><th>Split</th>${METRIC_COLS.map(([, l]) => `<th class="n">${l}</th>`).join('')}</tr></thead>
+    <tbody>
+      ${MODELS.map((m) => SPLITS.map((s) => rowsFor(`<span class="key k-${m === 'xgboost' ? 'xgb' : 'cat'}"></span>${LABEL[m]}`, R.models[m].metrics[s], s === 'test' ? 'test' : '', SPLIT_LABEL[s])).join('')).join('')}
+      ${SPLITS.map((s) => rowsFor('Average of both', R.average_of_both[s], s === 'test' ? 'test' : '', SPLIT_LABEL[s])).join('')}
+      ${SPLITS.map((s) => `<tr class="base"><td>Persistence baseline</td><td>${SPLIT_LABEL[s]}</td><td class="n">${pc(S[s].persistence.accuracy)}</td><td class="n">–</td><td class="n">–</td>
+        <td class="n">${f3(S[s].persistence.f1_macro)}</td><td class="n">${f3(S[s].persistence.f1_weighted)}</td><td class="n">–</td><td class="n">–</td></tr>`).join('')}
+    </tbody></table></div>
+  <dl class="gloss">
+    <div><dt>Accuracy</dt><dd>Share of district-days whose class was predicted correctly.</dd></div>
+    <div><dt>Precision / Recall</dt><dd>Of the days a class was predicted, how many were right / of the days it happened, how many were caught. Averaged over classes.</dd></div>
+    <div><dt>F1 macro</dt><dd>Balance of precision and recall, averaged with every class counting equally. The headline score.</dd></div>
+    <div><dt>F1 weighted</dt><dd>The same, but each class counts by how often it occurs. Dominated by Watch and Moderate.</dd></div>
+    <div><dt>Log-loss</dt><dd>Penalises confident wrong answers. Lower is better.</dd></div>
+    <div><dt>ROC-AUC</dt><dd>How well the predicted probabilities rank each class above the others. 0.5 is chance, 1.0 is perfect.</dd></div>
+  </dl>`);
+
+// -------------------------------------------------------------- training
+const HP_SHOW = {
+  xgboost: ['n_estimators', 'learning_rate', 'max_depth', 'min_child_weight', 'subsample', 'colsample_bytree', 'reg_alpha', 'reg_lambda', 'gamma', 'early_stopping_rounds', 'tree_method', 'objective'],
+  catboost: ['iterations', 'learning_rate', 'depth', 'l2_leaf_reg', 'early_stopping_rounds', 'loss_function', 'eval_metric', 'use_best_model'],
+};
+section('training', 'Training details',
+  `Each model builds trees one round at a time and stops once validation stops improving (early stopping), keeping the best round. ` +
+  `Temperature scaling, fitted on validation, adjusts how confident the probabilities are without changing any predicted class.`,
+  `<div class="two">${MODELS.map((m) => {
+    const x = R.models[m], c = x.calibration, hp = x.hyperparameters;
+    return `<div><h3><span class="key k-${m === 'xgboost' ? 'xgb' : 'cat'}"></span>${LABEL[m]}</h3><dl class="kv">
+      <dt>Best iteration</dt><dd>${int(x.best_iteration)} of ${int(x.trees_fitted)} fitted</dd>
+      <dt>Trees kept</dt><dd>${int(x.trees_kept)}</dd>
+      <dt>Training time</dt><dd>${x.training_seconds.toFixed(1)} s</dd>
+      <dt>Prediction speed</dt><dd>${x.metrics.test.inference_ms_per_1k.toFixed(1)} ms per 1,000 rows</dd>
+      <dt>Overfitting gap</dt><dd>${f4(x.overfitting_gap)} <span class="faint">(train − validation F1 macro)</span></dd>
+      <dt>Temperature</dt><dd>${c.temperature.toFixed(3)}</dd>
+      <dt>Test log-loss</dt><dd>${f4(c.test_log_loss_before)} → ${f4(c.test_log_loss_after)} <span class="faint">calibrated</span></dd>
+      <dt>Test calibration error</dt><dd>${f4(c.test_ece_before)} → ${f4(c.test_ece_after)} <span class="faint">ECE</span></dd>
+      ${HP_SHOW[m].filter((k) => k in hp).map((k) => `<dt>${k}</dt><dd>${esc(hp[k])}</dd>`).join('')}
+      <dt>random seed</dt><dd>${esc(hp.random_state ?? hp.random_seed)}</dd>
+    </dl></div>`;
+  }).join('')}</div>`);
+
+// --------------------------------------------------------- learning curves
+const curves = section('curves', 'Learning curves',
+  `Log-loss after each boosting round. The training line keeps falling; the validation line flattens, and the dotted line marks the round that was kept. ` +
+  `A validation line that turns upward would be overfitting. Training loss uses the class weights, so the two lines are not on exactly the same basis.`,
+  `<div class="legend"><span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="var(--ink-2)" stroke-width="2"/></svg>training</span>
+   <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="var(--ink-2)" stroke-width="2" stroke-dasharray="5 3"/></svg>validation</span>
+   <span><svg width="26" height="8"><line x1="13" y1="0" x2="13" y2="8" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="2 2"/></svg>best iteration</span></div>
+   <div class="two">${MODELS.map((m) => `<div><h3>${LABEL[m]}</h3><div class="chart" id="lc-${m}"></div></div>`).join('')}</div>`);
+
+function lineChart(host, m) {
+  const lc = R.models[m].learning_curve, best = R.models[m].best_iteration;
+  const W = 480, H = 240, L = 46, Rp = 12, T = 10, B = 30;
+  const all = lc.training.concat(lc.validation);
+  const xMax = Math.max(...all.map((p) => p[0])) || 1;
+  const yMin = Math.floor(Math.min(...all.map((p) => p[1])) * 10) / 10;
+  const yMax = Math.ceil(Math.max(...all.map((p) => p[1])) * 10) / 10;
+  const x = (v) => L + (v / xMax) * (W - L - Rp), y = (v) => T + (1 - (v - yMin) / (yMax - yMin)) * (H - T - B);
+  const yt = []; for (let v = yMin; v <= yMax + 1e-9; v += (yMax - yMin) / 4) yt.push(v);
+  const xt = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * xMax));
+  const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${LABEL[m]} learning curve">
+    ${yt.map((v) => `<line class="grid" x1="${L}" x2="${W - Rp}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(2)}</text>`).join('')}
+    ${xt.map((v) => `<text x="${x(v)}" y="${H - 10}" text-anchor="middle">${int(v)}</text>`).join('')}
+    <line x1="${x(best)}" x2="${x(best)}" y1="${T}" y2="${H - B}" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="2 3"/>
+    <path d="${path(lc.training)}" fill="none" stroke="${COLOR[m]}" stroke-width="2"/>
+    <path d="${path(lc.validation)}" fill="none" stroke="${COLOR[m]}" stroke-width="2" stroke-dasharray="6 4"/>
+    <line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink-2)" stroke-width="1" visibility="hidden"/>
+    <rect x="${L}" y="${T}" width="${W - L - Rp}" height="${H - T - B}" fill="transparent"/>
+  </svg><div class="tip" hidden></div>`;
+  const svg = host.querySelector('svg'), tip = host.querySelector('.tip'), xh = svg.querySelector('.xh');
+  const nearest = (pts, r) => pts.reduce((a, p) => (Math.abs(p[0] - r) < Math.abs(a[0] - r) ? p : a));
+  svg.addEventListener('pointermove', (e) => {
+    const box = svg.getBoundingClientRect(), sx = ((e.clientX - box.left) / box.width) * W;
+    const r = Math.max(0, Math.min(xMax, ((sx - L) / (W - L - Rp)) * xMax));
+    const t = nearest(lc.training, r), v = nearest(lc.validation, r);
+    xh.setAttribute('x1', x(t[0])); xh.setAttribute('x2', x(t[0])); xh.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.innerHTML = `round ${int(t[0])}<br>training ${t[1].toFixed(4)}<br>validation ${v[1].toFixed(4)}`;
+    const px = (x(t[0]) / W) * box.width;
+    tip.style.left = Math.min(px + 12, box.width - tip.offsetWidth) + 'px'; tip.style.top = '8px';
+  });
+  svg.addEventListener('pointerleave', () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); });
+}
+MODELS.forEach((m) => lineChart(curves.querySelector(`#lc-${m}`), m));
+
+// ------------------------------------------------------ confusion + per class
+section('confusion', 'Where the models are right and wrong (test period)',
+  `Each row is the class that actually happened; each column is what the model predicted. The diagonal holds correct predictions. ` +
+  `Percentages are per row, so the diagonal percentage is the recall of that class.`,
+  `<div class="two">${MODELS.map((m) => {
+    const cm = test(m).confusion_matrix;
+    return `<div><h3>${LABEL[m]}</h3><div class="scroll"><table class="cm">
+      <thead><tr><th class="r">actual ↓ predicted →</th>${PRESENT_IDX.map((j) => `<th>${ALL[j]}</th>`).join('')}</tr></thead>
+      <tbody>${PRESENT_IDX.map((i) => {
+        const rowSum = PRESENT_IDX.reduce((a, j) => a + cm[i][j], 0) || 1;
+        return `<tr><th class="r">${ALL[i]}</th>${PRESENT_IDX.map((j) => {
+          const rate = cm[i][j] / rowSum;
+          const dark = rate > 0.5;
+          return `<td style="background:color-mix(in srgb, ${COLOR[m]} ${Math.round(rate * 85)}%, var(--surface));${dark ? 'color:#fff' : ''}${i === j ? ';font-weight:600' : ''}">${int(cm[i][j])}<br>${pc(rate, 0)}</td>`;
+        }).join('')}</tr>`;
+      }).join('')}</tbody></table></div></div>`;
+  }).join('')}</div>
+  <div class="scroll"><table>
+    <thead><tr><th>Class</th><th class="n">Test days</th>${MODELS.map((m) => `<th class="n">${LABEL[m]} precision</th><th class="n">recall</th><th class="n">F1</th>`).join('')}</tr></thead>
+    <tbody>${CLASSES.map((c) => `<tr><td><span class="sev c-${c}">${c}</span></td><td class="n">${int(test('xgboost').per_class[c].support)}</td>
+      ${MODELS.map((m) => { const p = test(m).per_class[c]; return `<td class="n">${f3(p.precision)}</td><td class="n">${f3(p.recall)}</td><td class="n">${f3(p.f1)}</td>`; }).join('')}</tr>`).join('')}</tbody>
+  </table></div>`);
+
+// ---------------------------------------------------------- importance
+section('features', 'What the models rely on',
+  `The 15 inputs that contribute most to each model's decisions, as a share of the total. ` +
+  `The two libraries measure importance differently (XGBoost: gain; CatBoost: prediction-value change), so compare the order, not the exact sizes.`,
+  `<div class="two">${MODELS.map((m) => {
+    const top = Object.entries(R.models[m].feature_importance_top15);
+    const max = top[0][1];
+    return `<div><h3>${LABEL[m]}</h3><div class="bars">${top.map(([k, v]) => `<div class="bar"><span class="name" title="${esc(k)}">${esc(k)}</span>
+      <span class="track"><span class="fill" style="display:block;width:${(100 * v) / max}%;background:${COLOR[m]}"></span></span><span class="val">${pc(v)}</span></div>`).join('')}</div></div>`;
+  }).join('')}</div>`);
+
+// ------------------------------------------------------------ forecast
+const F = R.forecast, rows = R.forecast_rows;
+const byRegion = new Map();
+rows.forEach((r) => { if (!byRegion.has(r.region_id)) byRegion.set(r.region_id, { ...r, days: {} }); byRegion.get(r.region_id).days[r.day_ahead] = r; });
+const regions = [...byRegion.values()].sort((a, b) => a.province.localeCompare(b.province) || a.district.localeCompare(b.district));
+const provinces = [...new Set(regions.map((r) => r.province))].sort();
+const DAYS = Array.from({ length: R.horizon_days }, (_, i) => i + 1);
+const asOf = F.data_as_of_min === F.data_as_of_max ? day(F.data_as_of_min) : `${day(F.data_as_of_min)} – ${day(F.data_as_of_max)}`;
+
+const fsec = section('forecast', 'Two-week forecast for every district',
+  `Each district's latest data (${asOf}) is used to predict its drought class for each of the next ${R.horizon_days} days, ${day(F.first_date)} to ${day(F.last_date)}. ` +
+  `Day <i>k</i> is predicted from the data observed ${R.horizon_days} days before it, which is how the models were trained and tested. ` +
+  `XGBoost and CatBoost agree on ${pc(F.agreement)} of district-days.`,
+  `<div class="two">${MODELS.map((m) => `<div><h3>${LABEL[m]}: districts per class on day ${R.horizon_days}</h3>${stack(F.day14_counts[m])}</div>`).join('')}</div>
+  <div class="legend">${CLASSES.map((c) => `<span><span class="key" style="background:var(--${c.toLowerCase()})"></span>${c}</span>`).join('')}</div>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Model">${MODELS.map((m) => `<button type="button" data-m="${m}" aria-pressed="${m === winner}">${LABEL[m]}</button>`).join('')}</div>
+    <label class="muted" for="prov">Province</label>
+    <select id="prov"><option value="">All provinces</option>${provinces.map((p) => `<option>${esc(p)}</option>`).join('')}</select>
+    <input id="q" type="search" placeholder="Find a district" aria-label="Find a district">
+    <label class="muted"><input id="dis" type="checkbox"> outline days where the models disagree</label>
+    <span class="faint" id="count"></span>
+  </div>
+  <div class="gridwrap chart"><table class="grid14">
+    <thead><tr><th>District</th><th>Province</th><th>Today</th>${DAYS.map((d) => `<th class="day" title="day ${d}">${d}</th>`).join('')}<th class="n">Day ${R.horizon_days} confidence</th></tr></thead>
+    <tbody id="fbody"></tbody></table><div class="tip" hidden></div></div>
+  <p class="faint">Columns are days ahead of the latest data. Hover a cell for the date, both models' classes and confidence. The full table with every probability is in <span class="mono">forecast_14d.csv</span>.</p>`);
+
+function stack(counts) {
+  const n = CLASSES.reduce((a, c) => a + (counts[c] || 0), 0) || 1;
+  return `<div class="stack" role="img" aria-label="${CLASSES.map((c) => `${c} ${counts[c] || 0}`).join(', ')}">${CLASSES.filter((c) => counts[c]).map((c) =>
+    `<div class="c-${c}" style="width:${(100 * counts[c]) / n}%" title="${c}: ${counts[c]} districts">${counts[c]}</div>`).join('')}</div>`;
+}
+
+let model = winner;
+function drawGrid() {
+  const prov = fsec.querySelector('#prov').value, q = fsec.querySelector('#q').value.trim().toLowerCase();
+  const showDis = fsec.querySelector('#dis').checked;
+  const list = regions.filter((r) => (!prov || r.province === prov) && (!q || r.district.toLowerCase().includes(q)));
+  fsec.querySelector('#count').textContent = `${list.length} of ${regions.length} districts`;
+  fsec.querySelector('#fbody').innerHTML = list.map((r) => {
+    const last = r.days[R.horizon_days];
+    return `<tr><td>${esc(r.district)}</td><td class="muted">${esc(r.province)}</td>
+      <td>${r.days[1]?.current_class ? `<span class="sev c-${esc(lastCurrent(r))}">${esc(lastCurrent(r))}</span>` : '–'}</td>
+      ${DAYS.map((d) => { const x = r.days[d]; if (!x) return '<td class="cell"></td>';
+        const c = x[`${model}_class`]; const dis = showDis && x.xgboost_class !== x.catboost_class;
+        return `<td class="cell c-${c}${dis ? ' dis' : ''}" data-r="${esc(r.region_id)}" data-d="${d}"></td>`; }).join('')}
+      <td class="n">${last ? pc(last[`${model}_confidence`], 0) : '–'}</td></tr>`;
+  }).join('') || `<tr><td colspan="${DAYS.length + 4}" class="muted">No district matches this filter.</td></tr>`;
+}
+// "Today" = the class on the latest observed day, i.e. the input of the day-14 forecast.
+const lastCurrent = (r) => (r.days[R.horizon_days] || r.days[Math.max(...Object.keys(r.days).map(Number))]).current_class;
+
+fsec.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+  model = b.dataset.m; fsec.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); drawGrid();
+}));
+['prov', 'q', 'dis'].forEach((id) => fsec.querySelector('#' + id).addEventListener('input', drawGrid));
+const gw = fsec.querySelector('.gridwrap'), gtip = gw.querySelector('.tip');
+gw.addEventListener('pointerover', (e) => {
+  const td = e.target.closest('td.cell[data-r]'); if (!td) { gtip.hidden = true; return; }
+  const x = byRegion.get(td.dataset.r).days[td.dataset.d];
+  gtip.innerHTML = `${esc(x.district)} · ${day(x.forecast_date)}<br>XGBoost ${x.xgboost_class} (${pc(x.xgboost_confidence, 0)})<br>CatBoost ${x.catboost_class} (${pc(x.catboost_confidence, 0)})`;
+  gtip.hidden = false;
+  const b = gw.getBoundingClientRect(), c = td.getBoundingClientRect();
+  gtip.style.left = Math.max(0, Math.min(c.left - b.left + gw.scrollLeft + 34, gw.scrollLeft + b.width - gtip.offsetWidth - 4)) + 'px';
+  gtip.style.top = (c.top - b.top + gw.scrollTop + 26) + 'px';
+});
+gw.addEventListener('pointerleave', () => { gtip.hidden = true; });
+drawGrid();
+
+// --------------------------------------------------------------- notes
+section('notes', 'Reading these results', '',
+  `<ul class="muted" style="margin:0;padding-left:1.2em;display:grid;gap:6px;max-width:80ch">
+    <li>The test period (${day(S.test.start)} – ${day(S.test.end)}) is the newest data. Weather in those months differs from the training years, which is why test scores sit below validation.</li>
+    <li>The forecast starts from the latest stored observations (${asOf}). Satellite ingestion has not added newer data, so these forecast dates may already be in the past; re-run the script after ingestion resumes to forecast from today.</li>
+    <li>Both models use the same ${R.features.count} inputs, the same class weights and the same split, so the comparison is like for like. Hyperparameters were not tuned on this split; XGBoost uses the project's regularised defaults and CatBoost its standard settings.</li>
+    <li>Re-create everything with <span class="mono">python -m training.train_75_10_15</span> then <span class="mono">python -m training.render_75_10_15</span> in <span class="mono">packages/ml-pipeline</span>.</li>
+  </ul>`);
+</script>
