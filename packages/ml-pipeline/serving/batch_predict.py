@@ -1,0 +1,251 @@
+# packages/ml-pipeline/serving/batch_predict.py
+"""Daily batch forecast for every district, stored in the backend's gv_predictions table.
+
+    python -m serving.batch_predict --source db                 # read Supabase, write predictions
+    python -m serving.batch_predict --source db --dry-run       # read Supabase, write nothing
+    python -m serving.batch_predict --source csv --dry-run      # from combined_exports_v5 (offline)
+
+Steps:
+1. Load every usable observation (DB: gee_satellite_observations; or the
+   CSV export), filtered exactly as preprocess/load.py does.
+2. Build features with the training pipeline's own stages (live_features.py)
+   and take each district's latest day with a computed Drought Score.
+3. Predict with the exported model through the backend's pure-Python runtime
+   (packages/backend/app/services/ml/catboost_runtime.py). That is the same
+   code the API uses, so a stored prediction and a live API call agree.
+4. Upsert gv_model_versions (one row for this model) and gv_predictions (one
+   row per district per forecast date; re-running a day updates rather than
+   duplicates, through uq_prediction_identity). feature_snapshot keeps the
+   inputs, probabilities and current class, so every forecast is auditable.
+5. Score earlier forecasts whose target date has now been observed
+   (actual_class, evaluated_at), so live accuracy can be measured.
+
+A JSON copy of every run is written to results/serving/ either way.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from preprocess.config import DEFAULT_INPUT, PACKAGE_DIR, SOURCE_TO_COLUMN, PipelineConfig
+from preprocess.load import USECOLS, LoadReport, filter_observations, load_observations
+from serving.export_model import ARTIFACT, load_runtime_class
+from serving.live_features import build_feature_frame, latest_rows, observed_classes
+
+TARGET = "drought_class_14d"
+CLASS_NAMES = ("Normal", "Watch", "Moderate", "Severe", "Extreme")
+OUT_DIR = PACKAGE_DIR / "results" / "serving"
+
+
+# ------------------------------------------------------------------ loading
+def load_from_db(engine) -> pd.DataFrame:
+    pairs = ", ".join(f"('{d}', '{m}')" for d, m in SOURCE_TO_COLUMN)
+    sql = (f"SELECT {', '.join(USECOLS)} FROM gee_satellite_observations "
+           f"WHERE value IS NOT NULL AND (dataset, metric) IN ({pairs})")
+    report = LoadReport()
+    frames = []
+    for chunk in pd.read_sql_query(sql, engine, chunksize=200_000):
+        chunk["observation_date"] = pd.to_datetime(chunk["observation_date"]).dt.strftime("%Y-%m-%d")
+        chunk["region_id"] = chunk["region_id"].astype(str)
+        frames.append(filter_observations(chunk, report))
+        print(f"  {report.rows_read:,} rows read", flush=True)
+    obs = pd.concat(frames, ignore_index=True)
+    for name in ("province", "district", "column"):
+        obs[name] = obs[name].astype("category")
+    return obs
+
+
+# --------------------------------------------------------------- predicting
+def _clean(v):
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return None
+    if hasattr(v, "item"):
+        v = v.item()
+    return None if isinstance(v, float) and math.isnan(v) else v
+
+
+def predict_latest(latest: pd.DataFrame, runtime) -> list[dict]:
+    horizon = int(runtime.artifact.get("horizon_days", 14))
+    out = []
+    for row in latest.to_dict("records"):
+        feats = {f: _clean(row.get(f)) for f in runtime.features}
+        result = runtime.predict(feats)
+        ref = pd.Timestamp(row["observation_date"]).date()
+        current = _clean(row.get("drought_class"))
+        out.append({
+            "region_id": str(row["region_id"]),
+            "district": row.get("district"),
+            "province": row.get("province"),
+            "reference_date": ref.isoformat(),
+            "forecast_target_date": (ref + timedelta(days=horizon)).isoformat(),
+            "horizon_days": horizon,
+            "current_class": None if current is None else CLASS_NAMES[int(current)],
+            "current_score": _clean(row.get("drought_score")),
+            "predicted_class": result["class_name"],
+            "predicted_class_index": result["predicted_class"],
+            "confidence": result["confidence"],
+            "probabilities": result["probabilities"],
+            "features": feats,
+        })
+    return out
+
+
+# ---------------------------------------------------------------- database
+def upsert_model_version(conn, runtime) -> None:
+    from sqlalchemy import text
+
+    card = runtime.artifact["card"]
+    m = card["metrics"]
+    conn.execute(text("""
+        INSERT INTO gv_model_versions (model_version, model_type, target, trained_at, training_start,
+            training_end, features, hyperparameters, f1_score, precision_score, recall_score,
+            validation_metrics, status, notes, created_at)
+        VALUES (:v, 'catboost', :target, :trained_at, :t_start, :t_end, CAST(:features AS JSONB),
+            CAST(:hyper AS JSONB), :f1, :prec, :rec, CAST(:vm AS JSONB), 'active', :notes, now())
+        ON CONFLICT (model_version) DO UPDATE SET
+            features = EXCLUDED.features, hyperparameters = EXCLUDED.hyperparameters,
+            f1_score = EXCLUDED.f1_score, precision_score = EXCLUDED.precision_score,
+            recall_score = EXCLUDED.recall_score, validation_metrics = EXCLUDED.validation_metrics,
+            status = 'active', notes = EXCLUDED.notes
+    """), {
+        "v": runtime.model_version, "target": TARGET,
+        "trained_at": runtime.artifact.get("exported_at"),
+        "t_start": "2016-01-01", "t_end": "2022-12-31",
+        "features": json.dumps({"features": runtime.features}),
+        "hyper": json.dumps({"temperature": runtime.temperature, "class_bias": runtime.class_bias,
+                             "best_iteration": card.get("best_iteration"), "seed": card.get("kept_seed")}),
+        "f1": m["test_served"]["f1_macro"], "prec": m["test_served"]["precision_macro"],
+        "rec": m["test_served"]["recall_macro"], "vm": json.dumps(card, default=str),
+        "notes": "; ".join(card.get("notes", [])),
+    })
+
+
+def upsert_predictions(conn, model_version: str, preds: list[dict]) -> int:
+    from sqlalchemy import text
+
+    stmt = text("""
+        INSERT INTO gv_predictions (region_id, target, model_version, generated_at, reference_date,
+            forecast_target_date, horizon_days, predicted_value, predicted_class, probability,
+            confidence, feature_snapshot)
+        VALUES (:region_id, :target, :mv, now(), :reference_date, :forecast_target_date, :horizon_days,
+            :predicted_value, :predicted_class, :probability, :confidence, CAST(:snapshot AS JSONB))
+        ON CONFLICT ON CONSTRAINT uq_prediction_identity DO UPDATE SET
+            generated_at = now(), reference_date = EXCLUDED.reference_date,
+            predicted_value = EXCLUDED.predicted_value, predicted_class = EXCLUDED.predicted_class,
+            probability = EXCLUDED.probability, confidence = EXCLUDED.confidence,
+            feature_snapshot = EXCLUDED.feature_snapshot
+    """)
+    rows = [{
+        "region_id": p["region_id"], "target": TARGET, "mv": model_version,
+        "reference_date": p["reference_date"], "forecast_target_date": p["forecast_target_date"],
+        "horizon_days": p["horizon_days"], "predicted_value": float(p["predicted_class_index"]),
+        "predicted_class": p["predicted_class"], "probability": p["confidence"], "confidence": p["confidence"],
+        "snapshot": json.dumps({k: p[k] for k in ("district", "province", "current_class", "current_score",
+                                                  "probabilities", "features")}, default=str),
+    } for p in preds]
+    conn.execute(stmt, rows)
+    return len(rows)
+
+
+RESCORE_DAYS = 30
+
+
+def score_past_predictions(conn, truth: pd.DataFrame, model_version: str) -> int:
+    """Fill actual_class for stored forecasts whose target date now has a known class.
+
+    The observed class uses the same definition as the training labels (the
+    class on the daily grid, with each product carried forward over its
+    cadence). Data can arrive late: a MODIS composite dated before the target
+    day may be ingested after the day was first scored. So forecasts whose
+    target date is within RESCORE_DAYS of the newest observed day are scored
+    again on every run, and older ones keep their settled score.
+    """
+    from sqlalchemy import text
+
+    if truth.empty:
+        return 0
+    settled_before = (pd.Timestamp(truth["observation_date"].max()) - pd.Timedelta(days=RESCORE_DAYS)).date()
+    pending = conn.execute(text("""
+        SELECT id, region_id, forecast_target_date, actual_class FROM gv_predictions
+        WHERE target = :t AND model_version = :mv
+          AND (actual_class IS NULL OR forecast_target_date >= :settled)
+    """), {"t": TARGET, "mv": model_version, "settled": settled_before}).all()
+    if not pending:
+        return 0
+    lookup = {(str(r), pd.Timestamp(d).date()): int(c) for r, d, c in
+              truth[["region_id", "observation_date", "drought_class"]].itertuples(index=False)}
+    updates = []
+    for pid, region, target_date, current in pending:
+        cls = lookup.get((str(region), target_date))
+        if cls is not None and CLASS_NAMES[cls] != current:
+            updates.append({"id": pid, "cls": CLASS_NAMES[cls], "val": float(cls)})
+    if updates:
+        conn.execute(text("""UPDATE gv_predictions SET actual_class = :cls, actual_value = :val,
+                             evaluated_at = now() WHERE id = :id"""), updates)
+    return len(updates)
+
+
+# --------------------------------------------------------------------- main
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--source", choices=("db", "csv"), default="db")
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="CSV export (with --source csv)")
+    parser.add_argument("--dry-run", action="store_true", help="Do not write to the database")
+    args = parser.parse_args(argv)
+    started = time.perf_counter()
+
+    Runtime = load_runtime_class()
+    runtime = Runtime.from_file(ARTIFACT)
+    config = replace(PipelineConfig(), horizon_days=int(runtime.artifact.get("horizon_days", 14)))
+    print(f"model {runtime.model_version}: {len(runtime.trees)} trees, {len(runtime.features)} features")
+
+    engine = None
+    if args.source == "db" or not args.dry_run:
+        from sqlalchemy import create_engine
+
+        from db_utils import load_settings, sync_engine_url
+
+        engine = create_engine(sync_engine_url(load_settings()["DATABASE_URL"]), pool_pre_ping=True)
+
+    print(f"loading observations from {args.source} ...", flush=True)
+    if args.source == "db":
+        observations = load_from_db(engine)
+    else:
+        observations, _ = load_observations(args.input, log=lambda _m: None)
+    print(f"  {len(observations):,} usable observations, {observations['region_id'].nunique()} districts")
+
+    frame = build_feature_frame(observations, config)
+    latest = latest_rows(frame)
+    preds = predict_latest(latest, runtime)
+    newest = max(p["reference_date"] for p in preds)
+    oldest = min(p["reference_date"] for p in preds)
+    counts = pd.Series([p["predicted_class"] for p in preds]).value_counts().to_dict()
+    print(f"{len(preds)} forecasts; data as of {oldest} .. {newest}; predicted classes {counts}")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    snapshot = OUT_DIR / f"predictions_{stamp}.json"
+    snapshot.write_text(json.dumps({"model_version": runtime.model_version, "generated_at": stamp,
+                                    "predictions": preds}, indent=1, default=str))
+    print(f"wrote {snapshot}")
+
+    if args.dry_run:
+        print("dry run: database not written")
+    else:
+        with engine.begin() as conn:
+            upsert_model_version(conn, runtime)
+            n = upsert_predictions(conn, runtime.model_version, preds)
+            scored = score_past_predictions(conn, observed_classes(frame), runtime.model_version)
+        print(f"database: {n} predictions upserted, {scored} earlier forecasts scored against reality")
+    print(f"done in {time.perf_counter() - started:.0f}s")
+
+
+if __name__ == "__main__":
+    main()

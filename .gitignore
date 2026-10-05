@@ -50,6 +50,8 @@ Thumbs.db
 
 # Data files
 *.csv
+*.parquet
+packages/ml-pipeline/Data/processed/
 *.tif
 *.tiff
 *.nc
@@ -87,9 +89,12 @@ combine_exports.py
 export_supabase.py
 exports/
 exports_backup_*/
-combined_exports/
+
 
 # Backup zips
 ibcp_*.zip
 ibcp_export_*.zip
 ibcp_final_*.zip
+
+combined_exports*/
+
