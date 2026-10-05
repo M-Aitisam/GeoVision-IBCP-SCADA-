@@ -15,7 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@/context/ThemeContext'
 import { ToastProvider } from '@/components/ui/Toast'
 import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
-import { adminApi, type AuditLogResponse, type ModelInfo } from '@/services/api/operationsApi'
+import { adminApi, type AuditLogResponse } from '@/services/api/operationsApi'
+import { mlAdminApi, type MlOverview } from '@/services/api/mlAdminApi'
 import { intelligenceApi } from '@/services/api/geovisionApi'
 import { countByRole, filterUsers } from '@/lib/adminUsers'
 import { EMPTY_NEW_USER, toCreatePayload, validateNewUser } from '@/lib/newUser'
@@ -158,67 +159,99 @@ describe('countByRole', () => {
 // Model performance: never present a target as an achieved result
 // ---------------------------------------------------------------------------
 
-function modelInfo(overrides: Partial<NonNullable<ModelInfo['model']>> = {}): ModelInfo {
+function overview(over: { deployed?: Partial<MlOverview['deployed']>; spec?: Partial<MlOverview['specification']> } = {}): MlOverview {
+  const metrics = {
+    training: { accuracy: 0.67, f1_macro: 0.52, f1_weighted: 0.69 },
+    validation: { accuracy: 0.63, f1_macro: 0.45, f1_weighted: 0.64 },
+    test_argmax: { accuracy: 0.64, f1_macro: 0.44, f1_weighted: 0.66 },
+    test_served: { accuracy: 0.667, f1_macro: 0.453, f1_weighted: 0.678 },
+  }
   return {
-    status: 'ok',
-    model: {
-      version: 'v1',
-      trained_at: '2026-09-01T00:00:00Z',
-      f1_score: 0.812,
-      r2_score: 0.744,
-      rmse: 0.51,
-      meets_target: true,
-      lead_time_weeks: 2,
-      features: ['ndvi_t1', 'spi_30d'],
-      classes: ['Normal', 'Watch', 'Moderate', 'Severe', 'Extreme'],
-      registered_in_db: false,
-      confusion_matrix: [[3, 1], [0, 4]],
-      n_test: 120,
-      metrics_not_computed: ['accuracy', 'precision', 'recall', 'mae'],
-      registered: null,
-      ...overrides,
+    status: 'success',
+    deployed: {
+      status: 'TRAINED',
+      detail: null,
+      model: 'CatBoost',
+      model_version: 'drought-catboost-v2-abc',
+      exported_at: '2026-10-05T08:50:39Z',
+      horizon_days: 14,
+      training_period: { train: '2016 .. 2022-12-31', validation: 'to 2023-12-31', test: '2024 .. 2026' },
+      n_features: 47,
+      n_trees: 358,
+      metrics,
+      notes: ['Selected for validation F1 (see results/x.md).'],
+      report: { available: false, reason: 'not deployed' },
+      split_usage: [],
+      ...over.deployed,
     },
+    specification: {
+      model: 'XGBoost',
+      artifact: 'drought_xgboost_v1',
+      purpose: '2-week-ahead drought severity class per district',
+      params: { n_estimators: 200, max_depth: 6, learning_rate: 0.05 },
+      validation: '5-fold stratified cross-validation (hyperparameter search)',
+      target: 'Drought severity class, 2 weeks ahead',
+      features: ['NDVI (8 weekly lags)'],
+      benchmarks: { r2_min: 0.7, f1_min: 0.7 },
+      pipeline: 'scripts',
+      status: 'NOT_TRAINED',
+      detail: 'no trained model artifact (drought_xgboost_v1.pkl)',
+      metrics: null,
+      ...over.spec,
+    },
+    dataset: {
+      training_records: 292446,
+      validation_records: 41668,
+      test_records: 112276,
+      total_records: 446390,
+      feature_count: 47,
+      period: null,
+      missing_values: null,
+      district_count: 118,
+      unit: 'district-day rows',
+    },
+    feature_availability: { source: null, rows: [] },
+    versions: [],
+    predictions_by_version: {},
+    cross_validation: { available: false, reason: 'no folds stored' },
+    training: { dispatch_configured: false, workflow: 'ml-training.yml', trains: 'specification' },
   }
 }
 
-describe('ModelPerformancePage', () => {
-  it('says no evaluation data when no model is trained', async () => {
-    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue({
-      status: 'not_implemented',
-      detail: 'no trained model at .../drought_xgboost_v1.pkl',
-      model: null,
-    })
+describe('ML model overview page', () => {
+  it('shows the deployed model and its measured F1, with R² as not produced', async () => {
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
     wrap(<ModelPerformancePage />)
-
-    expect(await screen.findByText('No evaluation data available.')).toBeInTheDocument()
-    // The proposal's target numbers must not appear as if achieved.
-    expect(screen.queryByText('0.70')).not.toBeInTheDocument()
+    expect((await screen.findAllByText('drought-catboost-v2-abc')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.453').length).toBeGreaterThan(0)
+    // R² is not invented for a classifier.
+    expect(screen.getByText('Not produced')).toBeInTheDocument()
   })
 
-  it('shows the real metrics when a model exists', async () => {
-    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(modelInfo())
+  it('labels the benchmark as a target and reports it as not met', async () => {
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
     wrap(<ModelPerformancePage />)
-
-    expect(await screen.findByText('0.81')).toBeInTheDocument()
-    expect(screen.getByText('120')).toBeInTheDocument()
-    expect(screen.getByText('Met')).toBeInTheDocument()
+    expect(await screen.findByText('TARGET ≥ 0.70')).toBeInTheDocument()
+    expect(screen.getByText('Not met')).toBeInTheDocument()
+    expect(screen.queryByText('Met')).not.toBeInTheDocument()
   })
 
-  it('names the metrics the training script does not compute', async () => {
-    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(modelInfo())
-    wrap(<ModelPerformancePage />)
-
-    expect(
-      await screen.findByText(/accuracy, precision, recall, mae/i)
-    ).toBeInTheDocument()
-  })
-
-  it('reports an unmet target as unmet', async () => {
-    vi.spyOn(adminApi, 'modelInfo').mockResolvedValue(
-      modelInfo({ meets_target: false, f1_score: 0.41 })
+  it('shows the not-trained state without a file path', async () => {
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(
+      overview({
+        deployed: { status: 'NOT_TRAINED', detail: 'no model artifact at drought_catboost_v2.json', metrics: undefined, model_version: undefined },
+      })
     )
     wrap(<ModelPerformancePage />)
-    expect(await screen.findByText('Not met')).toBeInTheDocument()
+    expect(await screen.findByText('Model not trained')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/[A-Za-z]:\\/)
+  })
+
+  it('keeps file references from the model card out of the page', async () => {
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
+    wrap(<ModelPerformancePage />)
+    expect(await screen.findByText('Selected for validation F1.')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('results/x.md')
   })
 })
 
