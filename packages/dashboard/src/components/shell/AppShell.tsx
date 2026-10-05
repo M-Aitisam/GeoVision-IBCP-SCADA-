@@ -11,12 +11,14 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
-import { LogOut, Menu, PanelLeftClose, PanelLeft, X } from 'lucide-react'
+import { LogOut, Menu, PanelLeftClose, PanelLeft, Satellite, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { cn } from '@/lib/cn'
 import ThemeToggle from '@/components/shared/ThemeToggle'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
+import Breadcrumb from './Breadcrumb'
+import NotificationBell from './NotificationBell'
 import { visibleSections } from './navigation'
 
 export interface AppShellProps {
@@ -32,7 +34,16 @@ export interface AppShellProps {
 export default function AppShell({ children, title, actions, flush }: AppShellProps) {
   const { user, logout } = useAuth()
   const pathname = usePathname()
-  const [collapsed, setCollapsed] = useState(false)
+  // The rail rests as an icon strip and opens when the pointer is over it.
+  //
+  // `pinnedOpen` is the explicit choice made with the button at its foot, and it
+  // wins: someone who pinned it open does not want it closing when the pointer
+  // leaves. `hovered` is the transient state. The reserved width in the layout
+  // follows `pinnedOpen` alone, so the opened rail floats over the content
+  // instead of reflowing the whole page every time the pointer crosses it.
+  const [pinnedOpen, setPinnedOpen] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const expanded = pinnedOpen || hovered
   const [mobileOpen, setMobileOpen] = useState(false)
 
   const sections = visibleSections(user?.role)
@@ -56,10 +67,14 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   const isActive = (href: string) => pathname === href.split('#')[0]
 
   const rail = (
-    <nav aria-label="Primary" className="flex h-full flex-col gap-4 overflow-y-auto py-3">
-      {sections.map((section) => (
+    <nav aria-label="Primary" className="flex h-full flex-col gap-3 overflow-y-auto py-3">
+      {sections.map((section, i) => (
         <div key={section.label}>
-          {!collapsed && (
+          {/* A fading hairline between groups. Collapsed, the labels are gone
+              and the rule is the only thing still separating the groups, so it
+              is drawn in both states. */}
+          {i > 0 && <div className="gv-rule mx-3 mb-2.5" aria-hidden="true" />}
+          {expanded && (
             <p className="px-3 pb-1.5 text-micro font-semibold uppercase tracking-widest text-content-subtle">
               {section.label}
             </p>
@@ -71,16 +86,16 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                 <li key={item.name}>
                   <Link
                     href={item.href}
-                    // The description doubles as the tooltip when collapsed, so
+                    // The description doubles as the tooltip while the rail is an icon strip, so
                     // an icon-only rail is still identifiable.
-                    title={collapsed ? item.name + ' - ' + item.description : item.description}
+                    title={expanded ? item.description : item.name + ' - ' + item.description}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
                       'group relative flex items-center gap-2.5 rounded px-2.5 py-1.5 text-label transition-colors duration-gv ease-gv',
                       active
                         ? 'bg-brand/10 font-medium text-brand'
                         : 'text-content-muted hover:bg-surface-sunken hover:text-content',
-                      collapsed && 'justify-center px-0'
+                      !expanded && 'justify-center px-0'
                     )}
                   >
                     {/* Active marker on the rail edge, legible even collapsed. */}
@@ -91,7 +106,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                       />
                     )}
                     <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
+                    {expanded && <span className="truncate">{item.name}</span>}
                   </Link>
                 </li>
               )
@@ -103,29 +118,84 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   )
 
   return (
-    <div className="gv-app flex min-h-screen bg-canvas text-content">
-      {/* Desktop rail */}
+    // No texture on the frame itself. A grid stretched behind the entire app
+    // reads as an empty screen with a pattern on it — the eye registers the
+    // repetition, not the content. Texture now belongs to specific surfaces
+    // that earn it (the dashboard hero, empty states), where it has edges and
+    // reads as deliberate.
+    <div className="gv-app relative flex min-h-screen bg-canvas text-content">
+      {/* Keyboard users land here first; without it the only way past 40-odd
+          rail links is to tab through all of them on every page.
+          Parked off the top edge with a transform rather than `sr-only` +
+          `focus:not-sr-only`: those two both set `position`, so which one wins
+          depends on Tailwind's utility ordering, and losing that race puts a
+          visible link in the layout on every page. A transform cannot collide
+          with anything. */}
+      <a
+        href="#main"
+        className="absolute left-3 top-3 z-modal -translate-y-16 rounded bg-brand px-3 py-2 text-label font-medium text-brand-fg shadow-lg transition-transform duration-gv ease-gv focus-visible:translate-y-0"
+      >
+        Skip to content
+      </a>
+
+      {/* Desktop rail.
+          The <aside> reserves the resting width; the panel inside it is the
+          thing that grows. Separating the two is what lets the opened rail
+          float over the content rather than pushing every page sideways each
+          time the pointer crosses it.
+          Focus opens it too: a rail that only responds to hover is unusable
+          with a keyboard, where the labels would never appear at all. */}
       <aside
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocusCapture={() => setHovered(true)}
+        onBlurCapture={(e) => {
+          // Only close once focus has actually left the rail, not while it is
+          // moving between two links inside it.
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHovered(false)
+        }}
         className={cn(
-          'sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-gv ease-gv lg:flex',
-          collapsed ? 'w-sidebar-collapsed' : 'w-sidebar'
+          // Above the header (z-header) so the opened panel is not clipped by it.
+          'sticky top-0 z-drawer hidden h-screen shrink-0 lg:block',
+          pinnedOpen ? 'w-sidebar' : 'w-sidebar-collapsed'
         )}
       >
         <div
           className={cn(
-            'flex h-header shrink-0 items-center gap-2 border-b border-line px-3',
-            collapsed && 'justify-center px-0'
+            'absolute inset-y-0 left-0 flex flex-col overflow-hidden border-r border-line bg-surface',
+            'transition-[width] duration-gv ease-gv',
+            expanded ? 'w-sidebar' : 'w-sidebar-collapsed',
+            // The shadow appears only while it is genuinely overhanging the
+            // content, so a pinned-open rail stays flat against the page.
+            !pinnedOpen && hovered && 'shadow-lg'
           )}
         >
-          <Link href="/" className="flex items-center gap-2 overflow-hidden">
+        <div
+          className={cn(
+            'flex h-header shrink-0 items-center gap-2 border-b border-line px-3',
+            !expanded && 'justify-center px-0'
+          )}
+        >
+          <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
+            {/* The mark reads as an instrument badge rather than a flat initial
+                tile: a hairline ring and the accent-to-brand sweep tie it to the
+                hero, and the brackets are the same registration motif the
+                landing page uses. */}
             <span
               aria-hidden="true"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-brand text-[11px] font-bold text-brand-fg"
+              className="gv-bracket relative flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-gradient-to-br from-brand to-accent ring-1 ring-inset ring-white/15"
             >
-              GV
+              <Satellite className="h-3.5 w-3.5 text-white" />
             </span>
-            {!collapsed && (
-              <span className="truncate text-sm font-semibold tracking-tight">GeoVision</span>
+            {expanded && (
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold leading-tight tracking-tight">
+                  GeoVision
+                </span>
+                <span className="gv-index block truncate text-micro uppercase text-content-subtle">
+                  Earth intelligence
+                </span>
+              </span>
             )}
           </Link>
         </div>
@@ -133,22 +203,32 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
         <div className="min-h-0 flex-1">{rail}</div>
 
         <div className="shrink-0 border-t border-line p-2">
+          {/* Pins the rail open so it stops closing when the pointer leaves.
+              Kept because hover is not available on a touch screen, where this
+              button is the only way to read the labels. */}
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={() => setPinnedOpen((p) => !p)}
+            aria-pressed={pinnedOpen}
+            aria-label={pinnedOpen ? 'Unpin sidebar' : 'Keep sidebar open'}
             className="w-full justify-center"
           >
-            {collapsed ? (
-              <PanelLeft className="h-4 w-4" />
-            ) : (
+            {pinnedOpen ? (
               <>
                 <PanelLeftClose className="h-4 w-4" />
-                <span>Collapse</span>
+                <span>Unpin</span>
               </>
+            ) : expanded ? (
+              <>
+                <PanelLeft className="h-4 w-4" />
+                <span>Keep open</span>
+              </>
+            ) : (
+              <PanelLeft className="h-4 w-4" />
             )}
           </Button>
+        </div>
         </div>
       </aside>
 
@@ -195,21 +275,48 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
             <Menu className="h-4 w-4" />
           </Button>
 
-          {title && <h1 className="truncate text-sm font-semibold tracking-tight">{title}</h1>}
+          {/* The trail replaces the bare page title: it names the page *and*
+              where it sits, and it is derived from the route rather than from
+              the `title` prop, so it cannot disagree with the sidebar. `title`
+              is still honoured for the document heading below. */}
+          <Breadcrumb />
+          {title && <h1 className="sr-only">{title}</h1>}
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-1.5">
             {actions}
+            {actions && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-line" />}
+            <NotificationBell />
             <ThemeToggle />
             {user && (
               <>
+                {/* A rule, so the account cluster reads as one group rather than
+                    as two more buttons in the same row of controls. */}
+                <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-line" />
                 <div className="hidden items-center gap-2 sm:flex">
-                  <span className="max-w-[12rem] truncate text-label text-content-muted">
-                    {user.full_name || user.username}
+                  {/* Initials stand in for an avatar; the API exposes no image. */}
+                  <span
+                    aria-hidden="true"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-[10px] font-semibold uppercase text-content-muted ring-1 ring-inset ring-line"
+                  >
+                    {(user.full_name || user.username).slice(0, 2)}
                   </span>
-                  {/* Role is shown, not merely enforced: an operator should be
-                      able to tell at a glance why a control is missing. */}
-                  <Badge tone="brand">{user.role}</Badge>
+                  <span className="min-w-0 leading-tight">
+                    <span className="block max-w-[12rem] truncate text-label font-medium text-content">
+                      {user.full_name || user.username}
+                    </span>
+                    {/* Role is shown, not merely enforced: an operator should be
+                        able to tell at a glance why a control is missing. */}
+                    <span className="block text-micro uppercase tracking-wider text-content-subtle">
+                      {user.role}
+                      {user.team ? ` · ${user.team}` : ''}
+                    </span>
+                  </span>
                 </div>
+                {/* The badge carries the role on narrow viewports, where the
+                    text block above is hidden. */}
+                <Badge tone="brand" className="sm:hidden">
+                  {user.role}
+                </Badge>
                 <Button variant="ghost" size="icon" onClick={logout} aria-label="Sign out">
                   <LogOut className="h-4 w-4" />
                 </Button>
@@ -218,7 +325,9 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
           </div>
         </header>
 
-        <main className={cn('min-w-0 flex-1', flush ? '' : 'p-4')}>{children}</main>
+        <main id="main" className={cn('min-w-0 flex-1', flush ? '' : 'p-4')}>
+          {children}
+        </main>
       </div>
     </div>
   )

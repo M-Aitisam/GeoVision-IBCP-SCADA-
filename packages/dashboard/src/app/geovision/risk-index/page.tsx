@@ -14,10 +14,12 @@ import { AlertTriangle, Info } from 'lucide-react'
 import { Suspense, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
+import dynamic from 'next/dynamic'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
-import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
+import { EmptyState, ErrorState, PanelLoading, Skeleton } from '@/components/ui/States'
 import { useHazards, useRegionGeometry } from '@/hooks/useGeovision'
 import { cn } from '@/lib/cn'
 import { formatDay } from '@/lib/dateRange'
@@ -36,7 +38,13 @@ import { hazardLabel } from '@/lib/severity'
 import { apiErrorMessage } from '@/utils/axios'
 import HighRiskTehsilList from './components/HighRiskTehsilList'
 import RiskActions from './components/RiskActions'
-import RiskDistributionChart from './components/RiskDistributionChart'
+// Recharts is the heaviest dependency on this page and the distribution
+// chart sits below the table, so it is split into its own chunk rather
+// than delaying the risk figures above it.
+const RiskDistributionChart = dynamic(
+  () => import('./components/RiskDistributionChart'),
+  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> }
+)
 import RiskDrivers from './components/RiskDrivers'
 import RiskMap from './components/RiskMap'
 import RiskTable from './components/RiskTable'
@@ -227,7 +235,7 @@ function RiskIndex() {
 
   return (
     <AppShell title="Multi-hazard risk index">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div role="tablist" aria-label="Hazard" className="flex flex-wrap gap-1 rounded border border-line bg-surface p-1">
             {RISK_HAZARDS.map((h) => {
@@ -272,7 +280,7 @@ function RiskIndex() {
         </div>
         {body}
         {active.data?.disclaimer && <p className="text-micro text-content-subtle">{active.data.disclaimer}</p>}
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

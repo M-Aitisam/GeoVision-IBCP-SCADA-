@@ -69,6 +69,52 @@ class ExchangeCode(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class CaptchaChallenge(Base):
+    """One outstanding alphanumeric CAPTCHA. Deleted on its first verification
+    attempt, right or wrong, so every code allows exactly one guess.
+
+    Holds an HMAC of the answer, never the answer itself.
+    """
+
+    __tablename__ = "auth_captcha_challenges"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    answer_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class LoginEvent(Base):
+    """One sign-in attempt that reached a credential check.
+
+    Never holds a password or a token. `username`/`email` are copied from the
+    matched account, never from the request, so a password typed into the
+    username box cannot end up stored here.
+    """
+
+    __tablename__ = "auth_login_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    username: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    role: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # password | google | register (the automatic sign-in after signup)
+    method: Mapped[str] = mapped_column(String(16), nullable=False)
+    # success | invalid_credentials | account_disabled
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # From the hosting edge's geo headers only; no third-party IP lookup.
+    country: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    region: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    city: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
 class DroughtScore(Base):
     """Module 9.2 — weekly composite Drought Score for one district.
 

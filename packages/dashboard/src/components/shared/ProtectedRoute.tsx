@@ -3,8 +3,9 @@
 
 import { useEffect, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { Loader2 } from 'lucide-react'
+import { Loader2, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
+import Button from '@/components/ui/Button'
 
 /**
  * Client-side auth gate.
@@ -37,10 +38,10 @@ export default function ProtectedRoute({
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-canvas gv-grid">
         <div className="text-center">
-          <Loader2 className="w-8 h-8 text-blue-600 animate-spin mx-auto mb-3" />
-          <p className="text-sm text-gray-500 dark:text-gray-400">Loading…</p>
+          <Loader2 className="mx-auto mb-3 h-8 w-8 animate-spin text-brand" />
+          <p className="text-sm text-content-muted">Loading…</p>
         </div>
       </div>
     )
@@ -53,21 +54,25 @@ export default function ProtectedRoute({
 
   if (!roleAllowed) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 px-4">
-        <div className="text-center max-w-sm">
-          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-            Access restricted
-          </h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            This page requires one of these roles: {roles?.join(', ')}. Your role
-            is <span className="font-medium">{user?.role}</span>.
-          </p>
-          <button
-            onClick={() => router.push('/dashboard')}
-            className="mt-6 px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition"
+      <div className="flex min-h-screen items-center justify-center bg-canvas gv-grid px-4">
+        {/* A panel rather than bare text on the canvas: this is the same
+            "surface holds content" rule the rest of the app follows, and it
+            gives the message a readable measure over the grid texture. */}
+        <div className="w-full max-w-sm rounded border border-line bg-surface p-6 text-center shadow-sm">
+          <span
+            aria-hidden="true"
+            className="mx-auto mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-sev-watch-soft text-sev-watch"
           >
+            <ShieldAlert className="h-5 w-5" />
+          </span>
+          <h1 className="mb-1.5 text-sm font-semibold text-content">Access restricted</h1>
+          <p className="text-caption leading-relaxed text-content-muted">
+            This page requires one of these roles: {roles?.join(', ')}. Your role
+            is <span className="font-medium text-content">{user?.role}</span>.
+          </p>
+          <Button variant="secondary" size="sm" className="mt-5" onClick={() => router.push('/dashboard')}>
             Back to dashboard
-          </button>
+          </Button>
         </div>
       </div>
     )

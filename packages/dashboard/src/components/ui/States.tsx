@@ -22,16 +22,16 @@ export function Skeleton({ className }: { className?: string }) {
   )
 }
 
+// Ragged widths read as text loading; equal bars read as a stalled progress
+// bar. Cycled from a fixed list rather than randomised, so the placeholder does
+// not reshuffle on every re-render while the request is still in flight.
+const SKELETON_WIDTHS = ['w-full', 'w-11/12', 'w-4/5', 'w-full', 'w-3/4']
+
 export function PanelLoading({ rows = 3 }: { rows?: number }) {
   return (
     <div className="space-y-2 p-4" role="status" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
-        <Skeleton
-          key={i}
-          className="h-4"
-          // Ragged widths read as text loading; equal bars read as a stalled
-          // progress bar.
-        />
+        <Skeleton key={i} className={cn('h-4', SKELETON_WIDTHS[i % SKELETON_WIDTHS.length])} />
       ))}
     </div>
   )
@@ -56,7 +56,10 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center gap-2 px-6 py-10 text-center',
+        // The fine coordinate grid gives an otherwise blank panel some surface
+        // without implying content. Nothing is laid over data here by
+        // definition: this renders only when there is none.
+        'gv-grid-fine flex flex-col items-center justify-center gap-2 px-6 py-10 text-center',
         className
       )}
     >
@@ -134,7 +137,7 @@ export function NoDataState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center',
+        'gv-grid-fine flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center',
         className
       )}
     >

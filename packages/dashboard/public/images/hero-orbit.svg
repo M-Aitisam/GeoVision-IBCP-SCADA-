@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" role="presentation" aria-hidden="true">
+  <!--
+    Hero poster: Earth's limb seen from orbit, with the terminator running
+    across it.
+
+    Authored rather than sourced. A photograph would carry a licence and a few
+    hundred kB; this is a few kB, scales to any viewport without artefacts, and
+    cannot be mistaken for a real acquisition, which matters on a platform whose
+    product is actual satellite observation.
+
+    Everything is a gradient or a path. No raster, no external reference, no
+    font dependency.
+  -->
+  <defs>
+    <!-- Deep space, lighter toward the planet. -->
+    <radialGradient id="space" cx="28%" cy="92%" r="105%">
+      <stop offset="0%" stop-color="#0b2740" />
+      <stop offset="45%" stop-color="#061726" />
+      <stop offset="100%" stop-color="#01070e" />
+    </radialGradient>
+
+    <!-- The lit face: ocean blues through to the day/night boundary. -->
+    <radialGradient id="globe" cx="26%" cy="24%" r="92%">
+      <stop offset="0%" stop-color="#2f8fc4" />
+      <stop offset="28%" stop-color="#1d6a9c" />
+      <stop offset="58%" stop-color="#114a73" />
+      <stop offset="82%" stop-color="#07263d" />
+      <stop offset="100%" stop-color="#030f1a" />
+    </radialGradient>
+
+    <!-- Atmospheric rim: brightest just off the surface, fading outward. -->
+    <radialGradient id="rim" cx="50%" cy="50%" r="50%">
+      <stop offset="78%" stop-color="#4fd2f0" stop-opacity="0" />
+      <stop offset="92%" stop-color="#5cd8f5" stop-opacity="0.42" />
+      <stop offset="97%" stop-color="#8fe6ff" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#8fe6ff" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Night side, drawn over the globe to place the terminator. -->
+    <linearGradient id="terminator" x1="18%" y1="6%" x2="86%" y2="88%">
+      <stop offset="42%" stop-color="#000814" stop-opacity="0" />
+      <stop offset="68%" stop-color="#000814" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#000610" stop-opacity="0.88" />
+    </linearGradient>
+
+    <!-- Vignette so hero text always has a quiet ground to sit on. -->
+    <linearGradient id="scrim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#01070e" stop-opacity="0.92" />
+      <stop offset="42%" stop-color="#01070e" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#01070e" stop-opacity="0.10" />
+    </linearGradient>
+
+    <clipPath id="globeClip">
+      <circle cx="1290" cy="1180" r="760" />
+    </clipPath>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#space)" />
+
+  <!-- Stars. Sparse and small; a dense field reads as noise behind text. -->
+  <g fill="#cfe9ff">
+    <g opacity="0.85">
+      <circle cx="210" cy="140" r="1.6" /><circle cx="480" cy="96" r="1.2" />
+      <circle cx="760" cy="188" r="1.5" /><circle cx="1070" cy="120" r="1.1" />
+      <circle cx="1420" cy="210" r="1.6" /><circle cx="1700" cy="128" r="1.3" />
+      <circle cx="320" cy="360" r="1.2" /><circle cx="900" cy="330" r="1.4" />
+      <circle cx="1600" cy="400" r="1.2" /><circle cx="1830" cy="300" r="1.5" />
+    </g>
+    <g opacity="0.45">
+      <circle cx="120" cy="250" r="1" /><circle cx="600" cy="268" r="0.9" />
+      <circle cx="1180" cy="286" r="1" /><circle cx="1520" cy="86" r="0.9" />
+      <circle cx="1760" cy="470" r="1" /><circle cx="400" cy="520" r="0.9" />
+      <circle cx="150" cy="620" r="0.9" /><circle cx="980" cy="60" r="1" />
+    </g>
+  </g>
+
+  <!-- Planet. Centre is below the frame, so only the limb is in view. -->
+  <circle cx="1290" cy="1180" r="760" fill="url(#globe)" />
+
+  <g clip-path="url(#globeClip)">
+    <!-- Landmass suggestion: soft ochre-green masses, no recognisable
+         coastline, so this is never read as a map of a real place. -->
+    <g fill="#2e6b4f" opacity="0.55">
+      <path d="M700 760c90-56 190-70 286-44 78 22 140 70 214 84 66 12 134-4 198-28 54-20 112-40 168-28 44 10 78 40 92 82-66 30-140 36-212 30-104-10-204-44-308-44-86 0-170 24-256 28-66 4-134-6-182-50z" />
+      <path d="M1180 1040c74-44 164-56 248-36 70 16 130 54 200 64 50 8 102 0 150-16-26 62-82 108-146 128-96 30-200 16-294-14-66-20-132-50-158-126z" />
+    </g>
+    <g fill="#8a7a4e" opacity="0.40">
+      <path d="M860 900c70-30 148-34 220-16 60 14 114 44 174 54 44 8 90 2 132-12-20 48-62 84-112 100-76 24-158 12-232-12-52-16-106-40-182-114z" />
+    </g>
+    <!-- Cloud banding: thin, following the curve. -->
+    <g stroke="#dff2ff" fill="none" opacity="0.22">
+      <path d="M560 860c180-74 380-96 574-66 150 24 292 86 446 92" stroke-width="16" stroke-linecap="round" />
+      <path d="M660 1000c170-58 356-70 534-42 140 22 274 74 418 80" stroke-width="11" stroke-linecap="round" />
+      <path d="M520 720c150-54 316-70 474-50" stroke-width="9" stroke-linecap="round" />
+    </g>
+    <!-- Night side. -->
+    <rect x="530" y="420" width="1520" height="1520" fill="url(#terminator)" />
+  </g>
+
+  <!-- Atmosphere, drawn outside the clip so it haloes the edge. -->
+  <circle cx="1290" cy="1180" r="800" fill="url(#rim)" />
+
+  <!-- Orbital track: a single thin arc, the only graphic element. -->
+  <g fill="none" stroke="#5cd8f5" opacity="0.30">
+    <ellipse cx="1290" cy="1180" rx="898" ry="876" stroke-width="1.5" stroke-dasharray="14 12" />
+  </g>
+
+  <!-- Left-weighted scrim for headline contrast. -->
+  <rect width="1920" height="1080" fill="url(#scrim)" />
+</svg>

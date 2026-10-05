@@ -14,6 +14,16 @@ body {
   font-family: system-ui, -apple-system, sans-serif;
 }
 
+/* Smooth in-page scrolling (anchor links, scrollTo with no explicit behavior).
+ * Only for users who have not asked for reduced motion. Route changes are not
+ * animated: Next's router forces `scroll-behavior: auto` while it resets the
+ * scroll position on navigation. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

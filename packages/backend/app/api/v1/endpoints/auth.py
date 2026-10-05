@@ -1,19 +1,21 @@
 # packages/backend/app/api/v1/endpoints/auth.py
+import html
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import captcha
 from app.core.config import settings
 from app.core.deps import get_current_user, require_admin
 from app.core.security import (
@@ -25,7 +27,8 @@ from app.core.security import (
 )
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
-from app.db.models import ExchangeCode, OAuthState, User
+from app.db.models import ExchangeCode, LoginEvent, OAuthState, User
+from app.services.notifications.channels import send_email
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +60,12 @@ class RegisterRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def _within_bcrypt_limit(cls, v: str) -> str:
+    def _within_bcrypt_limit(cls, v: Optional[str]) -> Optional[str]:
+        # Optional-tolerant because CreateUserRequest makes this field optional
+        # (a password-less account is provisioned for Google sign-in). It is
+        # still required here, so None never arrives on a self-signup.
+        if v is None:
+            return v
         # Enforced in bytes because that is what bcrypt actually limits.
         if len(v.encode("utf-8")) > BCRYPT_MAX_BYTES:
             raise ValueError(
@@ -67,14 +75,37 @@ class RegisterRequest(BaseModel):
         return v
 
 
+class SignupRequest(RegisterRequest):
+    """Self-signup body: RegisterRequest plus the CAPTCHA challenge and answer.
+
+    Kept off RegisterRequest so the admin-only POST /auth/users, which inherits
+    from it, does not demand a CAPTCHA from an already-authenticated admin.
+    Optional at the schema level so a missing answer is a clear 400 from the
+    verifier rather than a generic 422; it is still always required.
+    """
+
+    captcha_id: Optional[str] = Field(default=None, max_length=captcha.MAX_ID_LENGTH)
+    captcha_answer: Optional[str] = Field(default=None, max_length=captcha.MAX_ANSWER_LENGTH)
+
+
 class CreateUserRequest(RegisterRequest):
     """Admin-side account creation.
 
     Unlike RegisterRequest this *does* accept role and team, because the caller
     has already been proven to be an administrator by require_admin. Self-signup
     still cannot set either.
+
+    `password` is optional here, and omitting it is how an administrator
+    provisions an account for Google sign-in: a password-less row cannot be
+    signed into with POST /auth/token (it requires a hash), so in this schema
+    "no password and no google_id" means exactly one thing — an account waiting
+    for its owner to claim it with Google. The Google callback links the subject
+    id on first sign-in. An account created *with* a password is a password
+    account and stays unclaimable by Google, which is what stops anyone holding
+    the matching mailbox from taking it over.
     """
 
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
     role: str = DEFAULT_ROLE
     team: Optional[str] = None
 
@@ -127,14 +158,72 @@ def _public_user(user: User) -> dict:
     }
 
 
-async def _record_login(db: AsyncSession, user: User) -> None:
-    """Stamp a successful sign-in.
+def _client_ip(request: Request) -> Optional[str]:
+    """Best-effort caller address. Informational only, never used for access.
+
+    Behind Vercel (and most proxies) the socket peer is the proxy, so the
+    forwarded headers the platform sets are preferred.
+    """
+    for header in ("x-real-ip", "x-forwarded-for"):
+        value = request.headers.get(header)
+        if value:
+            return value.split(",")[0].strip()[:45] or None
+    return request.client.host[:45] if request.client else None
+
+
+def _header(request: Request, *names: str, limit: int) -> Optional[str]:
+    for name in names:
+        value = request.headers.get(name)
+        if value:
+            # Vercel URL-encodes city/region names.
+            return unquote(value).strip()[:limit] or None
+    return None
+
+
+def _login_event(
+    request: Request, *, method: str, status: str, user: Optional[User]
+) -> LoginEvent:
+    """A sign-in activity row. Location comes only from the hosting edge's geo
+    headers (Vercel, Cloudflare) when present; no third-party IP lookup."""
+    return LoginEvent(
+        user_id=user.id if user else None,
+        username=user.username if user else None,
+        email=user.email if user else None,
+        role=user.role if user else None,
+        method=method,
+        status=status,
+        ip_address=_client_ip(request),
+        user_agent=_header(request, "user-agent", limit=512),
+        country=_header(request, "x-vercel-ip-country", "cf-ipcountry", limit=64),
+        region=_header(request, "x-vercel-ip-country-region", limit=128),
+        city=_header(request, "x-vercel-ip-city", limit=128),
+    )
+
+
+async def _record_failed_login(
+    db: AsyncSession, request: Request, *, status: str, user: Optional[User]
+) -> None:
+    """Log a refused sign-in. Best effort: a logging fault must never turn a
+    401 into a 500, nor mask the real reason the attempt was refused."""
+    try:
+        db.add(_login_event(request, method="password", status=status, user=user))
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Could not record a failed sign-in attempt")
+
+
+async def _record_login(
+    db: AsyncSession, user: User, request: Request, method: str
+) -> None:
+    """Stamp a successful sign-in and append it to the activity log.
 
     Written only after credentials have been accepted, so a failed attempt
     never moves the timestamp. Committed here because the caller is about to
     return a token and must not leave the row dirty.
     """
     user.last_login_at = _utcnow()
+    db.add(_login_event(request, method=method, status="success", user=user))
     await db.commit()
     await db.refresh(user)
 
@@ -146,9 +235,80 @@ def _issue_token(user: User) -> str:
     )
 
 
+def _welcome_email(user: User) -> tuple[str, str, str]:
+    """Subject, plain-text and HTML body for the post-registration email.
+
+    Contains no credential of any kind — only what the person registered with
+    and where to go next.
+    """
+    dashboard = f"{settings.FRONTEND_URL.rstrip('/')}/dashboard/"
+    login = f"{settings.FRONTEND_URL.rstrip('/')}/login/"
+    name = user.full_name or user.username
+    subject = "Your IBCP-SCADA account is ready"
+    text = (
+        f"Hello {name},\n\n"
+        "Your IBCP-SCADA / GeoVision AI registration was successful.\n\n"
+        f"Username: {user.username}\n"
+        f"Role: {user.role}\n\n"
+        f"You are already signed in. Open your dashboard: {dashboard}\n"
+        f"Next time, sign in here: {login}\n\n"
+        "Your account starts with standard access. An administrator can grant "
+        "additional roles if your work needs them.\n\n"
+        "If you did not create this account, contact your administrator."
+    )
+    e = html.escape
+    html_body = (
+        f"<p>Hello {e(name)},</p>"
+        "<p>Your <strong>IBCP-SCADA / GeoVision AI</strong> registration was successful.</p>"
+        f"<p>Username: <strong>{e(user.username)}</strong><br>Role: {e(user.role)}</p>"
+        f'<p>You are already signed in. <a href="{e(dashboard)}">Open your dashboard</a>.<br>'
+        f'Next time, <a href="{e(login)}">sign in here</a>.</p>'
+        "<p>Your account starts with standard access. An administrator can grant "
+        "additional roles if your work needs them.</p>"
+        "<p>If you did not create this account, contact your administrator.</p>"
+    )
+    return subject, text, html_body
+
+
+@router.get("/captcha")
+async def new_captcha(response: Response, db: AsyncSession = Depends(get_db)):
+    """Issue a fresh alphanumeric CAPTCHA for the sign-in / register forms.
+
+    Returns the challenge id and the distorted image; the answer itself is
+    never sent. Never cached, so every request yields a new code.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    return await captcha.create_challenge(db)
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
-    """Register a new user. Always created with the default (unprivileged) role."""
+async def register(
+    payload: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Register a new user. Always created with the default (unprivileged) role.
+
+    Closed by default. Restricting Google sign-in to administrator-provisioned
+    accounts would be decorative while anyone could still POST here and create
+    their own active account with a password. Set ALLOW_SELF_REGISTRATION=true
+    to reopen it; administrators provision accounts via POST /auth/users.
+
+    Requires a valid CAPTCHA. On success the new account is signed in here and
+    the response carries the session, so the client does not have to solve a
+    second CAPTCHA for an automatic POST /auth/token. A welcome email is sent
+    to the registered address; its real delivery outcome is recorded in the
+    audit log, and an unconfigured or failed send never fails the signup.
+    """
+    if not settings.ALLOW_SELF_REGISTRATION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Self-registration is disabled. Accounts are created by an "
+                "administrator — please contact the administrator for access."
+            ),
+        )
+
+    await captcha.verify_captcha(db, payload.captcha_id, payload.captcha_answer)
+
     if await db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(status_code=400, detail="Username already exists")
     if await db.scalar(select(User).where(User.email == payload.email)):
@@ -161,6 +321,9 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
         hashed_password=get_password_hash(payload.password),
         role=DEFAULT_ROLE,
         team=None,
+        # Explicit for the same reason as in create_user: the response below is
+        # built from this object before any re-read.
+        is_active=True,
     )
     db.add(user)
     try:
@@ -170,30 +333,83 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
         await db.rollback()
         raise HTTPException(status_code=400, detail="Username or email already exists")
     await db.refresh(user)
-    return {"message": "User created successfully", "user_id": user.id}
+
+    subject, text_body, html_body = _welcome_email(user)
+    delivery = await send_email(
+        to_email=user.email, subject=subject, text_body=text_body, html_body=html_body
+    )
+    if not delivery.sent:
+        logger.warning(
+            "Welcome email for %s not delivered (%s): %s",
+            user.username, delivery.status, delivery.error,
+        )
+
+    db.add(
+        AuditLog(
+            actor=user.username,
+            actor_role=user.role,
+            action="user.registered",
+            entity_type="user",
+            entity_id=user.id,
+            detail={
+                "username": user.username,
+                "email": user.email,
+                "full_name": user.full_name,
+                "role": user.role,
+                "created_by": "self_signup",
+                "welcome_email": {"status": delivery.status, "error": delivery.error},
+            },
+        )
+    )
+    await _record_login(db, user, request, method="register")
+    return {
+        "message": "User created successfully",
+        "user_id": user.id,
+        "access_token": _issue_token(user),
+        "token_type": "bearer",
+        "user": _public_user(user),
+        # The real outcome, so the UI never claims an email it did not send.
+        "welcome_email": delivery.status,
+    }
 
 
 @router.post("/token")
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
+    captcha_id: Optional[str] = Form(default=None),
+    captcha_answer: Optional[str] = Form(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Exchange username + password for an access token."""
+    """Exchange username + password for an access token.
+
+    The CAPTCHA is verified before the credentials are looked at, and applies
+    to every account whatever its role: the role is read from the database
+    only after this point, so nothing the caller sends can skip it.
+    """
+    await captcha.verify_captcha(db, captcha_id, captcha_answer)
+
     user = await db.scalar(select(User).where(User.username == form_data.username))
 
     if user is None or not user.hashed_password:
         # Hash anyway so a missing user and a wrong password take the same
         # time, denying an attacker a username-enumeration oracle.
         verify_password(form_data.password, _DUMMY_HASH)
+        # No identifier is stored for an unknown username: people type their
+        # password into the username box often enough that this field must
+        # never be persisted verbatim.
+        await _record_failed_login(db, request, status="invalid_credentials", user=user)
         raise _invalid_credentials()
 
     if not verify_password(form_data.password, user.hashed_password):
+        await _record_failed_login(db, request, status="invalid_credentials", user=user)
         raise _invalid_credentials()
 
     if not user.is_active:
+        await _record_failed_login(db, request, status="account_disabled", user=user)
         raise HTTPException(status_code=403, detail="Account is disabled")
 
-    await _record_login(db, user)
+    await _record_login(db, user, request, method="password")
     return {
         "access_token": _issue_token(user),
         "token_type": "bearer",
@@ -282,7 +498,11 @@ async def create_user(
         username=payload.username,
         email=payload.email,
         full_name=payload.full_name,
-        hashed_password=get_password_hash(payload.password),
+        # No password means a Google-only account: the row exists and is
+        # authorised, and the first Google sign-in on this address claims it.
+        hashed_password=(
+            get_password_hash(payload.password) if payload.password else None
+        ),
         role=payload.role,
         team=payload.team,
         # Explicit, not left to the column default: the default is applied by
@@ -304,6 +524,10 @@ async def create_user(
                 "role": user.role,
                 "team": user.team,
                 "created_by": "admin_api",
+                # Which sign-in method this account was provisioned for, so the
+                # trail shows whether the admin handed out a password or
+                # authorised a Google address.
+                "sign_in": "password" if payload.password else "google",
             },
         )
     )
@@ -436,10 +660,26 @@ def _frontend_redirect(path: str, **params: str) -> RedirectResponse:
 
 
 @router.get("/google")
-async def google_login(db: AsyncSession = Depends(get_db)):
-    """Redirect to Google's OAuth consent screen."""
+async def google_login(
+    captcha_id: Optional[str] = None,
+    captcha_answer: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Redirect to Google's OAuth consent screen.
+
+    Google sign-in is a sign-in path like any other, so it requires the same
+    CAPTCHA as POST /auth/token. Verified before a state value is minted, so
+    the OAuth round trip cannot be started without it. This is a full-page
+    navigation, so a failed CAPTCHA redirects back with an error code rather
+    than leaving the user on a JSON error page.
+    """
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=503, detail="Google OAuth is not configured")
+
+    try:
+        await captcha.verify_captcha(db, captcha_id, captcha_answer)
+    except HTTPException:
+        return _frontend_redirect("/auth/callback/", error="captcha_failed")
 
     await db.execute(delete(OAuthState).where(OAuthState.expires_at < _utcnow()))
 
@@ -524,21 +764,71 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     if not google_id:
         return _frontend_redirect("/auth/callback/", error="missing_google_id")
 
-    existing = await db.scalar(select(User).where(User.email == email))
+    # ------------------------------------------------------------------
+    # Authorisation. Google has proven *who* this is; it has not established
+    # that they may use GeoVision AI. That is this application's decision, and
+    # it is made here, on the server, from the email Google verified — never
+    # from anything the browser supplied.
+    #
+    # There is deliberately no account creation in this path. An account exists
+    # only because an administrator created it (POST /auth/users), so "is this
+    # email in the users table" *is* the admin-approval check.
+    # ------------------------------------------------------------------
+    try:
+        existing = await db.scalar(select(User).where(User.email == email))
+    except SQLAlchemyError:
+        # Fail closed. An authorisation check that could not run has not
+        # succeeded, and a database blip must never become an open door.
+        logger.exception("Authorisation lookup failed during Google sign-in")
+        return _frontend_redirect("/auth/callback/", error="authorization_unavailable")
 
-    if existing and not existing.google_id:
-        # A password account already owns this address. Linking it silently
-        # would let anyone controlling the Google address take it over.
-        return _frontend_redirect(
-            "/auth/callback/", error="account_exists_use_password"
+    if existing is None:
+        # Not provisioned. No row is created, no role is assigned, no session
+        # is issued — the attempt leaves no trace in the users table at all.
+        logger.warning("Google sign-in refused for unprovisioned address: %s", email)
+        return _frontend_redirect("/auth/callback/", error="not_authorized")
+
+    if not existing.is_active:
+        # Access granted once and since revoked, or never enabled.
+        logger.warning("Google sign-in refused for disabled account: %s", existing.username)
+        return _frontend_redirect("/auth/callback/", error="access_revoked")
+
+    if existing.google_id and existing.google_id != google_id:
+        # The address is already claimed by a different Google identity.
+        logger.warning(
+            "Google sign-in refused: %s is linked to another Google identity",
+            existing.username,
+        )
+        return _frontend_redirect("/auth/callback/", error="not_authorized")
+
+    if not existing.google_id:
+        if existing.hashed_password is not None:
+            # A password account owns this address. Linking it on the strength
+            # of the Google address alone would let whoever controls that
+            # mailbox take the account over, so this stays refused.
+            return _frontend_redirect(
+                "/auth/callback/", error="account_exists_use_password"
+            )
+        # An administrator provisioned this account with no password, which in
+        # this schema means exactly one thing: it is intended to be signed into
+        # with Google (POST /auth/token refuses a password-less account). First
+        # sign-in claims it by recording the Google subject id, so every later
+        # sign-in is matched on the id rather than on the address.
+        existing.google_id = google_id
+        if not existing.full_name:
+            existing.full_name = userinfo.get("name") or existing.full_name
+        db.add(
+            AuditLog(
+                actor=existing.username,
+                actor_role=existing.role,
+                action="user.google_linked",
+                entity_type="user",
+                entity_id=existing.id,
+                detail={"username": existing.username, "email": existing.email},
+            )
         )
 
-    if existing:
-        user = existing
-    else:
-        user = await _create_google_user(db, google_id, email, userinfo.get("name"))
-        if user is None:
-            return _frontend_redirect("/auth/callback/", error="account_creation_failed")
+    user = existing
 
     await db.execute(delete(ExchangeCode).where(ExchangeCode.expires_at < _utcnow()))
     exchange_code = secrets.token_urlsafe(32)
@@ -554,44 +844,14 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     return _frontend_redirect("/auth/callback/", code=exchange_code)
 
 
-async def _create_google_user(
-    db: AsyncSession, google_id: str, email: str, name: Optional[str]
-) -> Optional[User]:
-    """Create a Google-backed account, retrying on username collision.
-
-    The username is derived from the Google id, so two ids sharing a prefix
-    would collide forever if the first attempt were the only one — the previous
-    implementation told the user to "retry", which regenerated the identical
-    name and failed identically every time.
-    """
-    base = f"google_{google_id[:12]}"
-    for attempt in range(5):
-        username = base if attempt == 0 else f"{base}_{secrets.token_hex(3)}"
-        user = User(
-            username=username,
-            email=email,
-            full_name=name or email.split("@")[0],
-            hashed_password=None,
-            role=DEFAULT_ROLE,
-            team=None,
-            google_id=google_id,
-        )
-        db.add(user)
-        try:
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            # Someone else may have created the account for this google_id or
-            # email in the meantime; prefer that row over a new one.
-            claimed = await db.scalar(select(User).where(User.google_id == google_id))
-            if claimed is not None:
-                return claimed
-            continue
-        await db.refresh(user)
-        return user
-
-    logger.error("Could not allocate a username for google_id prefix %s", base)
-    return None
+# Google sign-in deliberately has no account-creation path.
+#
+# There was one here (_create_google_user): it minted an active account with
+# the default role for any verified Google address, which meant possession of
+# a Google account was sufficient to use the platform. Accounts are now
+# provisioned only by an administrator through POST /auth/users, so the
+# existence of the row is itself the approval. It is removed rather than left
+# unused so it cannot be quietly re-wired into the callback.
 
 
 class ExchangeRequest(BaseModel):
@@ -599,7 +859,9 @@ class ExchangeRequest(BaseModel):
 
 
 @router.post("/google/exchange")
-async def google_exchange(payload: ExchangeRequest, db: AsyncSession = Depends(get_db)):
+async def google_exchange(
+    payload: ExchangeRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
     """One-time exchange of the short-lived callback code for an access token."""
     code_row = await db.get(ExchangeCode, payload.code)
     if code_row is None:
@@ -618,7 +880,7 @@ async def google_exchange(payload: ExchangeRequest, db: AsyncSession = Depends(g
     if user is None or not user.is_active:
         raise HTTPException(status_code=400, detail="Account is unavailable")
 
-    await _record_login(db, user)
+    await _record_login(db, user, request, method="google")
     return {
         "access_token": _issue_token(user),
         "token_type": "bearer",
