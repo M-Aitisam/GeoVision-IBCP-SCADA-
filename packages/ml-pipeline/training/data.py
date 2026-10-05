@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -12,10 +13,15 @@ from preprocess.config import DEFAULT_OUTPUT_DIR, PACKAGE_DIR, TARGET_COLUMN
 from preprocess.sequence import SequenceData
 
 PROCESSED_DIR = DEFAULT_OUTPUT_DIR
-TRAINED_DIR = PACKAGE_DIR / "models" / "trained"
+# ML_RESULTS_SUBDIR=<name> sends a run's models and results to their own
+# folders (models/trained/<name>/, results/<name>/...), so a run on a different
+# dataset never overwrites the committed research results.
+RESULTS_SUBDIR = os.getenv("ML_RESULTS_SUBDIR") or None
+RESULTS_ROOT = PACKAGE_DIR / "results" / RESULTS_SUBDIR if RESULTS_SUBDIR else PACKAGE_DIR / "results"
+TRAINED_DIR = PACKAGE_DIR / "models" / "trained" / (RESULTS_SUBDIR or "")
 # results/after_fix/ holds the reports, figures and best_params_*.json.
 # results/after_fix/runs/ holds each training run's metrics and saved probabilities.
-REPORT_DIR = PACKAGE_DIR / "results" / "after_fix"
+REPORT_DIR = RESULTS_ROOT / "after_fix"
 RESULTS_DIR = REPORT_DIR / "runs"
 SPLITS = ("training", "validation", "test")
 

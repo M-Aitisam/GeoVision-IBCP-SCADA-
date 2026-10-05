@@ -115,3 +115,68 @@ async def dispatch_retrain() -> RetrainDispatchResult:
 
     logger.error("ml retrain dispatch failed: %s", detail)
     raise RetrainControlError(detail)
+
+
+# ---------------------------------------------------------------------------
+# Training run history — read back from the same workflow the dispatch starts.
+# ---------------------------------------------------------------------------
+
+# GitHub's run state → the training states the admin UI shows. A run that is
+# still going is "TRAINING": the workflow does not report finer progress, and
+# none is invented here.
+def training_state(status: Optional[str], conclusion: Optional[str]) -> str:
+    if status in ("queued", "waiting", "requested", "pending"):
+        return "QUEUED"
+    if status == "in_progress":
+        return "TRAINING"
+    if status == "completed":
+        return "COMPLETED" if conclusion == "success" else "FAILED"
+    return "UNKNOWN"
+
+
+async def list_training_runs(limit: int = 15) -> list[dict[str, Any]]:
+    """Recent runs of the ML training workflow, newest first.
+
+    Raises RetrainControlError when GitHub cannot be reached or refuses; the
+    caller reports that rather than an empty (and so misleading) history.
+    """
+    url = (
+        f"{GITHUB_API}/repos/{settings.GITHUB_REPOSITORY}"
+        f"/actions/workflows/{settings.ML_TRAINING_WORKFLOW_FILE}/runs"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=DISPATCH_TIMEOUT_SECONDS) as client:
+            response = await client.get(
+                url,
+                params={"per_page": limit},
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {settings.GITHUB_DISPATCH_TOKEN}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise RetrainControlError(
+            f"could not reach GitHub to read training runs ({type(exc).__name__})"
+        ) from None
+    if response.status_code != 200:
+        raise RetrainControlError(f"GitHub returned {response.status_code} for the training run history")
+
+    runs = []
+    for r in response.json().get("workflow_runs", []):
+        runs.append(
+            {
+                "run_id": r.get("id"),
+                "run_number": r.get("run_number"),
+                "state": training_state(r.get("status"), r.get("conclusion")),
+                "github_status": r.get("status"),
+                "conclusion": r.get("conclusion"),
+                "trigger": r.get("event"),
+                "created_at": r.get("created_at"),
+                "started_at": r.get("run_started_at"),
+                "updated_at": r.get("updated_at"),
+                "commit": (r.get("head_sha") or "")[:7] or None,
+                "url": r.get("html_url"),
+            }
+        )
+    return runs
