@@ -3,10 +3,10 @@
 
 import type { FeatureCollection } from 'geojson'
 import dynamic from 'next/dynamic'
-import { Layers, Map as MapIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { Layers, Map as MapIcon, Waves } from 'lucide-react'
+import { useMemo, useState } from 'react'
 
-import { useRegionGeometry, useRegions } from '@/hooks/useGeovision'
+import { useFloodExtent, useRegionGeometry, useRegions } from '@/hooks/useGeovision'
 import { useGeovisionFilters } from '@/store/geovisionFilters'
 import {
   buildContinuousScale,
@@ -222,8 +222,8 @@ function ConditionLegend({
             {' '}
             <strong>{unknown} region(s) show grey</strong>
             {isAnomalyBased
-              ? ` — fewer than ${scale?.anomaly_thresholds.min_baseline_years} prior years of this season are stored, so there is no basis to judge them yet. Run the historical backfill to populate it.`
-              : ' — no observation in this period.'}
+              ? `: fewer than ${scale?.anomaly_thresholds.min_baseline_years} prior years of this season are stored, so there is no basis to judge them yet. Run the historical backfill to populate it.`
+              : ': no observation in this period.'}
           </>
         )}
       </p>
@@ -246,11 +246,31 @@ function NoDataKey() {
   )
 }
 
+// Module 9.3 flood extent overlay colour: the same blue as the district map.
+const FLOOD_EXTENT_COLOUR = '#1d4ed8'
+const POLYGONAL = new Set(['Polygon', 'MultiPolygon'])
+
 export default function GisMapPanel() {
   const mapLayer = useGeovisionFilters((s) => s.mapLayer)
   const setMapLayer = useGeovisionFilters((s) => s.setMapLayer)
   const colourMode = useGeovisionFilters((s) => s.mapColourMode)
   const setColourMode = useGeovisionFilters((s) => s.setMapColourMode)
+  const province = useGeovisionFilters((s) => s.province)
+  const district = useGeovisionFilters((s) => s.district)
+
+  // Off by default so the thematic map reads as it always has; the toggle is
+  // only enabled once an extent exists.
+  const [showFlood, setShowFlood] = useState(false)
+  const extent = useFloodExtent(province ? { province } : {})
+  const floodGeojson = useMemo<FeatureCollection | null>(() => {
+    const features = ((extent.data?.geojson?.features ?? []) as FeatureCollection['features']).filter(
+      (f) =>
+        POLYGONAL.has((f?.geometry as { type?: string } | null)?.type ?? '') &&
+        (!district || (f.properties as { district?: string } | null)?.district === district)
+    )
+    return features.length ? { type: 'FeatureCollection', features } : null
+  }, [extent.data, district])
+  const floodDates = (extent.data?.regions ?? []).map((r) => r.observation_date).sort()
 
   const geometry = useRegionGeometry()
   const regionsQuery = useRegions()
@@ -319,6 +339,26 @@ export default function GisMapPanel() {
             ))}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setShowFlood((v) => !v)}
+            aria-pressed={showFlood && Boolean(floodGeojson)}
+            disabled={!floodGeojson}
+            title={
+              floodGeojson
+                ? 'Newly inundated area from Sentinel-1 (pre-flood vs during-flood)'
+                : 'No flood extent has been computed for this selection yet'
+            }
+            className={`inline-flex items-center gap-1 rounded border border-line-strong px-2 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-50 ${
+              showFlood && floodGeojson
+                ? 'bg-content text-content-inverse'
+                : 'bg-surface text-content-muted hover:bg-surface-sunken'
+            }`}
+          >
+            <Waves className="h-3.5 w-3.5" aria-hidden="true" />
+            Flood extent
+          </button>
+
           <Layers className="w-3.5 h-3.5 text-content-subtle" aria-hidden="true" />
           <label className="sr-only" htmlFor="gv-map-layer">
             Map layer
@@ -365,9 +405,28 @@ export default function GisMapPanel() {
             regions={regions}
             classification={regionsQuery.data?.classification}
             colourMode={effectiveMode}
+            floodExtent={
+              showFlood && floodGeojson
+                ? { geojson: floodGeojson, colour: FLOOD_EXTENT_COLOUR, key: String(extent.dataUpdatedAt) }
+                : null
+            }
           />
         )}
       </div>
+      {showFlood && floodGeojson && (
+        <p className="flex items-center gap-2 border-b border-line px-4 py-1.5 text-[11px] text-content-muted">
+          <span
+            aria-hidden="true"
+            className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
+            style={{ background: FLOOD_EXTENT_COLOUR }}
+          />
+          Newly inundated area (Sentinel-1 VV below −15 dB, pre-flood vs during-flood),{' '}
+          {floodDates[0] === floodDates[floodDates.length - 1]
+            ? floodDates[0]
+            : `${floodDates[0]} to ${floodDates[floodDates.length - 1]}`}
+          . Permanent water is not drawn.
+        </p>
+      )}
 
       <div className="px-4 py-2.5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">

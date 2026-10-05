@@ -13,6 +13,7 @@ from app.databases.timestampdb.events import (
     HazardEvent,
     HazardHotspot,
     RecoveryMetric,
+    FloodExtent,
     RegionGeometryStats,
 )
 from app.databases.timestampdb.intelligence import (
@@ -34,6 +35,11 @@ from app.databases.timestampdb.models import (
     SatelliteObservation,
     build_observation_key,
 )
+from app.databases.timestampdb.notifications import (
+    AlertNotification,
+    AlertSubscription,
+    DeviceToken,
+)
 from app.databases.timestampdb.repository import (
     DryRunRepository,
     ObservationRecord,
@@ -49,6 +55,7 @@ __all__ = [
     "HazardEvent",
     "HazardHotspot",
     "RecoveryMetric",
+    "FloodExtent",
     "RegionGeometryStats",
     "Alert",
     "AuditLog",
@@ -60,6 +67,9 @@ __all__ = [
     "ModelVersion",
     "PipelineStageRun",
     "Prediction",
+    "AlertNotification",
+    "AlertSubscription",
+    "DeviceToken",
     "IngestionCheckpoint",
     "IngestionLock",
     "IngestionRun",

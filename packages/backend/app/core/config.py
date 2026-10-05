@@ -82,6 +82,121 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # Whether POST /auth/register accepts public self-signup.
+    #
+    # Default False, because access to this platform is granted by an
+    # administrator: a Google account proves identity, not authorisation. With
+    # self-signup open, anyone could create their own active account with a
+    # password and sign in, which would make the admin-provisioning requirement
+    # decorative. Administrators provision accounts through POST /auth/users.
+    #
+    # Set ALLOW_SELF_REGISTRATION=true to restore open signup. Existing accounts
+    # are unaffected either way.
+    ALLOW_SELF_REGISTRATION: bool = False
+
+    # ---------------------------------------------------------------
+    # Module 9.5 — building-level damage assessment
+    # ---------------------------------------------------------------
+    # Earth Engine FeatureCollection of building footprints. The project scope
+    # names Microsoft Global ML Building Footprints; the community catalog
+    # publishes it per country under projects/sat-io/open-datasets/MSBuildings/
+    # <Country>. The exact Pakistan path is NOT confirmed — it is checked
+    # against Earth Engine before every run (`python -m app.ingestion.cli
+    # building-sources` lists what exists), and a missing asset is reported as
+    # "footprints_unavailable", never replaced by invented footprints.
+    BUILDING_FOOTPRINTS_ASSET: str = "projects/sat-io/open-datasets/MSBuildings/Pakistan"
+    BUILDING_FOOTPRINTS_SOURCE: str = "Microsoft Global ML Building Footprints"
+    # Classification cuts on backscatter change (%), from the project scope.
+    BUILDING_DAMAGE_DESTROYED_PCT: float = 50.0
+    BUILDING_DAMAGE_PARTIAL_PCT: float = 25.0
+    # Footprints measured per district run; beyond it the run is "partial".
+    BUILDING_DAMAGE_MAX_BUILDINGS: int = 5000
+
+    # The sign-in / register CAPTCHA is self-hosted (app/core/captcha.py) and
+    # needs no configuration: answers are HMAC'd with SECRET_KEY above.
+
+    # ---------------------------------------------------------------
+    # Section 9.7 — alert notification delivery
+    # ---------------------------------------------------------------
+    #
+    # Every value here is optional, and unset is a supported state: the alert
+    # engine still raises, stores and displays alerts, and the delivery stage
+    # records each unconfigured channel as skipped with the reason. A missing
+    # key must never look like a successful send.
+    #
+    # Email: SendGrid's v3 Mail Send API over httpx, which is already a
+    # dependency. The official SDK would add one for a single POST.
+    SENDGRID_API_KEY: Optional[str] = None
+    # SendGrid rejects a send whose From address is not a verified sender, so
+    # this has no safe default to guess.
+    SENDGRID_FROM_EMAIL: Optional[str] = None
+    SENDGRID_FROM_NAME: str = "GeoVision AI"
+
+    # Push: Firebase Cloud Messaging HTTP v1. Needs the Firebase project id and
+    # a service-account key with the cloudmessaging scope; the access token is
+    # minted with google-auth, already a dependency for Earth Engine.
+    #
+    # The legacy FCM server key is deliberately not supported: Google shut that
+    # endpoint down in 2024, so accepting one would be accepting a credential
+    # that cannot work.
+    FCM_PROJECT_ID: Optional[str] = None
+    # Raw service-account JSON, a path to the .json file, or base64 of either
+    # (CI secret stores mangle embedded newlines). Same three shapes the GEE
+    # loader accepts, for one convention across the project.
+    FCM_CREDENTIALS: Optional[str] = None
+
+    # A failed delivery is retried in place on later cycles up to this many
+    # attempts, then left alone. Without a ceiling, one permanently bad address
+    # is retried every night forever.
+    NOTIFICATION_MAX_ATTEMPTS: int = 3
+    # Alerts older than this are never notified, so a backfill or a long
+    # outage cannot flood recipients with history the moment delivery is
+    # configured.
+    NOTIFICATION_MAX_AGE_DAYS: int = 3
+
+    @field_validator("SENDGRID_FROM_EMAIL")
+    @classmethod
+    def _sender_looks_like_an_address(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        v = v.strip()
+        if "@" not in v or v.startswith("@") or v.endswith("@"):
+            raise ValueError(
+                "SENDGRID_FROM_EMAIL must be a verified sender address, "
+                f"not {v!r}"
+            )
+        return v
+
+    @field_validator("NOTIFICATION_MAX_ATTEMPTS", "NOTIFICATION_MAX_AGE_DAYS")
+    @classmethod
+    def _positive_notification_bounds(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("notification bounds must be at least 1")
+        return v
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.SENDGRID_API_KEY and self.SENDGRID_FROM_EMAIL)
+
+    @property
+    def push_configured(self) -> bool:
+        return bool(self.FCM_PROJECT_ID and self.FCM_CREDENTIALS)
+
+    # Module 9.2 — drought index. See docs/module-9.2-drought-index.md.
+    #
+    # LST anomaly (°C, departure from the district's monthly climatology) that
+    # maps to a scaled score of 100 (min) and 0 (max). ±5 °C spans roughly the
+    # central 90% of stored anomalies (p5 −5.3, p95 +5.0), measured against
+    # the live gv_metric_baselines; see docs/module-9.2-existing-schema.md.
+    DROUGHT_LST_ANOMALY_MIN_C: float = -5.0
+    DROUGHT_LST_ANOMALY_MAX_C: float = 5.0
+    # SPI accumulation window and the minimum number of prior years with a
+    # complete window before a gamma fit is attempted. WMO guidance is 30+
+    # years; the ingestion record starts at GEE_HISTORICAL_START (2016), which
+    # caps the reference at ~10, so 10 is the honest floor for this archive.
+    DROUGHT_SPI_WINDOW_DAYS: int = 30
+    DROUGHT_SPI_MIN_YEARS: int = 10
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -104,6 +219,18 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
+    def _drought_bounds_are_valid(self) -> "Settings":
+        if self.DROUGHT_LST_ANOMALY_MIN_C >= self.DROUGHT_LST_ANOMALY_MAX_C:
+            raise ValueError(
+                "DROUGHT_LST_ANOMALY_MIN_C must be below DROUGHT_LST_ANOMALY_MAX_C"
+            )
+        if self.DROUGHT_SPI_WINDOW_DAYS <= 0 or self.DROUGHT_SPI_MIN_YEARS < 2:
+            raise ValueError(
+                "DROUGHT_SPI_WINDOW_DAYS must be positive and DROUGHT_SPI_MIN_YEARS >= 2"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _secret_key_is_safe(self) -> "Settings":
         is_production = self.ENVIRONMENT.lower() in {"production", "prod"}
         if self.SECRET_KEY == INSECURE_DEFAULT_SECRET or len(self.SECRET_KEY) < 32:
@@ -124,6 +251,21 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",")]
         return [o for o in origins if o]
+
+    @property
+    def cors_origin_regex(self) -> Optional[str]:
+        """CORS_ORIGIN_REGEX, plus any local port outside production.
+
+        `next dev` moves to 3001, 3002, ... when 3000 is taken, and the exact
+        CORS_ORIGINS list then rejects the preflight with a bare 400, which the
+        browser reports as "Cannot reach the API". Production is unaffected.
+        """
+        local = r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+        if self.is_production:
+            return self.CORS_ORIGIN_REGEX
+        if not self.CORS_ORIGIN_REGEX:
+            return local
+        return f"(?:{self.CORS_ORIGIN_REGEX})|(?:{local})"
 
     @property
     def is_production(self) -> bool:

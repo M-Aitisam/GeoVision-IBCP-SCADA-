@@ -74,6 +74,9 @@ async def _run(args: argparse.Namespace) -> int:
     if args.command == "check-config":
         return _check_config()
 
+    if args.command == "drought-inputs" and args.plan:
+        return _print_drought_plan(args)
+
     if args.command == "analytics":
         # Deliberately handled before any Earth Engine work: the analytics
         # cascade reads and writes the database only. Requiring GEE
@@ -110,6 +113,30 @@ async def _run(args: argparse.Namespace) -> int:
             return 0
         if args.command == "backfill-status":
             return await _backfill_status(real_repo)
+        if args.command == "flood-extent":
+            return await _flood_extent(args, session)
+        if args.command == "building-damage":
+            return await _building_damage(args, session)
+        if args.command == "building-sources":
+            from app.services import building_damage as bd
+
+            try:
+                print(json.dumps(bd.sources_report(settings), indent=2))
+            except (GEEAuthError, ValueError) as exc:
+                logger.error("%s", exc)
+                return 2
+            return 0
+        if args.command == "drought-inputs":
+            try:
+                return await _drought_inputs(args, session, real_repo)
+            except (GEEAuthError, ValueError) as exc:
+                # Same rule as below: a malformed credential is reported as a
+                # message, never as a traceback that could echo its value.
+                logger.error("%s", exc)
+                return 2
+            except RuntimeError as exc:
+                logger.error("drought inputs: %s", exc)
+                return 1
         if args.command == "backfill-reset":
             removed = await real_repo.reset_backfill(args.dataset[0] if args.dataset else None)
             print(f"Removed {removed} backfill progress row(s).")
@@ -370,7 +397,150 @@ def build_parser() -> argparse.ArgumentParser:
         help="resume an existing run id, skipping stages that already succeeded",
     )
 
+    drought = sub.add_parser(
+        "drought-inputs",
+        help="fetch only what the Drought Score needs, score each week, prune",
+    )
+    drought.add_argument(
+        "--weeks", type=int, default=4, help="weekly scores to produce (current + trend)"
+    )
+    drought.add_argument(
+        "--until",
+        type=lambda v: __import__("datetime").date.fromisoformat(v),
+        help="latest date to consider (default: today, UTC)",
+    )
+    drought.add_argument(
+        "--keep-reference",
+        action="store_true",
+        help="keep the past-year rainfall windows instead of pruning them",
+    )
+    drought.add_argument("--dry-run", action="store_true", help="fetch nothing, write nothing")
+    drought.add_argument(
+        "--plan",
+        action="store_true",
+        help="print the windows and size estimate for --until, offline (no GEE, no DB)",
+    )
+
+    flood = sub.add_parser(
+        "flood-extent",
+        help="Sentinel-1 pre-flood vs during-flood change detection (Module 9.3)",
+    )
+    flood.add_argument(
+        "--date",
+        type=lambda v: __import__("datetime").date.fromisoformat(v),
+        help="end of the event window (default: latest flood cycle, or today with --region)",
+    )
+    flood.add_argument("--window-days", type=int, default=12, help="event window length")
+    flood.add_argument("--pre-days", type=int, default=30, help="pre-flood reference length")
+    flood.add_argument(
+        "--region", action="append", help="district region_id to assess (repeatable)"
+    )
+
+    damage = sub.add_parser(
+        "building-damage",
+        help="building-level damage from pre/post-flood Sentinel-1 (Module 9.5)",
+    )
+    damage.add_argument("--region", action="append", help="district region_id (repeatable)")
+    damage.add_argument("--event", help="flood event id: assess every district it has an extent for")
+    damage.add_argument(
+        "--extent-date",
+        type=lambda v: __import__("datetime").date.fromisoformat(v),
+        help="use the flood extent observed on this date (default: latest)",
+    )
+    sub.add_parser(
+        "building-sources",
+        help="list building footprint assets for Pakistan that exist in Earth Engine",
+    )
+
     return parser
+
+
+async def _building_damage(args: argparse.Namespace, session) -> int:
+    from sqlalchemy import select
+
+    from app.databases.timestampdb.events import FloodExtent
+    from app.services import building_damage as bd
+
+    regions = list(args.region or [])
+    if args.event and not regions:
+        regions = list((await session.execute(
+            select(FloodExtent.region_id).where(FloodExtent.event_id == args.event).distinct()
+        )).scalars().all())
+    if not regions:
+        logger.error("building damage: pass --region, or --event with flood extents")
+        return 1
+    worst = 0
+    for rid in regions:
+        row = await bd.run_assessment(
+            session, region_id=rid, event_id=args.event, extent_date=args.extent_date,
+            requested_by="cli",
+        )
+        print(json.dumps({
+            "region_id": rid, "assessment_id": row.id, "status": row.status,
+            "detail": row.status_detail, "buildings": row.buildings_stored,
+            "destroyed": row.destroyed, "partial": row.partial, "safe": row.safe,
+            "insufficient": row.insufficient, "damage_density_pct": row.damage_density_pct,
+        }, default=str))
+        if row.status == bd.STATUS_FAILED:
+            worst = 2
+    return worst
+
+
+async def _flood_extent(args: argparse.Namespace, session) -> int:
+    from app.services import flood_extent as fx
+
+    try:
+        result = await fx.detect_for_date(
+            session,
+            reference_date=args.date,
+            window_days=args.window_days,
+            pre_window_days=args.pre_days,
+            region_ids=args.region,
+        )
+    except (fx.NoTargets, fx.UnknownRegions) as exc:
+        logger.error("flood extent: %s", exc)
+        return 1
+    except fx.ExtentUnavailable as exc:
+        logger.error("flood extent: Earth Engine unavailable: %s", exc)
+        return 2
+    print(json.dumps(result, indent=2, default=str))
+    return 0
+
+
+def _print_drought_plan(args: argparse.Namespace) -> int:
+    from app.services.features.drought_inputs import plan_inputs
+
+    until = args.until or date.today()
+    plan = plan_inputs(until, args.weeks, history_start=ingestion_settings.GEE_HISTORICAL_START)
+    print(f"Score dates: {', '.join(d.isoformat() for d in plan.score_dates)}")
+    for dataset, windows in plan.windows().items():
+        for w in windows:
+            print(f"  {dataset:<8} {w.start} .. {w.end - timedelta(days=1)}  ({w.days} days)")
+    print(json.dumps(plan.estimate(), indent=2))
+    print("Note: the live run scores up to the newest week every source has published,")
+    print("which can be earlier than --until.")
+    return 0
+
+
+async def _drought_inputs(args: argparse.Namespace, session, repo) -> int:
+    from app.services.features.drought_inputs import refresh_drought_inputs
+
+    until = args.until or date.today()
+    store = DryRunRepository(repo) if args.dry_run else repo
+    settings = ingestion_settings.model_copy(update={"GEE_TARGET_END": until})
+    pipeline = IngestionPipeline(store=store, settings=settings)
+    summary = await refresh_drought_inputs(
+        pipeline,
+        store,
+        session,
+        weeks=args.weeks,
+        until=until,
+        prune=not args.keep_reference,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(summary, indent=2, default=str))
+    scored = sum(s["scored"] for s in summary["scores"])
+    return 0 if (args.dry_run or scored) else 1
 
 
 async def _run_and_dispose(args: argparse.Namespace) -> int:

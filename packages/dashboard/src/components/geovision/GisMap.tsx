@@ -10,7 +10,9 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, PathOptions, LeafletMouseEvent } from 'leaflet'
 import { useEffect, useMemo, useRef } from 'react'
-import { GeoJSON, MapContainer, TileLayer, useMap } from 'react-leaflet'
+import { GeoJSON, MapContainer, Pane, useMap } from 'react-leaflet'
+
+import Basemap from '@/components/map/Basemap'
 
 import type { RegionsResponse, RegionSummary } from '@/services/api/geovisionApi'
 import { useGeovisionFilters, type MapLayer } from '@/store/geovisionFilters'
@@ -115,11 +117,14 @@ export default function GisMap({
   regions,
   classification,
   colourMode,
+  floodExtent,
 }: {
   geojson: FeatureCollection
   regions: RegionSummary[]
   classification: RegionsResponse['classification'] | undefined
   colourMode: 'condition' | 'value'
+  /** Module 9.3 new-inundation polygons, drawn above the thematic layer. */
+  floodExtent?: { geojson: FeatureCollection; colour: string; key: string } | null
 }) {
   const mapLayer = useGeovisionFilters((s) => s.mapLayer)
   const selectedRegionId = useGeovisionFilters((s) => s.selectedRegionId)
@@ -297,19 +302,30 @@ export default function GisMap({
       style={{ height: '100%', width: '100%', background: 'transparent' }}
       className="z-0"
     >
-      <TileLayer
-        // CARTO Positron: a muted basemap, so the thematic fill carries the
-        // information rather than competing with road and label colour.
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        maxZoom={19}
-      />
+      <Basemap />
       <GeoJSON
         key={layerKey}
         data={safeGeojson}
         style={style}
         onEachFeature={onEachFeature}
       />
+      {floodExtent && floodExtent.geojson.features.length > 0 && (
+        // Own pane: the region layer remounts on every filter change and
+        // would otherwise be re-added on top of the extent.
+        <Pane name="map-overlay" style={{ zIndex: 450 }}>
+          <GeoJSON
+            key={`flood:${floodExtent.key}:${floodExtent.geojson.features.length}`}
+            data={floodExtent.geojson}
+            interactive={false}
+            style={() => ({
+              color: floodExtent.colour,
+              weight: 1,
+              fillColor: floodExtent.colour,
+              fillOpacity: 0.55,
+            })}
+          />
+        </Pane>
+      )}
       <SelectionFocus geojson={safeGeojson} selectedRegionId={selectedRegionId} />
     </MapContainer>
   )

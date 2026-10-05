@@ -31,10 +31,11 @@ export default function Metric({
     missing
       ? NO_VALUE
       : typeof value === 'number'
-        ? // Four significant-ish digits: indices sit in 0-1, counts in the
-          // thousands, and both must stay readable in the same grid.
-          Math.abs(value) >= 100
-          ? value.toFixed(0)
+        ? // Integers are counts: grouped, never "6.00". Fractions keep four
+          // significant-ish digits, since indices sit in 0-1 and must stay
+          // readable in the same grid as counts in the thousands.
+          Number.isInteger(value) || Math.abs(value) >= 100
+          ? Math.round(value).toLocaleString('en-US')
           : value.toFixed(2)
         : value
 

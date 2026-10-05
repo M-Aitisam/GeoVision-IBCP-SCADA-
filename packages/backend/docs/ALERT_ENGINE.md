@@ -1,7 +1,9 @@
 # Alert engine
 
-`app/intelligence/alerts.py` (rules) and
-`app/api/v1/endpoints/field_reports.py` (lifecycle transitions).
+`app/intelligence/alerts.py` (rules),
+`app/api/v1/endpoints/field_reports.py` (lifecycle transitions),
+`app/services/ml/forecast.py` (ML-predicted escalation) and
+`app/services/notifications/` (delivery).
 
 ## The hard problem
 
@@ -34,6 +36,89 @@ hazard bands cannot silently shift what severity a district alerts at.
 | EXTREME / CRITICAL | CRITICAL |
 | NORMAL | *(no alert; closes an open one)* |
 
+**Flood has its own table.** `intelligence/flood.py` grades NONE < MINOR <
+MODERATE < MAJOR < SEVERE, and two of those bands do not exist in the scale
+above. While they shared one table, MINOR and MAJOR were unmapped — and an
+unmapped level reads as "below the alerting floor", so a **MAJOR flood raised no
+alert at all** and closed any open one as "returned to normal".
+
+| Flood level | Alert severity |
+|---|---|
+| MINOR | WATCH |
+| MODERATE | ADVISORY |
+| MAJOR | WARNING |
+| SEVERE | CRITICAL |
+| NONE | *(no alert; closes an open one)* |
+
+Separate tables rather than merged entries, because the two vocabularies disagree
+about SEVERE: it is the worst flood band there is, but only the second-worst
+drought band. Merging would have to pick one and would silently change every
+drought, heat and crop alert.
+
+## Predicted escalation
+
+`services/ml/forecast.py` runs the existing drought model over every district
+the model was trained on and asks the rule in `alerts.evaluate_forecast`. It
+consumes the prediction only — no retraining, no re-weighting, no second model.
+
+An alert is raised only when the forecast is an **escalation over the present
+state**: predicting SEVERE for a district already SEVERE confirms the existing
+alert rather than adding information, and a second alert saying the same thing is
+the noise the rest of this module exists to prevent.
+
+Two gates are stricter than for current-state alerts, because the cost of being
+wrong differs:
+
+| Gate | Value | Why |
+|---|---|---|
+| confidence floor | 0.55 | a model's own class probability, not data coverage; a near coin-flip is not a warning |
+| severity floor | ADVISORY | a predicted NORMAL→WATCH step is inside the model's error bars |
+| persistence | 1 cycle | lead time is the whole value of a forecast; a confirmation cycle spends a day of it |
+
+Forecast alerts carry the hazard key `drought_forecast`, **not** `drought`. A
+district can be MODERATE now and predicted SEVERE in two weeks, and an operator
+needs both at once; one shared dedupe key would have each overwrite the other
+every cycle.
+
+With no trained model artifact the stage reports `partial` with the reason, as
+`/ml/model/info` does. It is not a failure — most deployments have never trained
+one.
+
+## Delivery
+
+The engine decides *what* is an alert; `services/notifications/` decides *who is
+told*. Email goes through SendGrid's v3 API and push through FCM HTTP v1, both as
+plain `httpx` calls — no vendor SDK, because each would add a dependency for one
+POST on a serverless deployment where cold-start size is the cost that matters.
+
+**A second layer of deduplication is necessary.** `dedupe_key` stops an ongoing
+hazard becoming a new alert every night, but the row is still *touched* every
+night. Delivering on every touch would mail an operator ninety times about one
+drought — the same failure, reintroduced one layer down. Delivery identity is
+therefore `(alert, severity band, channel, recipient)`, held by a unique
+constraint on `gv_alert_notifications`: an ongoing WARNING is delivered once, and
+an escalation to CRITICAL is delivered again because the band changed.
+
+**Subscriptions are opt-in.** A user with no `gv_alert_subscriptions` row
+receives nothing. Mailing every account the moment a district crosses WATCH is
+how a sender ends up filtered, and then the alerts that matter are the ones
+nobody sees.
+
+**Unconfigured is a reported state, never a silent success.** With no SendGrid
+key the delivery is recorded as `skipped` with the missing variable named, the
+stage reports `partial`, and the subscription panel says so beside the checkbox.
+Nothing can make an undelivered alert look delivered.
+
+**A failed channel never destroys the alert.** Network and API errors are caught
+per recipient and stored on the ledger row; the alert itself is already committed
+by an earlier stage. Failures are retried in place up to
+`NOTIFICATION_MAX_ATTEMPTS`, and an FCM `UNREGISTERED` token is retired rather
+than retried nightly forever.
+
+There is no Firestore. Alerts and their history live in `gv_alerts` and
+`gv_alert_history`, which already existed; adding a second alert store would give
+two records that can disagree.
+
 ## Lifecycle
 
 ```
@@ -52,6 +137,13 @@ Every transition writes to **both** `gv_alert_history` (the alert's biography,
 rendered in the UI) and `gv_audit_logs` (the security record). Keeping them
 apart means the audit log stays a security artifact rather than a UI data
 source.
+
+Automated moves are recorded too — a raise, an escalation and a self-resolve each
+write a history row with `actor: "system"`. Previously only operator transitions
+did, so an alert's biography opened at whatever state a human first found it in,
+and one that raised and resolved itself left no trace of either event. A refresh
+at an unchanged severity is deliberately **not** recorded: a three-month drought
+would add ninety identical rows and bury the transitions that matter.
 
 ## Alerts explain themselves
 

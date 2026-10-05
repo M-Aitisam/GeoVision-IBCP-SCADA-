@@ -368,7 +368,196 @@ class RegionGeometryStats(Base):
     # rather than a spatial join the database cannot do without PostGIS.
     neighbours: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
+    # Built-up surface, for Module 5. A static property of the district like
+    # its area, not an observation: GHSL publishes it at five-year epochs, so
+    # storing it per cycle in the observation store would be repeating a
+    # constant a thousand times. Null until the built-up sync has been run.
+    built_up_fraction: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    built_up_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    built_up_source: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    built_up_epoch: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
     source: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class FloodExtent(Base):
+    """Module 3 — the vectorised footprint of detected flood water.
+
+    Separate from `gv_hazard_scores`, which holds the flood *severity* for a
+    district, because this holds a different kind of thing: a polygon of where
+    the water actually is. A score answers "how bad"; this answers "where", and
+    a choropleth over district boundaries cannot.
+
+    The geometry is GeoJSON in JSONB, matching how every other boundary in this
+    project is stored — Postgres here has no PostGIS, so there is no geometry
+    type to use and no spatial index to build. Queries are by region and date,
+    which the unique constraint below indexes.
+
+    Polygons are vectorised and simplified inside Earth Engine before they are
+    stored, so what lands here is already bounded in size; nothing downstream
+    simplifies a raw mask in the browser.
+    """
+
+    __tablename__ = "gv_flood_extent"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    region_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The SAR acquisition the extent was detected in, not the cycle date.
+    observation_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    #: FeatureCollection of the water polygons within this district.
+    geometry: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    #: Area the polygons cover, computed server-side at vectorisation time.
+    water_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: Area above the district's seasonal baseline — the actual flood signal.
+    new_water_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    polygon_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    severity: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    #: Vertex tolerance in metres, so a consumer knows the geometry's precision.
+    simplify_metres: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: dB cut used for the open-water mask, carried for provenance.
+    threshold_db: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    max_slope_degrees: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    source: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    calculation_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    # ---- Module 9.3: pixel-level pre-flood vs during-flood change (fx2) ----
+    # From fx2 on, `geometry` is the NEWLY inundated area only (water during
+    # the event that was dry in the pre-flood reference), so permanent rivers
+    # and reservoirs are not drawn as flood. `water_area_km2` stays "all water
+    # during the event"; the split is below.
+    #: 'ok' | 'no_pre_reference' | 'no_during_scenes'. Anything but 'ok' has
+    #: no geometry: a missing reference is never treated as "all water is new".
+    status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    #: Windows the two composites were built from (end inclusive).
+    window_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_window_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_window_end: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_scene_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    during_scene_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    #: Water in the pre-flood reference: rivers, reservoirs, permanent wetland.
+    permanent_water_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: Water during the event that was dry before it — the flood extent.
+    inundation_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: SRTM low-lying ground in the district, and how much of the new
+    #: inundation falls on it. Supporting context only, never flood evidence.
+    low_lying_area_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    inundation_low_lying_km2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: The flood event this extent belongs to, when the event engine has one.
+    #: A soft link (no FK): an extent is still evidence if the event is purged.
+    event_id: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+
+    __table_args__ = (
+        # The upsert key. Re-running a cycle replaces an extent rather than
+        # appending a second polygon set for the same acquisition.
+        UniqueConstraint(
+            "region_id", "observation_date", name="uq_flood_extent_region_date"
+        ),
+        # "the most recent extents", which is what the map asks for.
+        Index("ix_flood_extent_recent", "observation_date"),
+    )
+
+
+class DamageAssessment(Base):
+    """Module 9.5 — one building-level damage run over one district's flood area.
+
+    Holds everything common to the run (windows, scene counts, footprint
+    source, status) once, and the count-based aggregates, so the building
+    rows stay small. `status` is never 'ok' unless buildings were classified;
+    every failure mode has its own value and a human-readable detail.
+    """
+
+    __tablename__ = "gv_damage_assessments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    region_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    province: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    district: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    #: Flood event (Module 9.3/events) and extent the analysis area came from.
+    event_id: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+    flood_extent_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    #: ok | partial | insufficient_sar | no_flood_extent | footprints_unavailable | no_buildings | failed
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    status_detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    pre_window_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_window_end: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    post_window_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    post_window_end: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    pre_scene_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    post_scene_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    footprint_source: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    #: Footprints inside the analysis area, and how many were stored (capped).
+    buildings_in_area: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    buildings_stored: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    invalid_geometries: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    destroyed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    partial: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    safe: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    insufficient: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    damage_density_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    damage_index: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    destroyed_share_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    partial_share_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: No authoritative population source is ingested; kept null with a reason.
+    affected_population: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    population_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    parameters: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    calculation_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    requested_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_damage_assessment_region", "region_id", "started_at"),
+        Index("ix_damage_assessment_event", "event_id"),
+    )
+
+
+class BuildingDamage(Base):
+    """Module 9.5 — one footprint's verdict in one assessment.
+
+    Compact on purpose (the database is size-limited): windows, source and
+    district metadata live on the assessment row; geometry is the simplified
+    footprint, not imagery.
+    """
+
+    __tablename__ = "gv_building_damage"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    assessment_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("gv_damage_assessments.id", ondelete="CASCADE"), nullable=False
+    )
+    #: Stable id derived from the footprint's centroid and source.
+    building_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    region_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: Null: the project has no tehsil boundaries (see module doc).
+    tehsil: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    area_m2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    geometry: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    pixel_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    pre_vv_db: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    post_vv_db: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    post_water_fraction: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    change_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    #: DESTROYED | PARTIAL | SAFE | INSUFFICIENT_DATA
+    classification: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("assessment_id", "building_id", name="uq_building_damage_identity"),
+        Index("ix_building_damage_class", "assessment_id", "classification"),
     )
