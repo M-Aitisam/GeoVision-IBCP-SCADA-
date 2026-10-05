@@ -18,6 +18,7 @@
 // them as regression quality would overstate what they mean.
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import Metric from '@/components/ui/Metric'
 import SeverityBadge from '@/components/ui/SeverityBadge'
@@ -35,7 +36,7 @@ function ModelPerformance() {
 
   return (
     <AppShell title="Model performance">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         {model.isLoading ? (
@@ -130,7 +131,7 @@ function ModelPerformance() {
                     <code className="mx-1 rounded bg-surface px-1 py-0.5 text-micro">
                       packages/ml-pipeline/scripts/train_xgboost.py
                     </code>
-                    and retraining — they are deliberately absent rather than estimated here.
+                    and retraining. They are deliberately absent rather than estimated here.
                   </p>
                 )}
                 {!m.registered_in_db && (
@@ -230,7 +231,7 @@ function ModelPerformance() {
             </div>
           </>
         )}
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

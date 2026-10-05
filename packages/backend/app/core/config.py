@@ -89,6 +89,39 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # Whether POST /auth/register accepts public self-signup.
+    #
+    # Default False, because access to this platform is granted by an
+    # administrator: a Google account proves identity, not authorisation. With
+    # self-signup open, anyone could create their own active account with a
+    # password and sign in, which would make the admin-provisioning requirement
+    # decorative. Administrators provision accounts through POST /auth/users.
+    #
+    # Set ALLOW_SELF_REGISTRATION=true to restore open signup. Existing accounts
+    # are unaffected either way.
+    ALLOW_SELF_REGISTRATION: bool = False
+
+    # ---------------------------------------------------------------
+    # Module 9.5 — building-level damage assessment
+    # ---------------------------------------------------------------
+    # Earth Engine FeatureCollection of building footprints. The project scope
+    # names Microsoft Global ML Building Footprints; the community catalog
+    # publishes it per country under projects/sat-io/open-datasets/MSBuildings/
+    # <Country>. The exact Pakistan path is NOT confirmed — it is checked
+    # against Earth Engine before every run (`python -m app.ingestion.cli
+    # building-sources` lists what exists), and a missing asset is reported as
+    # "footprints_unavailable", never replaced by invented footprints.
+    BUILDING_FOOTPRINTS_ASSET: str = "projects/sat-io/open-datasets/MSBuildings/Pakistan"
+    BUILDING_FOOTPRINTS_SOURCE: str = "Microsoft Global ML Building Footprints"
+    # Classification cuts on backscatter change (%), from the project scope.
+    BUILDING_DAMAGE_DESTROYED_PCT: float = 50.0
+    BUILDING_DAMAGE_PARTIAL_PCT: float = 25.0
+    # Footprints measured per district run; beyond it the run is "partial".
+    BUILDING_DAMAGE_MAX_BUILDINGS: int = 5000
+
+    # The sign-in / register CAPTCHA is self-hosted (app/core/captcha.py) and
+    # needs no configuration: answers are HMAC'd with SECRET_KEY above.
+
     # ---------------------------------------------------------------
     # Section 9.7 — alert notification delivery
     # ---------------------------------------------------------------
@@ -225,6 +258,21 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",")]
         return [o for o in origins if o]
+
+    @property
+    def cors_origin_regex(self) -> Optional[str]:
+        """CORS_ORIGIN_REGEX, plus any local port outside production.
+
+        `next dev` moves to 3001, 3002, ... when 3000 is taken, and the exact
+        CORS_ORIGINS list then rejects the preflight with a bare 400, which the
+        browser reports as "Cannot reach the API". Production is unaffected.
+        """
+        local = r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+        if self.is_production:
+            return self.CORS_ORIGIN_REGEX
+        if not self.CORS_ORIGIN_REGEX:
+            return local
+        return f"(?:{self.CORS_ORIGIN_REGEX})|(?:{local})"
 
     @property
     def is_production(self) -> bool:

@@ -32,6 +32,15 @@ from typing import Any, Optional
 
 FLOOD_VERSION = "fl1"
 
+def _registry_threshold() -> float:
+    from app.ingestion.registry import DATASETS
+
+    for spec in DATASETS["sentinel1"].derived:
+        if spec.expression == "water_mask" and spec.threshold is not None:
+            return spec.threshold
+    raise RuntimeError("sentinel1 water_mask spec has no threshold")
+
+
 # --- severity levels ------------------------------------------------------
 NONE = "NONE"
 MINOR = "MINOR"
@@ -51,7 +60,9 @@ class FloodParameters:
 
     # The VV cut used at ingestion time, carried here for provenance only —
     # changing it requires re-ingesting, so it is not tunable at scoring time.
-    water_threshold_db: float = -15.0
+    # Read from the registry's sentinel1 water_mask spec, the single place the
+    # documented -15 dB is defined, so the two can never disagree.
+    water_threshold_db: float = field(default_factory=lambda: _registry_threshold())
 
     # Minimum increase in water fraction over baseline that counts as flooding
     # at all. Below this the change is within the noise of speckle, incidence

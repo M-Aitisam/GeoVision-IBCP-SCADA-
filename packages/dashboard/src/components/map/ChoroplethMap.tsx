@@ -18,7 +18,7 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, LatLng, LeafletMouseEvent, PathOptions } from 'leaflet'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { GeoJSON, MapContainer, Popup, useMap } from 'react-leaflet'
+import { GeoJSON, MapContainer, Pane, Popup, useMap } from 'react-leaflet'
 
 import Basemap from '@/components/map/Basemap'
 
@@ -117,6 +117,38 @@ export interface ChoroplethMapProps {
   /** Regions outside the active filter recede instead of vanishing. */
   dimmed?: (regionId: string) => boolean
   ariaLabel: string
+  /** Extra geometry drawn above the districts (flood extent, building
+   *  damage). Not interactive unless `onFeatureClick` is given, so by default
+   *  clicks still reach the district underneath. */
+  overlay?: MapOverlay | null
+}
+
+export interface MapOverlay {
+  geojson: FeatureCollection
+  key: string
+  /** Uniform colour, or per-feature styling via `styleFor`. */
+  colour?: string
+  styleFor?: (props: Record<string, unknown>) => PathOptions
+  onFeatureClick?: (props: Record<string, unknown>) => void
+  /** Zoom to the overlay whenever its key changes. Building footprints are
+   *  sub-pixel at country zoom, so they cannot be seen or clicked there. */
+  fitToOverlay?: { maxZoom: number }
+}
+
+function FitOverlay({ geojson, fitKey, maxZoom }: { geojson: FeatureCollection; fitKey: string; maxZoom: number }) {
+  const map = useMap()
+  const last = useRef<string | null>(null)
+  useEffect(() => {
+    if (!geojson.features.length || last.current === fitKey) return
+    void import('leaflet').then((L) => {
+      const bounds = L.geoJSON(geojson).getBounds()
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [40, 40], maxZoom })
+        last.current = fitKey
+      }
+    })
+  }, [geojson, fitKey, maxZoom, map])
+  return null
 }
 
 export default function ChoroplethMap({
@@ -130,8 +162,13 @@ export default function ChoroplethMap({
   styleKey,
   dimmed,
   ariaLabel,
+  overlay,
 }: ChoroplethMapProps) {
   const safe = useMemo(() => renderableFeatures(geojson), [geojson])
+  const safeOverlay = useMemo(
+    () => (overlay ? renderableFeatures(overlay.geojson) : null),
+    [overlay]
+  )
 
   function style(feature?: Feature<Geometry, Record<string, unknown>>): PathOptions {
     const id = String(feature?.properties?.region_id ?? '')
@@ -178,7 +215,39 @@ export default function ChoroplethMap({
           style={style}
           onEachFeature={onEachFeature}
         />
+        {overlay && safeOverlay && safeOverlay.features.length > 0 && (
+          // Own pane above the districts: the district layer remounts on every
+          // selection change, which would otherwise re-add it on top.
+          <Pane name="map-overlay" style={{ zIndex: 450 }}>
+            <GeoJSON
+              key={`overlay:${overlay.key}:${safeOverlay.features.length}`}
+              data={safeOverlay}
+              interactive={Boolean(overlay.onFeatureClick)}
+              style={(feature) =>
+                overlay.styleFor
+                  ? overlay.styleFor((feature?.properties ?? {}) as Record<string, unknown>)
+                  : {
+                      color: overlay.colour,
+                      weight: 1,
+                      fillColor: overlay.colour,
+                      fillOpacity: 0.55,
+                    }
+              }
+              onEachFeature={(feature, layer) => {
+                if (!overlay.onFeatureClick) return
+                layer.on('click', (e: LeafletMouseEvent) => {
+                  // A building click must not also select the district below.
+                  e.originalEvent?.stopPropagation?.()
+                  overlay.onFeatureClick?.((feature.properties ?? {}) as Record<string, unknown>)
+                })
+              }}
+            />
+          </Pane>
+        )}
         <FitCountry geojson={safe} />
+        {overlay?.fitToOverlay && safeOverlay && safeOverlay.features.length > 0 && (
+          <FitOverlay geojson={safeOverlay} fitKey={overlay.key} maxZoom={overlay.fitToOverlay.maxZoom} />
+        )}
         <FocusRegion geojson={safe} regionId={selectedId} />
         {popup && (
           <Popup position={popup.at} eventHandlers={{ remove: () => onPopupClose?.() }}>
