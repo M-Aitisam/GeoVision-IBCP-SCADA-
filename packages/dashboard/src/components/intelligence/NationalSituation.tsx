@@ -84,7 +84,16 @@ export default function NationalSituation() {
     [tierQuery.data, province]
   )
   const levels = [...levelsFor(tierHazard)].reverse()
-  const tierCounts = levels.map((level) => ({ level, count: tierRows.filter((r) => r.level === level).length }))
+  // Score bands come from the backend's classification block (multi-hazard
+  // carries one); a level without a served band simply shows no range.
+  const bands = tierQuery.data?.classification?.bands ?? []
+  const sortedTier = [...tierRows].sort((a, b) => (b.score as number) - (a.score as number))
+  const top = sortedTier[0]
+  const tierCounts = levels.map((level) => {
+    const inLevel = sortedTier.filter((r) => r.level === level)
+    const band = bands.find((b) => b.level.toUpperCase() === level)
+    return { level, count: inLevel.length, districts: inLevel.slice(0, 3), band }
+  })
   const priority = [...tierRows].sort((a, b) => (b.score as number) - (a.score as number)).slice(0, 8)
 
   const openEvents = inScope(events.data?.events ?? [])
@@ -200,7 +209,7 @@ export default function NationalSituation() {
                 </p>
               )}
               <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-                {tierCounts.map(({ level, count }) => (
+                {tierCounts.map(({ level, count, districts, band }) => (
                   <li key={level}>
                     <Link
                       href={links.risk(null, tierHazard)}
@@ -211,7 +220,32 @@ export default function NationalSituation() {
                         {severityLabel(level)}
                       </span>
                       <span className="gv-numeric block text-xl font-semibold text-content">{count}</span>
-                      <span className="text-micro text-content-subtle">district{count === 1 ? '' : 's'}</span>
+                      <span className="text-micro text-content-subtle">
+                        district{count === 1 ? '' : 's'}
+                        {band ? ` · score ${band.min_score}–${band.max_score}` : ''}
+                      </span>
+                      {count > 0 ? (
+                        <span className="mt-1.5 block space-y-0.5">
+                          {districts.map((r) => (
+                            <span key={r.region_id} className="flex justify-between gap-2 text-micro">
+                              <span className="truncate text-content-muted">{r.district ?? r.name ?? r.region_id}</span>
+                              <span className="gv-numeric text-content">{(r.score as number).toFixed(1)}</span>
+                            </span>
+                          ))}
+                          {count > districts.length && (
+                            <span className="block text-micro text-content-subtle">+{count - districts.length} more</span>
+                          )}
+                        </span>
+                      ) : band && top && (top.score as number) < band.min_score ? (
+                        // An empty band says how close the nearest district is,
+                        // from the same scores — never a placeholder district.
+                        <span className="mt-1.5 block text-micro text-content-subtle">
+                          No district reached {band.min_score}. Highest:{' '}
+                          <span className="text-content-muted">{top.district ?? top.name ?? top.region_id}</span>{' '}
+                          <span className="gv-numeric text-content">{(top.score as number).toFixed(1)}</span> (
+                          {(band.min_score - (top.score as number)).toFixed(1)} below)
+                        </span>
+                      ) : null}
                     </Link>
                   </li>
                 ))}

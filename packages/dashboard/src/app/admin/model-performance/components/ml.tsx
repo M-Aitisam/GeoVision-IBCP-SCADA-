@@ -3,13 +3,14 @@
 
 // Shared pieces of the ML Intelligence pages.
 //
-// Two models exist and are never conflated:
-//   * the DEPLOYED forecast model — CatBoost, serving /ml/predict* — whose
-//     metrics come from its artifact's model card and the pipeline report;
-//   * the SPECIFICATION model — XGBoost (200 / 6 / 0.05, 5-fold stratified),
-//     scripts/train_xgboost.py — which has no trained artifact yet.
-// Target benchmarks are labelled TARGET everywhere and compared only against a
-// measured value of the same metric.
+// Three models are shown side by side, never conflated:
+//   * the DEPLOYED CatBoost (trained on 2016–2022 history), which serves the
+//     API's 14-day forecasts;
+//   * the two CANDIDATES from the latest training run — XGBoost with the
+//     specification parameters (200 / 6 / 0.05) and CatBoost — trained on a
+//     chronological 75 / 10 / 15 split of the stored 2024–2026 observations.
+// Every comparison uses the same held-out test rows. Target benchmarks are
+// labelled TARGET and compared only with measured values.
 import { ChevronDown, Info } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -24,8 +25,9 @@ import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useAuth } from '@/context/AuthContext'
 import { useMlOverview } from '@/hooks/useMlAdmin'
 import { cn } from '@/lib/cn'
-import { formatDateTime } from '@/lib/dateRange'
-import type { MlOverview, ModelStatus } from '@/services/api/mlAdminApi'
+import { formatDateTime, formatDay } from '@/lib/dateRange'
+import { bestOnTest, splitPercents, type ModelKey, type ModelView } from '@/lib/mlModels'
+import type { ClassMetrics, MlOverview, ModelStatus } from '@/services/api/mlAdminApi'
 import { apiErrorMessage } from '@/utils/axios'
 import AdminNav from '../../components/AdminNav'
 
@@ -51,6 +53,7 @@ export function Value({ v, fallback = NA }: { v: ReactNode | null | undefined; f
 const STATUS_STYLE: Record<string, { label: string; dot: string }> = {
   TRAINED: { label: 'Trained', dot: 'bg-sev-ok' },
   ACTIVE: { label: 'Active', dot: 'bg-sev-ok' },
+  CANDIDATE: { label: 'Candidate', dot: 'bg-brand' },
   COMPLETED: { label: 'Completed', dot: 'bg-sev-ok' },
   TRAINING: { label: 'Training', dot: 'bg-brand' },
   QUEUED: { label: 'Queued', dot: 'bg-brand' },
@@ -174,115 +177,79 @@ function StatusCell({ label, children, hint }: { label: string; children: ReactN
   )
 }
 
-/** Phase 17 — the summary strip at the top of every ML page. */
-export function ModelStatusCard({ o }: { o: MlOverview }) {
+/** The summary strip: what serves forecasts, how well, and on what data. */
+export function ModelStatusCard({ o, views }: { o: MlOverview; views: ModelView[] }) {
   const d = o.deployed
-  const test = d.metrics?.test_served
+  const deployed = views.find((v) => v.role === 'deployed')
+  const test = deployed?.current.test
+  const asOf = d.model_version ? o.predictions_by_version[d.model_version] : undefined
   return (
     <Panel flush>
       <PanelHeader
         title="Model status"
-        subtitle={
-          d.status === 'TRAINED'
-            ? `Deployed drought forecast model · ${d.model} · ${d.horizon_days ?? '—'}-day horizon`
-            : 'Deployed drought forecast model'
-        }
+        subtitle={d.status === 'TRAINED' ? `Serving 14-day drought forecasts · ${d.model}` : 'Drought forecast model'}
         actions={<StatusPill status={d.status} />}
       />
       <PanelBody>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
-          <StatusCell label="Model status">
-            <StatusPill status={d.status} />
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
+          <StatusCell label="Serving version">
+            <span title={d.model_version ?? undefined}><Value v={d.model_version} /></span>
           </StatusCell>
-          <StatusCell label="Version">
-            <Value v={d.model_version} />
-          </StatusCell>
-          <StatusCell label="Last trained" hint="artifact export time">
+          <StatusCell label="Exported">
             <Value v={d.exported_at ? formatDateTime(d.exported_at) : null} />
           </StatusCell>
-          <StatusCell label="R²" hint="classifier: not produced">
-            <Value v={null} fallback="N/A" />
+          <StatusCell label="Test accuracy" hint="current test split">
+            <Value v={fx(test?.accuracy)} fallback="N/A" />
           </StatusCell>
-          <StatusCell label="RMSE" hint="classifier: not produced">
-            <Value v={null} fallback="N/A" />
-          </StatusCell>
-          <StatusCell label="F1 (macro)" hint="held-out test, served rule">
+          <StatusCell label="Test F1 macro" hint="current test split">
             <Value v={fx(test?.f1_macro)} fallback="N/A" />
           </StatusCell>
-          <StatusCell label="Dataset" hint={o.dataset.unit}>
-            <Value v={count(o.dataset.total_records)} fallback="N/A" />
+          <StatusCell label="Forecasts stored" hint="one per district">
+            <Value v={asOf ? asOf.forecasts.toLocaleString('en-US') : null} fallback="0" />
+          </StatusCell>
+          <StatusCell label="Forecast for" hint="latest target date">
+            <Value v={asOf?.last_target_date ? formatDay(asOf.last_target_date) : null} />
           </StatusCell>
         </div>
-        <p className="mt-3 flex flex-wrap items-center gap-2 border-t border-line-subtle pt-3 text-caption text-content-muted">
-          <span className="font-medium text-content">Specification model ({o.specification.model}):</span>
-          <StatusPill status={o.specification.status} />
-          <span>
-            {o.specification.status === 'TRAINED'
-              ? `version ${o.specification.version ?? '—'}`
-              : 'no trained artifact — it is the model the Training page dispatches.'}
-          </span>
-        </p>
       </PanelBody>
     </Panel>
   )
 }
 
-/** Phase 16 — TARGET vs ACTUAL, never one presented as the other. */
-export function TargetVsActual({ o }: { o: MlOverview }) {
-  const b = o.specification.benchmarks
-  const test = o.deployed.metrics?.test_served
-  const spec = o.specification.metrics
-  const rows: Array<{ metric: string; target: string; actual: ReactNode; verdict: 'met' | 'not_met' | 'na'; source: string }> = [
-    {
-      metric: 'F1 score (macro)',
-      target: `≥ ${b.f1_min.toFixed(2)}`,
-      actual: fx(test?.f1_macro) ?? NA,
-      verdict: test?.f1_macro == null ? 'na' : test.f1_macro >= b.f1_min ? 'met' : 'not_met',
-      source: `${o.deployed.model ?? 'Deployed model'}, held-out test 2024–2026`,
-    },
-    {
-      metric: 'R²',
-      target: `> ${b.r2_min.toFixed(2)}`,
-      actual: spec?.r2_ordinal != null ? fx(spec.r2_ordinal) : 'Not produced',
-      verdict: spec?.r2_ordinal == null ? 'na' : spec.r2_ordinal > b.r2_min ? 'met' : 'not_met',
-      source:
-        spec?.r2_ordinal != null
-          ? `${o.specification.model} (ordinal-index diagnostic)`
-          : 'The deployed model is a classifier; the XGBoost specification model is not trained',
-    },
-  ]
+/** TARGET vs ACTUAL per model, on the same test rows. Never one presented as the other. */
+export function TargetVsActual({ o, views }: { o: MlOverview; views: ModelView[] }) {
+  const f1Target = o.specification.benchmarks.f1_min
+  const r2Target = o.specification.benchmarks.r2_min
   return (
     <Panel flush>
-      <PanelHeader title="Target benchmarks vs actual results" subtitle="Targets come from the project scope; actuals only from a measured evaluation" />
+      <PanelHeader title="Target benchmarks vs actual results" subtitle="Targets from the project scope; actuals measured on the current test split" />
       <div className="overflow-x-auto">
         <table className="w-full text-caption">
           <thead className="bg-canvas/50 text-micro uppercase tracking-wider text-content-subtle">
             <tr>
-              <th scope="col" className="px-4 py-2 text-left font-medium">Metric</th>
-              <th scope="col" className="px-4 py-2 text-left font-medium">Target</th>
-              <th scope="col" className="px-4 py-2 text-left font-medium">Actual</th>
-              <th scope="col" className="px-4 py-2 text-left font-medium">Result</th>
-              <th scope="col" className="px-4 py-2 text-left font-medium">Measured on</th>
+              <th scope="col" className="px-4 py-2 text-left font-medium">Model</th>
+              <th scope="col" className="px-4 py-2 text-left font-medium">F1 macro · target ≥ {f1Target.toFixed(2)}</th>
+              <th scope="col" className="px-4 py-2 text-left font-medium">R² · target &gt; {r2Target.toFixed(2)}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line-subtle">
-            {rows.map((r) => (
-              <tr key={r.metric}>
-                <th scope="row" className="px-4 py-2 text-left font-medium text-content">{r.metric}</th>
-                <td className="gv-numeric px-4 py-2 text-content-muted">TARGET {r.target}</td>
-                <td className="gv-numeric px-4 py-2 text-content">{r.actual}</td>
-                <td className="px-4 py-2">
-                  {r.verdict === 'met' ? (
-                    <span className="font-semibold text-sev-ok">Met</span>
-                  ) : r.verdict === 'not_met' ? (
-                    <span className="font-semibold text-sev-critical">Not met</span>
-                  ) : (
-                    <span className="text-content-subtle">Cannot be assessed</span>
-                  )}
-                </td>
-                <td className="px-4 py-2 text-content-subtle">{r.source}</td>
-              </tr>
-            ))}
+            {views.map((v) => {
+              const f1 = v.current.test?.f1_macro
+              return (
+                <tr key={v.key}>
+                  <th scope="row" className="px-4 py-2 text-left font-medium text-content">{v.label}</th>
+                  <td className="px-4 py-2">
+                    <span className="gv-numeric text-content">{fx(f1) ?? NA}</span>{' '}
+                    {f1 == null ? null : f1 >= f1Target ? (
+                      <span className="font-semibold text-sev-ok">· Met</span>
+                    ) : (
+                      <span className="font-semibold text-sev-critical">· Not met</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2 text-content-subtle">Not applicable — classifier (no continuous output)</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -325,51 +292,31 @@ export function MetricDefinitions() {
   )
 }
 
-/** Phase 21 — the data flow, with each stage's real state in this deployment. */
-export function DataFlow({ o }: { o: MlOverview }) {
-  const d = o.deployed
-  const trained = d.status === 'TRAINED'
+/** Phase 21 — the data flow, each stage with its actual state. */
+export function DataFlow({ o, views }: { o: MlOverview; views: ModelView[] }) {
+  const r = o.training_report
   const steps: Array<{ name: string; state: string; ok: boolean | null }> = [
-    { name: 'Satellite / historical data', state: 'MODIS, CHIRPS, Sentinel-1/2 observations', ok: true },
-    { name: 'Feature engineering', state: trained ? `${d.n_features} model inputs (lags, rolling, anomalies, SPI-3)` : NA, ok: trained },
-    { name: 'NDVI + SPI + LST + other features', state: 'see Feature Analysis', ok: trained },
-    {
-      name: 'Training dataset',
-      state: o.dataset.total_records != null ? `${count(o.dataset.total_records)} ${o.dataset.unit}` : NA,
-      ok: o.dataset.total_records != null,
-    },
-    { name: 'Train / validation / test', state: d.training_period ? `${d.training_period.train} · ${d.training_period.validation} · ${d.training_period.test}` : NA, ok: trained },
-    { name: 'Model', state: trained ? `${d.model} (deployed) · ${o.specification.model} specification: ${o.specification.status === 'TRAINED' ? 'trained' : 'not trained'}` : NA, ok: trained },
-    { name: 'Validation', state: o.cross_validation.available ? 'Cross-validation results stored' : 'Chronological hold-out; no per-fold CV stored', ok: o.cross_validation.available ? true : null },
-    { name: 'Evaluation', state: d.metrics ? 'Train / validation / test metrics in the model card' : NA, ok: Boolean(d.metrics) },
-    { name: 'Model artifact', state: d.model_version ?? NA, ok: trained },
-    {
-      name: '2-week prediction',
-      state:
-        d.model_version && o.predictions_by_version[d.model_version]
-          ? `${o.predictions_by_version[d.model_version].forecasts} stored forecasts`
-          : 'No forecasts stored for this version yet',
-      ok: Boolean(d.model_version && o.predictions_by_version[d.model_version]),
-    },
-    { name: 'Drought risk → Multi-hazard risk → Alerts', state: 'Forecasts are shown beside, not fused into, the current hazard scores', ok: null },
-    { name: 'Government dashboard', state: 'Forecast page, district drawer', ok: true },
+    { name: 'Satellite observations', state: r ? `${count(r.data.observations)} stored rows · ${r.data.districts} districts` : 'MODIS, CHIRPS, Sentinel', ok: true },
+    { name: 'Feature engineering', state: r ? `${r.data.features} features: lags, rolling means, anomalies, SPI-3, climatology` : NA, ok: Boolean(r) },
+    { name: 'Label', state: r ? `drought class ${r.data.horizon_days} days ahead` : NA, ok: Boolean(r) },
+    { name: 'Chronological split', state: r ? '75% train · 10% validation · 15% test' : NA, ok: Boolean(r) },
+    { name: 'Training', state: views.filter((v) => v.role === 'candidate').map((v) => v.label.replace(' (new)', '')).join(' + ') || NA, ok: Boolean(r?.models.length) },
+    { name: 'Evaluation', state: 'all models on the same test rows', ok: Boolean(r?.deployed_on_same_split) },
+    { name: 'Deployed artifact', state: o.deployed.model_version ?? NA, ok: o.deployed.status === 'TRAINED' },
+    { name: '2-week forecasts', state: `${views.reduce((a, v) => a + (v.forecasts ?? 0), 0)} stored (${views.length} models)`, ok: views.some((v) => (v.forecasts ?? 0) > 0) },
+    { name: 'Dashboard', state: 'Forecast page, district drawer — beside the current hazard scores', ok: true },
   ]
   return (
     <Panel flush>
-      <PanelHeader title="Model data flow" subtitle="Each stage with its actual state in this deployment" />
+      <PanelHeader title="Model data flow" subtitle="Each stage with its state in this deployment" />
       <PanelBody>
-        <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        <ol className="flex flex-wrap items-stretch gap-2">
           {steps.map((s, i) => (
-            <li key={s.name} className="flex items-start gap-2.5 rounded border border-line p-2.5">
-              <span className="gv-numeric flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-micro text-content-muted">
-                {i + 1}
-              </span>
+            <li key={s.name} className="flex min-w-[11rem] flex-1 items-start gap-2 rounded border border-line p-2.5">
+              <span className="gv-numeric flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-micro text-content-muted">{i + 1}</span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-caption font-medium text-content">
-                  <span
-                    aria-hidden="true"
-                    className={cn('h-1.5 w-1.5 rounded-full', s.ok === true ? 'bg-sev-ok' : s.ok === false ? 'bg-sev-critical' : 'bg-line-strong')}
-                  />
+                  <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', s.ok === true ? 'bg-sev-ok' : s.ok === false ? 'bg-sev-critical' : 'bg-line-strong')} />
                   {s.name}
                 </span>
                 <span className="block text-micro text-content-subtle">{s.state}</span>
@@ -379,5 +326,145 @@ export function DataFlow({ o }: { o: MlOverview }) {
         </ol>
       </PanelBody>
     </Panel>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Shared pieces for comparing models (deployed vs the latest training run)
+// ---------------------------------------------------------------------------
+
+/** Split colours: validated for colour-blind separation and contrast, both themes. */
+export const SPLIT_COLOUR = { training: '#0284c7', validation: '#d97706', test: '#7c3aed' } as const
+const SPLIT_LABEL = { training: 'Training', validation: 'Validation', test: 'Test' } as const
+
+/** The chronological 75 / 10 / 15 split as one bar, each segment labelled. */
+export function SplitBar({ report }: { report: NonNullable<MlOverview['training_report']> }) {
+  const keys = ['training', 'validation', 'test'] as const
+  const pct = splitPercents(keys.map((k) => report.split[k].share ?? 0))
+  return (
+    <div>
+      <div className="flex h-7 w-full overflow-hidden rounded" role="img" aria-label={`Split: ${keys.map((k, i) => `${SPLIT_LABEL[k]} ${pct[i]}%`).join(', ')}`}>
+        {keys.map((k, i) => (
+          <div
+            key={k}
+            className="flex items-center justify-center border-r-2 border-surface text-micro font-semibold text-white last:border-r-0"
+            style={{ width: `${(report.split[k].share ?? 0) * 100}%`, backgroundColor: SPLIT_COLOUR[k] }}
+          >
+            {pct[i]}%
+          </div>
+        ))}
+      </div>
+      <dl className="mt-2 grid gap-2 sm:grid-cols-3">
+        {keys.map((k, i) => {
+          const s = report.split[k]
+          return (
+            <div key={k} className="rounded border border-line p-2.5">
+              <dt className="flex items-center gap-1.5 text-micro font-semibold uppercase tracking-wider text-content-subtle">
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: SPLIT_COLOUR[k] }} />
+                {SPLIT_LABEL[k]} · {pct[i]}%
+              </dt>
+              <dd className="mt-0.5">
+                <span className="gv-numeric text-sm font-semibold text-content">{s.rows.toLocaleString('en-US')}</span>
+                <span className="text-micro text-content-subtle"> district-days</span>
+                <span className="block text-micro text-content-subtle">
+                  {formatDay(s.start)} – {formatDay(s.end)}
+                </span>
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
+    </div>
+  )
+}
+
+export function ModelPicker({
+  views,
+  value,
+  onChange,
+}: {
+  views: ModelView[]
+  value: ModelKey
+  onChange: (k: ModelKey) => void
+}) {
+  return (
+    <div role="tablist" aria-label="Model" className="inline-flex flex-wrap gap-1 rounded border border-line bg-surface p-1">
+      {views.map((v) => (
+        <button
+          key={v.key}
+          type="button"
+          role="tab"
+          aria-selected={value === v.key}
+          onClick={() => onChange(v.key)}
+          className={cn(
+            'rounded-sm px-3 py-1.5 text-label font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+            value === v.key ? 'bg-brand text-brand-fg' : 'text-content-muted hover:bg-surface-sunken hover:text-content'
+          )}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const CMP_COLS: Array<[keyof ClassMetrics, string]> = [
+  ['accuracy', 'Accuracy'],
+  ['f1_macro', 'F1 macro'],
+  ['f1_weighted', 'F1 weighted'],
+  ['precision_macro', 'Precision'],
+  ['recall_macro', 'Recall'],
+  ['roc_auc_macro', 'ROC-AUC'],
+]
+
+/** Every model on the same held-out test rows, plus the persistence baseline. */
+export function ComparisonTable({ o, views }: { o: MlOverview; views: ModelView[] }) {
+  const best = bestOnTest(views)
+  const persistence = o.training_report?.data.persistence_accuracy?.test ?? null
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-caption">
+        <caption className="sr-only">Test metrics per model on the same rows</caption>
+        <thead className="bg-canvas/50 text-micro uppercase tracking-wider text-content-subtle">
+          <tr>
+            <th scope="col" className="px-4 py-2 text-left font-medium">Model</th>
+            <th scope="col" className="px-4 py-2 text-left font-medium">Role</th>
+            {CMP_COLS.map(([, l]) => (
+              <th key={l} scope="col" className="px-4 py-2 text-right font-medium">{l}</th>
+            ))}
+            <th scope="col" className="px-4 py-2 text-right font-medium">Forecasts</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-subtle">
+          {views.map((v) => (
+            <tr key={v.key} className={v.key === best?.key ? 'bg-sev-ok-soft/40' : undefined}>
+              <th scope="row" className="px-4 py-2 text-left font-medium text-content">
+                {v.label}
+                {v.key === best?.key && <span className="ml-2 text-micro font-semibold text-sev-ok">best F1</span>}
+                <span className="block font-mono text-micro font-normal text-content-subtle">{v.version ?? '—'}</span>
+              </th>
+              <td className="px-4 py-2"><StatusPill status={v.role === 'deployed' ? 'ACTIVE' : 'CANDIDATE'} /></td>
+              {CMP_COLS.map(([k]) => (
+                <td key={k} className="gv-numeric px-4 py-2 text-right text-content">
+                  {fx(v.current.test?.[k] as number | null | undefined) ?? '—'}
+                </td>
+              ))}
+              <td className="gv-numeric px-4 py-2 text-right text-content-muted">{v.forecasts ?? '—'}</td>
+            </tr>
+          ))}
+          {persistence != null && (
+            <tr>
+              <th scope="row" className="px-4 py-2 text-left font-medium text-content-muted">
+                Persistence baseline
+                <span className="block text-micro font-normal text-content-subtle">“the class stays as it is today”</span>
+              </th>
+              <td className="px-4 py-2 text-micro text-content-subtle">reference</td>
+              <td className="gv-numeric px-4 py-2 text-right text-content-muted">{fx(persistence)}</td>
+              <td colSpan={CMP_COLS.length} className="px-4 py-2 text-micro text-content-subtle">accuracy only</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   )
 }
