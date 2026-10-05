@@ -23,6 +23,12 @@ XGBOOST = {
         subsample=0.8, colsample_bytree=0.8, reg_alpha=0.0, reg_lambda=1.0, gamma=0.0,
         early_stopping_rounds=30,
     ),
+    # The project specification exactly: 200 trees, depth 6, learning rate
+    # 0.05, all 200 kept (no early stopping). Same regularisation as baseline.
+    "spec": dict(
+        n_estimators=200, learning_rate=0.05, max_depth=6, min_child_weight=5,
+        subsample=0.8, colsample_bytree=0.8, reg_alpha=0.0, reg_lambda=1.0, gamma=0.0,
+    ),
     "default": dict(
         n_estimators=4000, learning_rate=0.03, max_depth=5, min_child_weight=20,
         subsample=0.8, colsample_bytree=0.8, reg_alpha=0.1, reg_lambda=5.0, gamma=0.5,
