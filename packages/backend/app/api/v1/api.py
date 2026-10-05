@@ -10,6 +10,7 @@ from .endpoints import (
     ingestion,
     intelligence,
     ml,
+    ml_predict,
     notifications,
     soil,
 )
@@ -31,6 +32,7 @@ api_router.include_router(
 api_router.include_router(flood.router, prefix="/flood", tags=["Flood SCADA"])
 api_router.include_router(soil.router, prefix="/soil", tags=["Soil Monitoring"])
 api_router.include_router(ml.router, prefix="/ml", tags=["ML Prediction"])
+api_router.include_router(ml_predict.router, prefix="/ml", tags=["ML Prediction"])
 api_router.include_router(
     notifications.router, prefix="/notifications", tags=["Alert Notifications"]
 )
