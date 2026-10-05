@@ -138,10 +138,64 @@ export interface ModelVersionRow {
   parameters: Record<string, unknown> | null
   evaluation: string
   performance: { f1_macro?: number | null; accuracy?: number | null } | null
-  status: 'ACTIVE' | 'PREVIOUS' | 'EXPERIMENTAL' | 'FAILED'
+  status: 'ACTIVE' | 'CANDIDATE' | 'PREVIOUS' | 'EXPERIMENTAL' | 'FAILED'
   registry_status?: string
   registered: boolean
   forecasts: number
+}
+
+export interface SplitInfo {
+  rows: number
+  regions: number
+  start: string
+  end: string
+  share: number | null
+  class_counts: Record<string, number>
+}
+
+export interface CandidateModel {
+  key: 'xgboost' | 'catboost' | string
+  label: string
+  params: Record<string, unknown> | null
+  param_set?: string | null
+  seed: number | null
+  best_iteration: number | null
+  training_seconds: number | null
+  model_size_mb: number | null
+  n_features: number | null
+  class_names: string[] | null
+  splits: Partial<Record<'training' | 'validation' | 'test_uncalibrated' | 'test', ClassMetrics>>
+  seed_summary: Record<string, SeedStat | number[]> | null
+  learning_curve: { metric: string; step: number; training: number[]; validation: number[] } | null
+  decision_rule: { temperature: number | null; class_bias: number[] | null }
+  feature_importance: Array<{ feature: string; importance: number; share: number; rank: number }>
+  importance_method: string
+}
+
+/** Published by packages/ml-pipeline/training/publish_report.py. */
+export interface TrainingReport {
+  run: string | null
+  published_at: string
+  data: {
+    source: string
+    observations: number | null
+    districts: number
+    horizon_days: number
+    label: string
+    features: number
+    spi_fit_end: string | null
+    train_end: string
+    val_end: string
+    persistence_accuracy: Record<string, number> | null
+  }
+  split: Record<'training' | 'validation' | 'test', SplitInfo>
+  split_total: number
+  models: CandidateModel[]
+  deployed_on_same_split: {
+    model_version: string
+    evaluated_at: string
+    splits: Record<'training' | 'validation' | 'test', { argmax: ClassMetrics; served: ClassMetrics }>
+  } | null
 }
 
 export interface MlOverview {
@@ -182,6 +236,7 @@ export interface MlOverview {
     }
   >
   cross_validation: { available: boolean; reason: string }
+  training_report: TrainingReport | null
   training: { dispatch_configured: boolean; workflow: string; trains: string }
 }
 

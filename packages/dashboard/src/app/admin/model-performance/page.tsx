@@ -3,144 +3,93 @@
 
 // ML Intelligence — Model Overview.
 //
-// Everything comes from GET /ml/admin/overview: the deployed CatBoost
-// forecast's artifact and model card, the XGBoost specification model's state,
-// the model registry and stored forecasts. Target benchmarks are labelled as
-// targets and compared only with measured values; nothing is estimated.
-import Link from 'next/link'
-import { ArrowRight } from 'lucide-react'
+// One screen that answers: which model serves forecasts, how the latest
+// training run was split, how every model scores on the same test rows, and
+// whether any meets the project targets. All values come from
+// GET /ml/admin/overview (artifact card, published training report, registry,
+// stored forecasts); nothing is estimated here.
+import { Info } from 'lucide-react'
 
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
-import { formatDateTime } from '@/lib/dateRange'
+import { formatDateTime, formatDay } from '@/lib/dateRange'
+import { bestOnTest, modelViews } from '@/lib/mlModels'
 import {
+  ComparisonTable,
   count,
   DataFlow,
-  fx,
   MetricDefinitions,
   MlPage,
   ModelStatusCard,
-  NA,
   NotTrained,
-  StatusPill,
+  SplitBar,
   TargetVsActual,
-  Value,
 } from './components/ml'
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="grid grid-cols-[10rem_1fr] gap-3 py-1.5 text-caption">
-      <dt className="text-content-subtle">{label}</dt>
-      <dd className="min-w-0 break-words text-content">{children}</dd>
-    </div>
-  )
-}
 
 export default function ModelOverviewPage() {
   return (
     <MlPage title="ML Intelligence · Model overview">
       {(o) => {
-        const d = o.deployed
-        const s = o.specification
-        const report = d.report
+        const views = modelViews(o)
+        const r = o.training_report
+        const best = bestOnTest(views)
+        if (o.deployed.status !== 'TRAINED' && !r) {
+          return (
+            <Panel flush>
+              <NotTrained />
+            </Panel>
+          )
+        }
         return (
           <>
-            <ModelStatusCard o={o} />
+            <ModelStatusCard o={o} views={views} />
 
-            <div className="grid gap-4 xl:grid-cols-2">
+            {r ? (
               <Panel flush>
                 <PanelHeader
-                  title="Deployed forecast model"
-                  subtitle="Serves the 14-day drought forecasts"
-                  actions={<StatusPill status={d.status} />}
+                  title="Latest training run"
+                  subtitle={`Published ${formatDateTime(r.published_at)} · ${count(r.data.observations)} observations · ${r.data.districts} districts · ${r.data.features} features`}
                 />
-                <PanelBody>
-                  {d.status !== 'TRAINED' ? (
-                    <NotTrained />
-                  ) : (
-                    <dl className="divide-y divide-line-subtle">
-                      <Row label="Model">Drought Prediction Model</Row>
-                      <Row label="Algorithm">{d.model}</Row>
-                      <Row label="Purpose"><Value v={d.task} /></Row>
-                      <Row label="Target label"><Value v={d.label} /></Row>
-                      <Row label="Version"><span className="font-mono">{d.model_version}</span></Row>
-                      <Row label="Training date"><Value v={d.exported_at ? formatDateTime(d.exported_at) : null} /></Row>
-                      <Row label="Dataset size">
-                        <Value v={o.dataset.total_records != null ? `${count(o.dataset.total_records)} ${o.dataset.unit}` : null} />
-                      </Row>
-                      <Row label="Number of features">{d.n_features}</Row>
-                      <Row label="Training duration">
-                        <Value v={report?.training_seconds != null ? `${Math.round(report.training_seconds)} s (kept seed ${d.kept_seed})` : null} />
-                      </Row>
-                      <Row label="Validation method">
-                        Chronological split — train {d.training_period?.train}, validate {d.training_period?.validation}, test{' '}
-                        {d.training_period?.test}
-                      </Row>
-                      <Row label="Last evaluation date">
-                        <Value v={d.exported_at ? `${formatDateTime(d.exported_at)} (model card at export)` : null} />
-                      </Row>
-                      <Row label="Test F1 (macro / weighted)">
-                        {fx(d.metrics?.test_served?.f1_macro) ?? NA} / {fx(d.metrics?.test_served?.f1_weighted) ?? NA}
-                      </Row>
-                    </dl>
-                  )}
+                <PanelBody className="space-y-3">
+                  <SplitBar report={r} />
+                  <p className="flex gap-2 text-micro text-content-subtle">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Split by date, not at random, so the model is always tested on days after the ones it learnt from.
+                      The 14 days before each cut are left out so no training target overlaps validation. Only 2024–2026
+                      observations are stored, so SPI was fitted on all three years (rainfall only, never labels).
+                    </span>
+                  </p>
                 </PanelBody>
               </Panel>
-
+            ) : (
               <Panel flush>
-                <PanelHeader
-                  title="Specification model"
-                  subtitle="The documented project scope (scripts/train_xgboost.py)"
-                  actions={<StatusPill status={s.status} />}
-                />
+                <PanelHeader title="Latest training run" />
                 <PanelBody>
-                  <dl className="divide-y divide-line-subtle">
-                    <Row label="Algorithm">{s.model}</Row>
-                    <Row label="Purpose">{s.purpose}</Row>
-                    <Row label="Parameters">
-                      {s.params.n_estimators} estimators · max depth {s.params.max_depth} · learning rate {s.params.learning_rate}
-                    </Row>
-                    <Row label="Validation">{s.validation}</Row>
-                    <Row label="Features">{s.features.join(', ')}</Row>
-                    <Row label="Status">
-                      {s.status === 'TRAINED' ? (
-                        `Trained${s.trained_at ? ` ${formatDateTime(s.trained_at)}` : ''}`
-                      ) : (
-                        <span className="text-content-muted">
-                          Not trained. No artifact has been produced by its pipeline yet; its metrics will appear here once
-                          one is.
-                        </span>
-                      )}
-                    </Row>
-                  </dl>
-                  <Link
-                    href="/admin/model-performance/training"
-                    className="mt-2 inline-flex items-center gap-1 text-caption text-brand hover:underline"
-                  >
-                    Training configuration <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                </PanelBody>
-              </Panel>
-            </div>
-
-            <TargetVsActual o={o} />
-
-            <DataFlow o={o} />
-
-            {d.notes && d.notes.length > 0 && (
-              <Panel flush>
-                <PanelHeader title="Model card notes" subtitle="Written by the training pipeline at export" />
-                <PanelBody>
-                  <ul className="list-disc space-y-1 pl-5 text-caption text-content-muted">
-                    {d.notes.map((n) => (
-                      // Notes cite pipeline report files ("(see results/...)");
-                      // file locations stay out of the UI.
-                      <li key={n}>{n.replace(/\s*\(see [^)]*\)/g, '')}</li>
-                    ))}
-                  </ul>
+                  <p className="text-caption text-content-subtle">No training report has been published yet.</p>
                 </PanelBody>
               </Panel>
             )}
 
+            <Panel flush>
+              <PanelHeader
+                title="All models on the same test rows"
+                subtitle={r ? `${count(r.split.test.rows)} district-days, ${formatDay(r.split.test.start)} – ${formatDay(r.split.test.end)}` : undefined}
+              />
+              <ComparisonTable o={o} views={views} />
+              {best && (
+                <p className="border-t border-line-subtle px-4 py-2.5 text-caption text-content">
+                  <strong>{best.label}</strong> has the best test F1 macro ({best.current.test?.f1_macro?.toFixed(3)}).{' '}
+                  {best.role === 'deployed'
+                    ? 'It stays deployed; the new models are kept as candidates with their own forecasts for comparison.'
+                    : 'It outperforms the deployed model on these rows; promote it by exporting it as the serving artifact.'}{' '}
+                  {r?.data.persistence_accuracy?.test != null &&
+                    `For reference, simply repeating today's class scores ${r.data.persistence_accuracy.test.toFixed(3)} accuracy.`}
+                </p>
+              )}
+            </Panel>
+
+            <TargetVsActual o={o} views={views} />
+            <DataFlow o={o} views={views} />
             <MetricDefinitions />
           </>
         )

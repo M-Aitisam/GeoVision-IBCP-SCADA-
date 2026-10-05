@@ -145,12 +145,17 @@ def add_lst_climatology_anomaly(df: pd.DataFrame, fit_end: date) -> pd.DataFrame
     return df
 
 
-def build_features(daily: pd.DataFrame, *, spi_window_days: int, fit_end: date) -> pd.DataFrame:
+def build_features(
+    daily: pd.DataFrame, *, spi_window_days: int, fit_end: date, spi_fit_end: date | None = None
+) -> pd.DataFrame:
     df = daily.reset_index().sort_values(["region_id", "observation_date"], ignore_index=True)
     df = add_temporal(df)
     df = add_lags(df)
     df = add_rolling(df)
     df = add_anomalies(df)
-    df["spi_3month"] = compute_spi(df, spi_window_days, fit_end)
+    # SPI may be fitted on a longer record than the other statistics when the
+    # training years alone are too short for its gamma fit (PipelineConfig.
+    # spi_fit_end). Only the rainfall distribution is shared, never a label.
+    df["spi_3month"] = compute_spi(df, spi_window_days, spi_fit_end or fit_end)
     df = add_lst_climatology_anomaly(df, fit_end)
     return df

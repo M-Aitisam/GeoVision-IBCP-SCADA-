@@ -25,10 +25,10 @@ import pandas as pd
 
 from preprocess.config import PACKAGE_DIR
 from training import evaluate, seeds as seed_utils
-from training.data import TRAINED_DIR, file_size_mb, load_metadata, load_splits, targets
+from training.data import RESULTS_ROOT, TRAINED_DIR, file_size_mb, load_metadata, load_splits, targets
 from training.weights import sample_weights
 
-EXT_DIR = PACKAGE_DIR / "results" / "after_fix_extended"
+EXT_DIR = RESULTS_ROOT / "after_fix_extended"  # see training.data.RESULTS_SUBDIR
 EXT_DIR.mkdir(parents=True, exist_ok=True)
 evaluate.RESULTS_DIR = EXT_DIR  # redirect save_proba / save_report / load_proba
 EXCLUDED_FEATURES = ("year",)

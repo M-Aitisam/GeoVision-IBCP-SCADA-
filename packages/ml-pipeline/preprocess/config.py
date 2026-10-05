@@ -101,6 +101,12 @@ class PipelineConfig:
     # their own year, so a row's future score can't leak into its features.
     # False = one climatology over all training years (the earlier behaviour).
     loyo_climatology: bool = True
+    # SPI gamma-fit reference end. None = fit_end (training years only, the
+    # leakage-free default). A later date lets SPI's per-month rainfall
+    # distribution include validation/test rainfall — never their labels —
+    # for records too short to give SPI_MIN_YEARS inside training. Opt-in
+    # (`--spi-fit-end`) and recorded in metadata.json.
+    spi_fit_end: Optional[date] = None
 
     @property
     def fit_end(self) -> date:
