@@ -1,0 +1,1 @@
+{"model": "Persistence", "note": "Copied from results/before_vci/comparison_report.md (run of 4 Oct 2026, backend NDVI scaling).", "test": {"accuracy": 0.6852, "f1_macro": 0.5239, "f1_weighted": 0.6856}}

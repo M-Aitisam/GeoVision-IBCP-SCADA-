@@ -1,5 +1,6 @@
 # packages/backend/app/main.py
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,7 +13,20 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
 )
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Load the drought forecast model once at startup, so the first request
+    does not pay for it. Never raises: the API must start even without a model
+    artifact (the forecast endpoints then answer 503)."""
+    from app.services.ml.forecast_model import warm_up
+
+    warm_up()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="IBCP-SCADA API",
     description="Indus Basin Cyber-Physical SCADA System",
     version="1.0.0",
