@@ -1,0 +1,11 @@
+# packages/backend/requirements-dev.txt
+# Everything the API needs, plus the test tools. Use this locally and in CI:
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+
+# pytest-asyncio 1.x needs pytest >= 8.4. pytest 8.3.4 with pytest-asyncio
+# 1.4.0 cannot be installed together (pip and uv both refuse).
+pytest==8.4.2
+# 1.x: 0.25 replaced the event loop after every async test without closing
+# the old one (ResourceWarning: unclosed event loop).
+pytest-asyncio==1.4.0
