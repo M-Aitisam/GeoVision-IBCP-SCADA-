@@ -28,8 +28,8 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     # Wildcards in allow_origins are matched as literal strings by Starlette,
     # so "https://*.vercel.app" silently matched nothing. Preview deployments
-    # need a regex.
-    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
+    # need a regex. Outside production any localhost port is also accepted.
+    allow_origin_regex=settings.cors_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],

@@ -390,7 +390,7 @@ export default function SituationCenter() {
       {/* --- alerts ------------------------------------------------------ */}
       <Panel
         title="Active indicators"
-        subtitle="Satellite-derived early-warning indicators — not official warnings"
+        subtitle="Satellite-derived early-warning indicators, not official warnings"
       >
         <div className="flex items-start gap-2 mb-3 p-2 rounded bg-surface-sunken/60 border border-line">
           <ShieldAlert className="w-3.5 h-3.5 text-content-subtle mt-0.5 shrink-0" aria-hidden="true" />

@@ -2,6 +2,8 @@
 from fastapi import APIRouter
 from .endpoints import (
     auth,
+    building_damage,
+    drought,
     events,
     field_reports,
     flood,
@@ -9,6 +11,7 @@ from .endpoints import (
     ingestion,
     intelligence,
     ml,
+    notifications,
     soil,
 )
 
@@ -18,6 +21,13 @@ api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 api_router.include_router(geovision.router, prefix="/geovision", tags=["GeoVision"])
 api_router.include_router(
     ingestion.router, prefix="/ingestion", tags=["Ingestion"]
+)
+# Module 9.5 before the general intelligence router; distinct paths, kept
+# adjacent so the damage family reads together.
+api_router.include_router(
+    building_damage.router,
+    prefix="/intelligence/damage/buildings",
+    tags=["Building Damage (9.5)"],
 )
 api_router.include_router(
     intelligence.router, prefix="/intelligence", tags=["Intelligence"]
@@ -29,3 +39,9 @@ api_router.include_router(
 api_router.include_router(flood.router, prefix="/flood", tags=["Flood SCADA"])
 api_router.include_router(soil.router, prefix="/soil", tags=["Soil Monitoring"])
 api_router.include_router(ml.router, prefix="/ml", tags=["ML Prediction"])
+api_router.include_router(
+    notifications.router, prefix="/notifications", tags=["Alert Notifications"]
+)
+api_router.include_router(
+    drought.router, prefix="/features/drought", tags=["Drought Index"]
+)

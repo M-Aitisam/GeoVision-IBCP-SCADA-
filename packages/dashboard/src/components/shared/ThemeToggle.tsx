@@ -13,7 +13,7 @@ export default function ThemeToggle() {
   return (
     <button
       onClick={toggleTheme}
-      className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+      className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-content-muted hover:bg-surface-sunken rounded-lg transition-colors"
       title={`Theme: ${label} (click to change)`}
       aria-label="Toggle theme"
     >

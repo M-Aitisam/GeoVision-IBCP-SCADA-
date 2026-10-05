@@ -1,291 +1,127 @@
-# IBCP-SCADA - Indus Basin Cyber-Physical SCADA System
+# IBCP-SCADA — Indus Basin Cyber-Physical SCADA System
 
-A unified mega system for flood management, water distribution, and agricultural intelligence in Pakistan's Indus Basin.
+Unified system for flood management, water distribution, and agricultural
+intelligence in Pakistan's Indus Basin.
 
----
+## Modules
 
-## 🏗️ Projects
+| Module | Status |
+|---|---|
+| **GeoVision AI** — remote sensing for drought/flood monitoring | Satellite acquisition working; drought index and prediction **not yet built** |
+| **Flood SCADA** — barrage gate control | API contract only; **not connected to hardware** |
+| **Soil Monitoring** — salinity and land degradation | API contract only; **placeholder data** |
 
-| Project | Description |
-|---------|-------------|
-| **GeoVision AI** | AI-powered remote sensing for drought & flood prediction |
-| **Flood SCADA** | Automated barrage gate control & flood diversion |
-| **Soil Monitoring** | Salinity tracking & land degradation monitoring |
+Endpoints that return placeholder data say so in a `data_source` field, and
+unbuilt features return `status: "not_implemented"` rather than fabricated
+numbers.
 
----
+## Stack
 
-## 🛠️ Tech Stack
+- **Frontend** — Next.js 14 (static export) + TypeScript (strict) + Tailwind
+- **Backend** — FastAPI + SQLAlchemy 2 (async) + Alembic, Python 3.11+
+- **Database** — PostgreSQL, with TimescaleDB used for the observation table
+  where the extension is available
+- **Acquisition** — Google Earth Engine, scheduled via GitHub Actions
 
-| Layer | Technology |
-|-------|------------|
-| **Frontend** | Next.js + TypeScript + Tailwind CSS |
-| **Backend** | FastAPI + Python |
-| **Database** | Supabase PostgreSQL + TimescaleDB |
-| **ML** | XGBoost + Google Earth Engine GEE |
-| **Auth** | JWT + Google OAuth |
-| **Real-time** | MQTT + WebSockets |
+## Requirements
 
----
+- **Python 3.11, 3.12 or 3.13** (Vercel runs 3.12)
+- **Node.js 18+**
+- **PostgreSQL 14+** — locally the easiest route is Docker
 
-## 🚀 Quick Start
+## Setup
 
-### Prerequisites
-
-| Tool | Version | Check Command |
-|------|---------|---------------|
-| Python | 3.11+ | `python --version` |
-| Node.js | 18+ | `node --version` |
-| Git | Latest | `git --version` |
-
-### 1. Clone the Repository
+### 1. Database
 
 ```bash
-git clone https://github.com/M-Aitisam/IBCP-SCADA.git
-cd IBCP-SCADA
+docker run -d --name ibcp-db -p 5432:5432 \
+  -e POSTGRES_PASSWORD=devpass -e POSTGRES_DB=ibcp_scada \
+  timescale/timescaledb:latest-pg16
 ```
 
----
+Plain `postgres:16` works too — the observation table is then created as a
+regular indexed table instead of a hypertable, with identical behaviour.
 
-## 🔧 Backend Setup (FastAPI)
+### 2. Configuration
 
-### 1. Navigate to Backend
+```bash
+cp .env.example packages/backend/.env
+```
+
+Then set `DATABASE_URL` and a real `SECRET_KEY`:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+### 3. Backend
 
 ```bash
 cd packages/backend
-```
-
-### 2. Create Virtual Environment
-
-```bash
 python -m venv venv
-```
-
-### 3. Activate Virtual Environment
-
-**Windows:**
-```bash
-venv\Scripts\activate
-```
-
-**Mac/Linux:**
-```bash
-source venv/bin/activate
-```
-
-### 4. Install Dependencies
-
-```bash
+venv\Scripts\activate          # Windows
+# source venv/bin/activate     # macOS/Linux
 pip install -r requirements.txt
+
+alembic upgrade head           # create tables
+python check_db.py             # verify connectivity
+uvicorn app.main:app --reload --port 8000
 ```
 
-### 5. Create Environment File
+API docs: <http://localhost:8000/docs>
 
-```bash
-# Copy example environment file
-cp .env.example .env
-```
-
-### 6. Update `.env` with Your Credentials
-
-```env
-# packages/backend/.env
-DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@db.YOUR_PROJECT.supabase.co:5432/postgres
-SECRET_KEY=YOUR_SECRET_KEY
-GOOGLE_CLIENT_ID=YOUR_GOOGLE_CLIENT_ID
-GOOGLE_CLIENT_SECRET=YOUR_GOOGLE_CLIENT_SECRET
-GOOGLE_REDIRECT_URI=http://localhost:8000/api/v1/auth/google/callback
-FRONTEND_URL=http://localhost:3000
-```
-
-> **Note:** Get `DATABASE_URL` from Supabase Dashboard → Settings → Database → Connection string.
-
-### 7. Run Database Migrations
-
-```bash
-alembic upgrade head
-```
-
-### 8. Start Backend Server
-
-```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-**Backend will run at:** `http://localhost:8000`
-
----
-
-## 🎨 Frontend Setup (Next.js)
-
-### 1. Navigate to Frontend
+### 4. Dashboard
 
 ```bash
 cd packages/dashboard
+npm install
+npm run dev                    # http://localhost:3000
 ```
 
-### 2. Install Dependencies
+### 5. Satellite data acquisition (optional)
 
-```bash
-npm install --legacy-peer-deps
-```
-
-### 3. Create Environment File
-
-```bash
-cp .env.example .env.local
-```
-
-### 4. Update `.env.local`
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
-```
-
-### 5. Start Frontend Server
-
-```bash
-npm run dev
-```
-
-**Frontend will run at:** `http://localhost:3000`
-
----
-
-## 📊 Running Both Servers
-
-### Terminal 1 - Backend
+Requires Google Earth Engine credentials. See
+[packages/backend/docs/GEE_INGESTION.md](packages/backend/docs/GEE_INGESTION.md).
 
 ```bash
 cd packages/backend
-venv\Scripts\activate
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m app.ingestion.cli check-config    # reports what is missing
+python -m app.ingestion.cli daily --dry-run # writes nothing
+python -m app.ingestion.cli backfill        # explicit, never automatic
 ```
 
-### Terminal 2 - Frontend
+## Roles
+
+Registration always creates an unprivileged `user`. Roles are assigned by an
+administrator via `PUT /api/v1/auth/users/{id}/role`.
+
+| Role | Can |
+|---|---|
+| `viewer` / `user` | Read dashboards and observations |
+| `operator` | Also send gate and pump commands |
+| `admin` | Also assign roles |
+
+To create the first administrator, promote a registered user directly:
+
+```sql
+UPDATE users SET role = 'admin' WHERE username = 'your-username';
+```
+
+## Tests
 
 ```bash
-cd packages/dashboard
-npm run dev
+cd packages/backend && pytest -q      # 164 tests, no database or GEE needed
+cd packages/dashboard && npx tsc --noEmit && npm run lint
 ```
 
----
+## Deployment
 
-## 🌐 Access the Application
+Vercel, configured in `vercel.json`: the dashboard builds as a static export,
+the backend runs as a Python serverless function at `/api/*`.
 
-| Service | URL |
-|---------|-----|
-| **Frontend** | http://localhost:3000 |
-| **Backend API** | http://localhost:8000/api/v1 |
-| **API Docs** | http://localhost:8000/docs |
-| **Health Check** | http://localhost:8000/health |
+Keep `DB_POOL_ENABLED` unset or `false` on serverless — pooled asyncpg
+connections are bound to the event loop that created them, and a warm function
+invocation runs on a different loop.
 
----
-
-## 🗄️ Database Setup (Supabase)
-
-### Option 1: Use Supabase (Recommended - Free)
-
-1. Sign up at [supabase.com](https://supabase.com)
-2. Create a new project
-3. Go to **Settings** → **Database**
-4. Copy the **Connection string** (URI)
-5. Add it to `.env` as `DATABASE_URL`
-
-### Option 2: Use Local PostgreSQL
-
-```bash
-docker run -d \
-  --name ibcp-postgres \
-  -e POSTGRES_PASSWORD=scada2026 \
-  -e POSTGRES_DB=ibcp_scada \
-  -p 5432:5432 \
-  postgres:16-alpine
-```
-
-Then set `DATABASE_URL` to:
-```
-postgresql://postgres:scada2026@localhost:5432/ibcp_scada
-```
-
----
-
-## 🔑 Google OAuth Setup
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project
-3. Enable OAuth 2.0
-4. Create credentials → OAuth Client ID
-5. Add authorized redirect URIs:
-   - `http://localhost:8000/api/v1/auth/google/callback`
-   - `https://your-domain.vercel.app/api/v1/auth/google/callback`
-6. Copy Client ID and Secret to `.env`
-
----
-
-## 🚀 Deployment
-
-### Deploy to Vercel
-
-```bash
-# Install Vercel CLI
-npm install -g vercel
-
-# Login
-vercel login
-
-# Deploy
-vercel --prod
-```
-
-### Add Environment Variables in Vercel
-
-Go to Vercel Dashboard → Settings → Environment Variables:
-
-| Key | Value |
-|-----|-------|
-| `DATABASE_URL` | Your Supabase connection string |
-| `SECRET_KEY` | Your secret key |
-| `GOOGLE_CLIENT_ID` | Your Google Client ID |
-| `GOOGLE_CLIENT_SECRET` | Your Google Client Secret |
-| `GOOGLE_REDIRECT_URI` | `https://your-domain.vercel.app/api/v1/auth/google/callback` |
-| `FRONTEND_URL` | `https://your-domain.vercel.app` |
-| `NEXT_PUBLIC_API_URL` | `/api/v1` |
-
----
-
-## 🔧 Common Issues & Fixes
-
-| Issue | Solution |
-|-------|----------|
-| `uvicorn: command not found` | `pip install uvicorn[standard]` |
-| `ModuleNotFoundError` | `pip install -r requirements.txt` |
-| `npm install fails` | `npm install --legacy-peer-deps` |
-| `Port 8000 in use` | `uvicorn app.main:app --port 8001` |
-| `Port 3000 in use` | `npm run dev -- -p 3001` |
-| `Database connection error` | Check `DATABASE_URL` in `.env` |
-| `Google OAuth error` | Check `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` |
-
----
-
-
----
-
-## 🤝 Team
-
-| Name | Role |
-|------|------|
-| Ahmed Asher | System Architecture & Integration |
-| Hasnat Ali Shah | GIS & Mobile Development |
-| Muhammad Aitisam Ahmed | ML Models & Dashboard Development |
-
----
-
-## 📄 License
-
-This project is part of Air University Islamabad's Final Year Project.
-
----
-
-**Happy Coding! 🚀**
-```
-
+Daily satellite ingestion runs from GitHub Actions rather than Vercel, which
+has no persistent scheduler and too short an execution budget for a backfill.

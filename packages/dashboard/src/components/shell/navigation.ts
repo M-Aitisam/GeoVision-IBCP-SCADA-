@@ -5,13 +5,22 @@
 // desktop and invisible on a phone.
 import {
   AlertTriangle,
+  BrainCircuit,
   Database,
   Droplets,
+  FileText,
   Globe2,
   LayoutDashboard,
+  LineChart,
+  Map as MapIcon,
   Radio,
   Satellite,
+  ScrollText,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
   Sprout,
+  Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -33,6 +42,62 @@ export interface NavSection {
   items: NavItem[]
 }
 
+/**
+ * The /admin sub-routes. Exported because both the sidebar and the admin page's
+ * own tab strip need them, and a second copy is how a route ends up in one and
+ * not the other.
+ *
+ * Operators see the operational pages; anything that exposes other people's
+ * accounts or actions is admin-only, matching the backend (`require_admin` on
+ * /auth/users and /intelligence/audit-logs, `require_operator` elsewhere).
+ */
+export const ADMIN_ITEMS: NavItem[] = [
+  {
+    // Not "Overview": the Situation section already has one, and two identical
+    // entries in one sidebar is a coin toss for the reader.
+    name: 'System overview',
+    href: '/admin',
+    icon: Settings,
+    roles: ['admin', 'operator'],
+    description: 'System health, pipeline and model operations',
+  },
+  {
+    name: 'Users',
+    href: '/admin/users',
+    icon: Users,
+    roles: ['admin'],
+    description: 'Accounts, roles and teams',
+  },
+  {
+    name: 'Alert config',
+    href: '/admin/alerts',
+    icon: ShieldCheck,
+    roles: ['admin', 'operator'],
+    description: 'Notification channels and alert thresholds',
+  },
+  {
+    name: 'Data quality',
+    href: '/admin/data-quality',
+    icon: Database,
+    roles: ['admin', 'operator'],
+    description: 'Per-dataset coverage, freshness and ingestion failures',
+  },
+  {
+    name: 'Model performance',
+    href: '/admin/model-performance',
+    icon: BrainCircuit,
+    roles: ['admin', 'operator'],
+    description: 'Trained drought model metrics and features',
+  },
+  {
+    name: 'Audit logs',
+    href: '/admin/audit-logs',
+    icon: ScrollText,
+    roles: ['admin'],
+    description: 'Recorded operator and system actions',
+  },
+]
+
 export const NAV_SECTIONS: NavSection[] = [
   {
     label: 'Situation',
@@ -50,10 +115,39 @@ export const NAV_SECTIONS: NavSection[] = [
         description: 'District-level map of hazard and vegetation conditions',
       },
       {
+        name: 'District Map',
+        href: '/geovision#map',
+        icon: MapIcon,
+        description: 'Drought, SPI, NDVI, LST, flood and risk layers by district',
+      },
+      {
         name: 'Alerts',
-        href: '/geovision#alerts',
+        href: '/geovision/alerts',
         icon: AlertTriangle,
-        description: 'Active alerts and their lifecycle',
+        description: 'Alert feed, acknowledgement and lifecycle',
+      },
+      {
+        name: 'Risk Index',
+        href: '/geovision/risk-index',
+        icon: ShieldAlert,
+        description: 'Multi-hazard risk by district with recommended actions',
+      },
+    ],
+  },
+  {
+    label: 'Analysis',
+    items: [
+      {
+        name: 'Trends',
+        href: '/geovision/trends',
+        icon: LineChart,
+        description: 'Drought score, NDVI, SPI and LST over time',
+      },
+      {
+        name: 'Reports',
+        href: '/geovision/reports',
+        icon: FileText,
+        description: 'Configurable PDF reports',
       },
     ],
   },
@@ -99,6 +193,10 @@ export const NAV_SECTIONS: NavSection[] = [
         description: 'Service health and last successful run',
       },
     ],
+  },
+  {
+    label: 'Administration',
+    items: ADMIN_ITEMS,
   },
 ]
 

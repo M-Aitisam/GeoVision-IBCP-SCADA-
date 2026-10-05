@@ -72,11 +72,26 @@ docker-data/
 # TypeScript
 *.tsbuildinfo
 
-
+# Next.js build outputs
 packages/dashboard/.next/
 packages/dashboard/out/
 
 # GitHub Pages
 .github/pages/
 
+# GEE local cache
 .gee/
+
+# Local backfill / export tooling and its output
+combine_exports.py
+export_supabase.py
+exports/
+exports_backup_*/
+combined_exports/
+
+# Backup zips
+ibcp_*.zip
+ibcp_export_*.zip
+ibcp_final_*.zip
+
+##

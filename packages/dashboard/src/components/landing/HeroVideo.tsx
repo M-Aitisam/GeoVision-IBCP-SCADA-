@@ -25,10 +25,21 @@
 import { useEffect, useRef, useState } from 'react'
 
 export interface HeroVideoProps {
-  /** Path under /public. Absent file → backdrop only, no console noise. */
+  /**
+   * Path under /public to the footage. **Opt-in: with no `src` and no
+   * `webmSrc`, no <video> element is created and no request is made.**
+   *
+   * These used to default to /videos/geovision-hero.*, which are not in the
+   * repository, so every landing-page view fired three requests that 404ed.
+   * The component was built to survive missing files, but "survive" meant
+   * failing three fetches rather than not making them.
+   */
   src?: string
   webmSrc?: string
+  /** Frame shown while the video buffers. Only used when there is a video. */
   poster?: string
+  /** The always-present still behind everything. Pass '' to omit it. */
+  stillSrc?: string
   /** Below this width the video is skipped entirely. */
   mobileBreakpoint?: number
   className?: string
@@ -39,9 +50,15 @@ export interface HeroVideoProps {
 const PRELOAD: 'none' | 'metadata' | 'auto' = 'metadata'
 
 export default function HeroVideo({
-  src = '/videos/geovision-hero.mp4',
-  webmSrc = '/videos/geovision-hero.webm',
-  poster = '/videos/geovision-hero-poster.jpg',
+  src,
+  webmSrc,
+  poster,
+  // Always painted, under everything: an authored orbital scene. This is the
+  // poster whether or not footage is ever added, which is why it is a layer of
+  // its own rather than the <video poster> attribute (SVG support there is
+  // inconsistent across browsers, and the attribute only applies while a video
+  // element exists at all).
+  stillSrc = '/images/hero-orbit.svg',
   mobileBreakpoint = 768,
   className = '',
 }: HeroVideoProps) {
@@ -116,7 +133,9 @@ export default function HeroVideo({
     return () => observer.disconnect()
   }, [shouldPlay])
 
-  const showVideo = shouldPlay && !failed
+  // No configured footage means no element, and therefore no failed request.
+  const hasFootage = Boolean(src || webmSrc)
+  const showVideo = shouldPlay && !failed && hasFootage
 
   return (
     <div
@@ -142,6 +161,23 @@ export default function HeroVideo({
             'radial-gradient(circle, hsl(var(--gv-primary) / 0.22), transparent 62%)',
         }}
       />
+
+      {/* Layer 1b — the still. Always present, so the hero has a real image
+          even with no footage configured. Decorative only: it is an authored
+          scene, never an acquisition. */}
+      {stillSrc && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={stillSrc}
+          alt=""
+          aria-hidden="true"
+          // No fetchPriority hint: React 18 does not recognise the camelCase
+          // prop and warns about it, and the gain is nil for a few kB of
+          // inline-able vector that is already the first thing in the markup.
+          decoding="async"
+          className="absolute inset-0 h-full w-full object-cover opacity-80"
+        />
+      )}
 
       {/* Layer 2/3 — poster, then video fading in over it once playable. */}
       {showVideo && (
