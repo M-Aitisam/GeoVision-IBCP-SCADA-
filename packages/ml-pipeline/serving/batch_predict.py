@@ -192,18 +192,40 @@ def score_past_predictions(conn, truth: pd.DataFrame, model_version: str) -> int
     return len(updates)
 
 
+def processed_config() -> PipelineConfig:
+    """PipelineConfig with the fit/split dates the processed training data used."""
+    from datetime import date as _date
+
+    from training.data import load_metadata
+
+    cfg = load_metadata()["config"]
+    as_date = lambda v: _date.fromisoformat(v) if v and v != "None" else None  # noqa: E731
+    return replace(
+        PipelineConfig(),
+        train_end=as_date(cfg["train_end"]),
+        val_end=as_date(cfg["val_end"]),
+        spi_fit_end=as_date(cfg.get("spi_fit_end")),
+        use_vci_for_ndvi=bool(cfg.get("use_vci_for_ndvi", False)),
+        loyo_climatology=bool(cfg.get("loyo_climatology", True)),
+    )
+
+
 # --------------------------------------------------------------------- main
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", choices=("db", "csv"), default="db")
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="CSV export (with --source csv)")
     parser.add_argument("--dry-run", action="store_true", help="Do not write to the database")
+    parser.add_argument("--processed-config", action="store_true",
+                        help="Build features with the split/fit dates of Data/processed/preprocess_metadata.json "
+                             "(the configuration the current models were trained with), not the 2016-2022 defaults")
     args = parser.parse_args(argv)
     started = time.perf_counter()
 
     Runtime = load_runtime_class()
     runtime = Runtime.from_file(ARTIFACT)
-    config = replace(PipelineConfig(), horizon_days=int(runtime.artifact.get("horizon_days", 14)))
+    config = processed_config() if args.processed_config else PipelineConfig()
+    config = replace(config, horizon_days=int(runtime.artifact.get("horizon_days", 14)))
     print(f"model {runtime.model_version}: {len(runtime.trees)} trees, {len(runtime.features)} features")
 
     engine = None

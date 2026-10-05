@@ -34,7 +34,7 @@ import {
   useHazards,
   usePipeline,
 } from '@/hooks/useGeovision'
-import { useGeovisionFilters } from '@/store/geovisionFilters'
+import { openRegion } from '@/store/intelligenceDrawer'
 import type { AlertSeverity, HazardKey, HazardLevel } from '@/services/api/geovisionApi'
 import EventsPanel from './EventsPanel'
 import {
@@ -123,7 +123,6 @@ const TD = 'px-3 py-2 text-xs text-content-muted whitespace-nowrap'
 
 export default function SituationCenter() {
   const [hazard, setHazard] = useState<HazardKey>('multi_hazard')
-  const selectRegion = useGeovisionFilters((s) => s.selectRegion)
 
   const brief = useBrief()
   const changes = useChanges()
@@ -263,7 +262,7 @@ export default function SituationCenter() {
                         <li key={id}>
                           <button
                             type="button"
-                            onClick={() => selectRegion(id)}
+                            onClick={() => openRegion(id)}
                             className="w-full text-left flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-surface-sunken focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                           >
                             <span className="text-xs text-content truncate">
@@ -356,8 +355,13 @@ export default function SituationCenter() {
                   {(hazards.data?.regions ?? []).map((r) => (
                     <tr
                       key={r.region_id}
-                      onClick={() => selectRegion(r.region_id)}
-                      className="cursor-pointer hover:bg-surface-sunken/50"
+                      onClick={() => openRegion(r.region_id)}
+                      onKeyDown={(k) => {
+                        if (k.key === 'Enter') openRegion(r.region_id)
+                      }}
+                      tabIndex={0}
+                      title="Open district intelligence"
+                      className="cursor-pointer hover:bg-surface-sunken/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                     >
                       <td className={`${TD} font-medium text-content`}>
                         {r.district ?? r.name ?? r.region_id}
@@ -416,9 +420,13 @@ export default function SituationCenter() {
                 className="p-2.5 rounded border border-line"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-medium text-content">
+                  <button
+                    type="button"
+                    onClick={() => openRegion(a.region_id)}
+                    className="text-left text-xs font-medium text-content hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  >
                     {a.hazard.replace('_', ' ')} · {a.region_name ?? a.region_id}
-                  </span>
+                  </button>
                   <LevelBadge level={a.severity} />
                 </div>
                 <p className="mt-1 text-[11px] text-content-muted">{a.reason}</p>

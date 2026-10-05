@@ -73,11 +73,25 @@ async def sync_geometry_stats(db: AsyncSession) -> StageResult:
     # The ORM model, not a hand-written table name. The table is
     # `gee_region_geometry` (it predates the gv_ prefix), and a raw string got
     # that wrong once already — the mapped class cannot.
-    row = (
-        await db.execute(
-            select(RegionGeometryCache).order_by(desc(RegionGeometryCache.generated_at)).limit(1)
+    # The export for the CURRENT region configuration — not merely the newest
+    # row, which can be a stale export for an old ROI (e.g. an empty one).
+    from app.ingestion.config import ingestion_settings as _roi_settings
+    from app.services.region_geometry import DEFAULT_SIMPLIFY_METRES, build_cache_key
+
+    row = await db.scalar(
+        select(RegionGeometryCache).where(
+            RegionGeometryCache.cache_key == build_cache_key(_roi_settings, DEFAULT_SIMPLIFY_METRES)
         )
-    ).scalars().first()
+    )
+    if row is None:
+        row = (
+            await db.execute(
+                select(RegionGeometryCache)
+                .where(RegionGeometryCache.feature_count > 0)
+                .order_by(desc(RegionGeometryCache.generated_at))
+                .limit(1)
+            )
+        ).scalars().first()
 
     if row is None:
         result.status = "partial"
@@ -90,14 +104,21 @@ async def sync_geometry_stats(db: AsyncSession) -> StageResult:
         }
         return result
 
+    # Excluded provinces are dropped here too: a boundary set cached before
+    # the exclusion still contains them, and adjacency must not point at them.
+    from app.ingestion.config import ingestion_settings
+    from app.services.region_geometry import drop_excluded_provinces
+
+    boundaries = drop_excluded_provinces(row.geojson or {}, ingestion_settings.roi_excluded_provinces)
+
     existing = await db.scalar(select(func.count()).select_from(RegionGeometryStats))
-    feature_count = len((row.geojson or {}).get("features", []))
+    feature_count = len(boundaries.get("features", []))
     if existing and existing >= feature_count:
         result.records_out = existing
         result.details = {"note": "geometry facts already current", "regions": existing}
         return result
 
-    facts = geo.facts_from_geojson(row.geojson or {})
+    facts = geo.facts_from_geojson(boundaries)
     if not facts:
         result.status = "partial"
         result.details = {"note": "stored boundaries produced no usable regions"}

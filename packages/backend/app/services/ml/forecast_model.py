@@ -48,7 +48,8 @@ def get_forecast_model() -> CatBoostRuntime:
         return _load(str(path))
     except Exception as exc:  # noqa: BLE001
         logger.exception("failed to load forecast model %s", path)
-        raise ForecastModelUnavailable(f"model artifact {path.name} failed to load: {exc}") from exc
+        # Exception type only: the message can carry a server path, and it reaches the browser.
+        raise ForecastModelUnavailable(f"model artifact {path.name} failed to load ({type(exc).__name__})") from exc
 
 
 def warm_up() -> None:

@@ -19,14 +19,23 @@ from training.extended_common import TRAINED_DIR, TabularData, parse_args, run_s
 
 
 def main(argv=None) -> None:
-    args = parse_args("Train CatBoost", argv)
+    import argparse
+
+    pre = argparse.ArgumentParser(add_help=False)
+    # Early-stopping metric. Macro F1 (the default) is unstable when the
+    # validation window holds only a handful of rows of some classes; log-loss
+    # ("MultiClass") is the stable alternative and is recorded in the metrics.
+    pre.add_argument("--eval-metric", default=PARAMS["eval_metric"])
+    known, rest = pre.parse_known_args(argv)
+    args = parse_args("Train CatBoost", rest)
+    overrides = {} if known.eval_metric == PARAMS["eval_metric"] else {"eval_metric": known.eval_metric}
     data = TabularData()
     train_pool = Pool(data.X["training"], data.yk("training"), weight=data.w_train)
     val_pool = Pool(data.X["validation"][data.val_known], data.yk("validation")[data.val_known])
     print(f"CatBoost: {len(data.features)} features, {len(data.y['training']):,} training rows", flush=True)
 
     def train_one(seed):
-        model = build_catboost(seed)
+        model = build_catboost(seed, **overrides)
         started = time.perf_counter()
         model.fit(train_pool, eval_set=val_pool)
         train_seconds = time.perf_counter() - started
@@ -42,7 +51,7 @@ def main(argv=None) -> None:
         "catboost", "CatBoost", train_one, seeds=args.seeds,
         model_path_for=lambda n: TRAINED_DIR / f"{n}_model.cbm",
         save_model=lambda m, p: m.save_model(str(p)),
-        extra={"family": "tree", "params": {k: v for k, v in PARAMS.items()},
+        extra={"family": "tree", "params": {**PARAMS, **overrides},
                "n_features": len(data.features), "features": data.features},
     )
 
