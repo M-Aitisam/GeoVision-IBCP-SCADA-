@@ -73,5 +73,5 @@ export const Select = forwardRef<
   HTMLSelectElement,
   SelectHTMLAttributes<HTMLSelectElement>
 >(function Select({ className, ...props }, ref) {
-  return <select ref={ref} className={cn(control, 'h-9 pr-8', className)} {...props} />
+  return <select ref={ref} className={cn(control, 'gv-select h-9 pr-8', className)} {...props} />
 })

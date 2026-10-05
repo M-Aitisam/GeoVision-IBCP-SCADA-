@@ -4,6 +4,7 @@
 import Link from 'next/link'
 import { Sprout } from 'lucide-react'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import { Panel, PanelHeader } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/States'
@@ -11,7 +12,7 @@ import { EmptyState } from '@/components/ui/States'
 function SoilContent() {
   return (
     <AppShell title="Soil & Crop Monitoring">
-      <div className="mx-auto max-w-5xl space-y-4">
+      <PageBody width="narrow">
         <Panel flush>
           <PanelHeader
             title="Salinity and land degradation"
@@ -34,7 +35,7 @@ function SoilContent() {
             }
           />
         </Panel>
-      </div>
+      </PageBody>
     </AppShell>
   )
 }

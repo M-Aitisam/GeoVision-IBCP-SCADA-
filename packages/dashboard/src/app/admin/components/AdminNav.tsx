@@ -1,0 +1,51 @@
+// packages/dashboard/src/app/admin/components/AdminNav.tsx
+'use client'
+
+// Sub-navigation shared by every /admin page, so the six routes read as one
+// section rather than six unrelated screens.
+//
+// The entries mirror components/shell/navigation.ts ADMIN_ITEMS — one source for
+// the sidebar and this strip would be ideal, and it is: this imports from there
+// rather than restating the list.
+import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+
+import { ADMIN_ITEMS } from '@/components/shell/navigation'
+import { cn } from '@/lib/cn'
+
+export default function AdminNav({ role }: { role: string | null | undefined }) {
+  const pathname = usePathname()
+  const normalised = (role ?? '').toLowerCase()
+  const items = ADMIN_ITEMS.filter(
+    (item) => !item.roles || item.roles.includes(normalised)
+  )
+
+  return (
+    <nav aria-label="Administration sections" className="-mx-1 overflow-x-auto">
+      <ul className="flex min-w-max gap-1 px-1">
+        {items.map((item) => {
+          // Trailing slashes: next.config.js uses `trailingSlash`, so the live
+          // pathname is "/admin/users/" while href is "/admin/users".
+          const here = pathname.replace(/\/$/, '') === item.href.replace(/\/$/, '')
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                aria-current={here ? 'page' : undefined}
+                className={cn(
+                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2.5 py-1.5 text-caption transition-colors duration-gv ease-gv',
+                  here
+                    ? 'border-brand/40 bg-brand-soft font-semibold text-brand'
+                    : 'border-line bg-surface text-content-muted hover:border-line-strong hover:text-content'
+                )}
+              >
+                <item.icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {item.name}
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
+  )
+}

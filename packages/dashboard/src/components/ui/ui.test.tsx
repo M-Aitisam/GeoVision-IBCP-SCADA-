@@ -51,8 +51,21 @@ describe('Metric', () => {
 
   it('renders a real zero as a value, distinctly from missing', () => {
     render(<Metric label="Alerts" value={0} />)
-    expect(screen.getByText('0.00')).toBeInTheDocument()
+    expect(screen.getByText('0')).toBeInTheDocument()
     expect(screen.queryByText(/no data in window/i)).not.toBeInTheDocument()
+  })
+
+  it('formats counts as grouped integers and fractions to two decimals', () => {
+    render(
+      <>
+        <Metric label="Observations" value={938650} />
+        <Metric label="Provinces" value={6} />
+        <Metric label="NDVI" value={0.381} />
+      </>
+    )
+    expect(screen.getByText('938,650')).toBeInTheDocument()
+    expect(screen.getByText('6')).toBeInTheDocument()
+    expect(screen.getByText('0.38')).toBeInTheDocument()
   })
 
   it('suppresses the delta when there is no value to compare against', () => {

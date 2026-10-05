@@ -635,6 +635,7 @@ export type HazardKey =
   | 'crop_stress'
   | 'heat_stress'
   | 'flood'
+  | 'building_damage'
 
 export type HazardLevel =
   | 'NORMAL'
@@ -646,6 +647,9 @@ export type HazardLevel =
   | 'MEDIUM'
   | 'HIGH'
   | 'CRITICAL'
+  | 'DESTROYED'
+  | 'PARTIAL'
+  | 'SAFE'
   | 'INSUFFICIENT_DATA'
 
 export type AlertSeverity = 'WATCH' | 'ADVISORY' | 'WARNING' | 'CRITICAL'
@@ -678,6 +682,21 @@ export interface HazardRegion {
   status: string
 }
 
+/** Module 6 classification, served by the backend rather than restated here. */
+export interface RiskBand {
+  level: string
+  min_score: number
+  max_score: number
+  recommended_action: string
+}
+
+export interface RiskClassification {
+  bands: RiskBand[]
+  weights: Record<string, number>
+  min_components: number
+  note: string
+}
+
 export interface HazardListResponse {
   status: string
   data_source: DataSource
@@ -685,8 +704,148 @@ export interface HazardListResponse {
   reference_date: string | null
   count: number
   regions: HazardRegion[]
+  classification?: RiskClassification
   calculation_version?: string
   disclaimer?: string
+  detail?: string
+}
+
+// --- Module 3: flood extent --------------------------------------------------
+
+/** 'ok' | 'no_pre_reference' | 'no_during_scenes' (null on pre-9.3 rows). */
+export type FloodExtentStatus = 'ok' | 'no_pre_reference' | 'no_during_scenes'
+
+export interface FloodExtentRegion {
+  region_id: string
+  province?: string | null
+  district?: string | null
+  name?: string
+  observation_date: string
+  severity: string | null
+  /** All water during the event window. */
+  water_area_km2: number | null
+  /** Above the district's seasonal baseline (flood engine), when it had one. */
+  new_water_area_km2: number | null
+  polygon_count: number | null
+  // Module 9.3 — pixel-level pre-flood vs during-flood change detection.
+  status?: FloodExtentStatus | null
+  event_id?: string | null
+  window_start?: string | null
+  pre_window_start?: string | null
+  pre_window_end?: string | null
+  pre_scene_count?: number | null
+  during_scene_count?: number | null
+  /** Water already present in the pre-flood reference (rivers, reservoirs). */
+  permanent_water_area_km2?: number | null
+  /** Water during the event that was dry before it — the flood extent. */
+  inundation_area_km2?: number | null
+  /** SRTM low-lying ground: context, never flood evidence. */
+  low_lying_area_km2?: number | null
+  inundation_low_lying_km2?: number | null
+  calculation_version?: string | null
+}
+
+export type FloodPhase =
+  | 'no_inundation'
+  | 'initial'
+  | 'expanding'
+  | 'peak'
+  | 'receding'
+  | 'receded'
+  | 'unavailable'
+
+export interface FloodProgressionPoint {
+  observation_date: string
+  window_start: string | null
+  pre_window_start: string | null
+  pre_window_end: string | null
+  status: FloodExtentStatus | null
+  inundation_area_km2: number | null
+  permanent_water_area_km2: number | null
+  water_area_km2: number | null
+  low_lying_area_km2: number | null
+  inundation_low_lying_km2: number | null
+  severity: string | null
+  event_id: string | null
+  calculation_version: string
+  phase: FloodPhase
+}
+
+export interface FloodProgressionResponse {
+  status: string
+  region_id: string
+  province?: string | null
+  district?: string | null
+  count: number
+  pre_flood_reference: { start: string; end: string; permanent_water_area_km2: number | null } | null
+  points: FloodProgressionPoint[]
+  min_inundation_km2: number
+  detail: string | null
+}
+
+export interface FloodExtentQuery {
+  province?: string
+  /** Either bound switches the response to history mode. */
+  start?: string
+  end?: string
+}
+
+export interface FloodExtentResponse {
+  status: string
+  data_source: DataSource
+  /** 'current' = each district's latest extent; 'history' = every row in range. */
+  mode?: 'current' | 'history'
+  count: number
+  regions?: FloodExtentRegion[]
+  geojson?: { type: 'FeatureCollection'; features: unknown[] }
+  features?: unknown[]
+  provenance?: {
+    threshold_db: number | null
+    max_slope_degrees: number | null
+    simplify_metres: number | null
+    source: string | null
+    calculation_version: string | null
+    note: string
+  }
+  detail?: string
+}
+
+// --- Module 5: building damage -----------------------------------------------
+
+export interface DamageRegion {
+  region_id: string
+  province?: string | null
+  district?: string | null
+  name?: string
+  level: string
+  damage_index: number | null
+  confidence: number | null
+  change_db: number | null
+  built_up_area_km2: number | null
+  damaged_area_km2: number | null
+  damage_density: number | null
+  pre_event_date: string | null
+  post_event_date: string | null
+  reason: string | null
+  status: string
+}
+
+export interface DamageResponse {
+  status: string
+  data_source: DataSource
+  reference_date: string | null
+  count: number
+  /** Always 'area'. The backend cannot classify individual buildings. */
+  unit_of_assessment?: string
+  levels?: string[]
+  districts_by_level?: Record<string, number>
+  totals?: Record<string, number>
+  regions: DamageRegion[]
+  building_counts: null
+  building_counts_unavailable_reason?: string
+  affected_population: null
+  affected_population_unavailable_reason?: string
+  limitations?: string[]
   detail?: string
 }
 
@@ -814,11 +973,77 @@ export interface FreshnessResponse {
   }>
 }
 
+/**
+ * `GET /intelligence/datasets` — the dataset registry the cascade maintains.
+ *
+ * Distinct from `/geovision/datasets` (CatalogResponse), which describes what
+ * each dataset IS. This one is its measured runtime state, and is the only place
+ * quality_score, coverage_pct and failure_count come from.
+ */
+export interface DatasetRegistryEntry {
+  dataset_id: string
+  name: string | null
+  gee_collection: string | null
+  satellite: string | null
+  provider: string | null
+  spatial_resolution_m: number | null
+  temporal_resolution: string | null
+  expected_update_days: number | null
+  earliest_observation: string | null
+  latest_observation: string | null
+  latest_available_at_source: string | null
+  last_attempted_ingestion: string | null
+  last_successful_ingestion: string | null
+  status: string | null
+  freshness_state: string | null
+  lag_days: number | null
+  processing_method: string | null
+  cloud_filter: string | null
+  bands: string[]
+  derived_indices: string[]
+  region_count: number | null
+  record_count: number | null
+  /** Percentage of expected region-days actually stored. */
+  coverage_pct: number | null
+  /** 0–1 composite from app/intelligence/quality.py. */
+  quality_score: number | null
+  failure_count: number | null
+  last_error: string | null
+  metadata: Record<string, unknown> | null
+  updated_at: string | null
+}
+
+export interface DatasetRegistryResponse {
+  status: string
+  count: number
+  datasets: DatasetRegistryEntry[]
+}
+
 export const intelligenceApi = {
   hazards: async (hazard: HazardKey = 'multi_hazard', query: GeovisionQuery = {}) => {
     const { data } = await apiClient.get<HazardListResponse>('/intelligence/hazards', {
       params: params(query, { hazard }),
     })
+    return data
+  },
+
+  floodExtent: async (query: FloodExtentQuery = {}) => {
+    const { data } = await apiClient.get<FloodExtentResponse>(
+      '/intelligence/flood/extent',
+      { params: query }
+    )
+    return data
+  },
+
+  floodProgression: async (regionId: string) => {
+    const { data } = await apiClient.get<FloodProgressionResponse>(
+      `/intelligence/flood/extent/${encodeURIComponent(regionId)}/progression`
+    )
+    return data
+  },
+
+  damage: async () => {
+    const { data } = await apiClient.get<DamageResponse>('/intelligence/damage')
     return data
   },
 
@@ -859,6 +1084,12 @@ export const intelligenceApi = {
 
   freshness: async () => {
     const { data } = await apiClient.get<FreshnessResponse>('/intelligence/freshness')
+    return data
+  },
+
+  /** Dataset registry: measured coverage, quality and failure counts. */
+  registry: async () => {
+    const { data } = await apiClient.get<DatasetRegistryResponse>('/intelligence/datasets')
     return data
   },
 

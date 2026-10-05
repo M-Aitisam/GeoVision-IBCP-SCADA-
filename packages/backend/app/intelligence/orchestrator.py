@@ -3,7 +3,8 @@
 
 Runs the post-ingestion chain:
 
-    registry → data_quality → baselines → features → hazards → alerts → brief
+    registry → data_quality → baselines → features → hazards → alerts →
+    forecast_alerts → notifications → brief
 
 Each stage is recorded in `gv_pipeline_stage_runs` before and after it executes,
 which buys three things the brief asks for:
@@ -41,6 +42,8 @@ from app.databases.timestampdb.models import utcnow
 from app.intelligence import analytics_service as analytics
 from app.intelligence import event_service
 from app.intelligence import registry_service
+from app.services.ml import forecast as ml_forecast
+from app.services.notifications import service as notification_service
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +58,15 @@ STAGE_BASELINES = "baselines"
 STAGE_FEATURES = "features"
 STAGE_HAZARDS = "hazards"
 STAGE_ALERTS = "alerts"
+# Section 9.7: ML-predicted escalation, then delivery of everything raised.
+STAGE_FORECAST_ALERTS = "forecast_alerts"
+STAGE_NOTIFICATIONS = "notifications"
 STAGE_BRIEF = "daily_brief"
 STAGE_GEOMETRY = "geometry_stats"
 STAGE_FLOOD = "flood_detection"
+# Module 5. Named for what it measures, not for the sensor, because the method
+# may later move to InSAR coherence without the stage changing meaning.
+STAGE_DAMAGE = "building_damage"
 STAGE_EVENTS = "events"
 STAGE_HOTSPOTS = "hotspots"
 STAGE_RECOVERY = "recovery"
@@ -73,12 +82,24 @@ DEPENDENCIES: dict[str, tuple[str, ...]] = {
     STAGE_FEATURES: (STAGE_BASELINES,),
     # Flood needs water-fraction features and region areas.
     STAGE_FLOOD: (STAGE_FEATURES, STAGE_GEOMETRY),
+    # Damage needs region areas and the stored built-up fraction, both of which
+    # live on the geometry stats. It does NOT depend on features: it reads raw
+    # pre/post backscatter directly, so a feature failure must not block it.
+    STAGE_DAMAGE: (STAGE_GEOMETRY,),
     STAGE_HAZARDS: (STAGE_FEATURES,),
     # Events consume every hazard score, flood included, so they run after
     # both scoring stages rather than after hazards alone.
     STAGE_EVENTS: (STAGE_HAZARDS,),
     STAGE_HOTSPOTS: (STAGE_HAZARDS, STAGE_GEOMETRY),
     STAGE_ALERTS: (STAGE_HAZARDS,),
+    # The forecast consumes the current drought level to decide whether a
+    # prediction is an escalation, so it needs hazards scored first.
+    STAGE_FORECAST_ALERTS: (STAGE_HAZARDS,),
+    # Delivery depends on the hazard alert stage only. If the forecast stage
+    # fails, the alerts that WERE raised must still go out; making delivery
+    # wait on a model that may not even be trained would make the whole
+    # notification path contingent on an optional feature.
+    STAGE_NOTIFICATIONS: (STAGE_ALERTS,),
     STAGE_RECOVERY: (STAGE_EVENTS,),
     STAGE_BRIEF: (),
 }
@@ -90,10 +111,13 @@ STAGE_ORDER: tuple[str, ...] = (
     STAGE_BASELINES,
     STAGE_FEATURES,
     STAGE_FLOOD,
+    STAGE_DAMAGE,
     STAGE_HAZARDS,
     STAGE_EVENTS,
     STAGE_HOTSPOTS,
     STAGE_ALERTS,
+    STAGE_FORECAST_ALERTS,
+    STAGE_NOTIFICATIONS,
     STAGE_RECOVERY,
     STAGE_BRIEF,
 )
@@ -237,9 +261,18 @@ async def run_cycle(
         STAGE_FEATURES: lambda: analytics.compute_features(db, reference_date=reference_date),
         STAGE_HAZARDS: lambda: analytics.compute_hazards(db, reference_date=reference_date),
         STAGE_ALERTS: lambda: analytics.evaluate_alerts(db, reference_date=reference_date),
+        STAGE_FORECAST_ALERTS: lambda: ml_forecast.evaluate_forecast_alerts(
+            db, reference_date=reference_date
+        ),
+        STAGE_NOTIFICATIONS: lambda: notification_service.dispatch_notifications(
+            db, reference_date=reference_date
+        ),
         STAGE_BRIEF: lambda: analytics.generate_brief(db, reference_date=reference_date),
         STAGE_GEOMETRY: lambda: event_service.sync_geometry_stats(db),
         STAGE_FLOOD: lambda: event_service.detect_floods(db, reference_date=reference_date),
+        STAGE_DAMAGE: lambda: event_service.assess_building_damage(
+            db, reference_date=reference_date
+        ),
         STAGE_EVENTS: lambda: event_service.update_events(db, reference_date=reference_date),
         STAGE_HOTSPOTS: lambda: event_service.detect_hotspots(db, reference_date=reference_date),
         STAGE_RECOVERY: lambda: event_service.compute_recovery(db, reference_date=reference_date),
