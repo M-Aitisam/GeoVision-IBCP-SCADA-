@@ -1,245 +1,150 @@
 // packages/dashboard/src/app/admin/model-performance/page.tsx
 'use client'
 
-// F7 — model performance.
+// ML Intelligence — Model Overview.
 //
-// Everything comes from GET /ml/model/info, which reads the trained artifact's
-// own metadata. With no artifact the endpoint answers `not_implemented` and this
-// page says so; it never shows the proposal's *target* numbers as if they had
-// been achieved.
-//
-// The training script (packages/ml-pipeline/scripts/train_xgboost.py) computes
-// F1 (macro), R² and RMSE only. Accuracy, precision, recall and MAE are not
-// computed anywhere, so they are listed as not computed rather than left as
-// blanks that could be read as zeros.
-//
-// R² and RMSE carry a caveat on purpose: the model is an ordinal classifier, and
-// the training script itself labels them "ordinal-index diagnostic". Presenting
-// them as regression quality would overstate what they mean.
-import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
+// Everything comes from GET /ml/admin/overview: the deployed CatBoost
+// forecast's artifact and model card, the XGBoost specification model's state,
+// the model registry and stored forecasts. Target benchmarks are labelled as
+// targets and compared only with measured values; nothing is estimated.
+import Link from 'next/link'
+import { ArrowRight } from 'lucide-react'
+
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
-import Metric from '@/components/ui/Metric'
-import SeverityBadge from '@/components/ui/SeverityBadge'
-import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
-import { useAuth } from '@/context/AuthContext'
-import { useModelInfo } from '@/hooks/useOperations'
 import { formatDateTime } from '@/lib/dateRange'
-import { apiErrorMessage } from '@/utils/axios'
-import AdminNav from '../components/AdminNav'
+import {
+  count,
+  DataFlow,
+  fx,
+  MetricDefinitions,
+  MlPage,
+  ModelStatusCard,
+  NA,
+  NotTrained,
+  StatusPill,
+  TargetVsActual,
+  Value,
+} from './components/ml'
 
-function ModelPerformance() {
-  const { user } = useAuth()
-  const model = useModelInfo(true)
-  const m = model.data?.model ?? null
-
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <AppShell title="Model performance">
-      <PageBody>
-        <AdminNav role={user?.role} />
+    <div className="grid grid-cols-[10rem_1fr] gap-3 py-1.5 text-caption">
+      <dt className="text-content-subtle">{label}</dt>
+      <dd className="min-w-0 break-words text-content">{children}</dd>
+    </div>
+  )
+}
 
-        {model.isLoading ? (
-          <Panel flush>
-            <PanelHeader title="Drought prediction model" subtitle="GET /ml/model/info" />
-            <PanelLoading rows={4} />
-          </Panel>
-        ) : model.isError ? (
-          <Panel flush>
-            <PanelHeader title="Drought prediction model" />
-            <ErrorState
-              title="Unable to load model information."
-              message={apiErrorMessage(model.error)}
-              onRetry={() => model.refetch()}
-            />
-          </Panel>
-        ) : !m ? (
-          <Panel flush>
-            <PanelHeader title="Drought prediction model" subtitle="GET /ml/model/info" />
-            <EmptyState
-              title="No evaluation data available."
-              description={
-                model.data?.detail ??
-                'No trained model artifact exists yet. Train one with the ml-pipeline scripts, or dispatch retraining from the Administration overview.'
-              }
-            />
-          </Panel>
-        ) : (
+export default function ModelOverviewPage() {
+  return (
+    <MlPage title="ML Intelligence · Model overview">
+      {(o) => {
+        const d = o.deployed
+        const s = o.specification
+        const report = d.report
+        return (
           <>
-            <Panel flush>
-              <PanelHeader
-                title="Evaluation metrics"
-                subtitle={`Measured on the held-out test set at training time${
-                  m.n_test ? ` (${m.n_test.toLocaleString('en-US')} rows)` : ''
-                }`}
-              />
-              <PanelBody className="space-y-3">
-                <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
-                  <Metric
-                    label="F1 (macro)"
-                    value={m.f1_score === null ? null : Number(m.f1_score.toFixed(3))}
-                    hint="The headline metric: macro-averaged so a rare severe class counts as much as a common normal one."
-                  />
-                  <Metric
-                    label="R² (ordinal)"
-                    value={m.r2_score === null ? null : Number(m.r2_score.toFixed(3))}
-                    hint="Diagnostic over the ordinal class index, not regression quality."
-                  />
-                  <Metric
-                    label="RMSE (ordinal)"
-                    value={m.rmse === null ? null : Number(m.rmse.toFixed(3))}
-                    higherIsBetter={false}
-                    hint="Average class-index error; 1.0 means typically one severity band out."
-                  />
-                  <Metric
-                    label="Test rows"
-                    value={m.n_test}
-                    hint="How much evidence the metrics rest on."
-                  />
-                </div>
+            <ModelStatusCard o={o} />
 
-                <div className="flex flex-wrap items-center gap-3 text-caption">
-                  <span className="inline-flex items-center gap-1.5">
-                    Target (F1 ≥ 0.70 and R² ≥ 0.70):
-                    <SeverityBadge
-                      level={
-                        m.meets_target === null
-                          ? null
-                          : m.meets_target
-                            ? 'NORMAL'
-                            : 'SEVERE'
-                      }
-                      label={
-                        m.meets_target === null
-                          ? 'Not assessed'
-                          : m.meets_target
-                            ? 'Met'
-                            : 'Not met'
-                      }
-                    />
-                  </span>
-                  <span className="text-content-muted">
-                    Version <span className="gv-numeric">{m.version ?? '—'}</span> · trained{' '}
-                    {formatDateTime(m.trained_at)} · horizon {m.lead_time_weeks ?? '—'} week(s)
-                  </span>
-                </div>
-
-                {m.metrics_not_computed.length > 0 && (
-                  <p role="note" className="rounded border border-line bg-surface-sunken p-3 text-caption text-content-muted">
-                    Not computed by the training script, so not shown:{' '}
-                    {m.metrics_not_computed.join(', ')}. Adding them means changing
-                    <code className="mx-1 rounded bg-surface px-1 py-0.5 text-micro">
-                      packages/ml-pipeline/scripts/train_xgboost.py
-                    </code>
-                    and retraining. They are deliberately absent rather than estimated here.
-                  </p>
-                )}
-                {!m.registered_in_db && (
-                  <p className="text-caption text-content-subtle">
-                    This model version is not registered in <code className="text-micro">gv_model_versions</code>,
-                    so per-class precision and recall are unavailable. See docs/backend-api-gaps.md.
-                  </p>
-                )}
-              </PanelBody>
-            </Panel>
-
-            {m.confusion_matrix && m.confusion_matrix.length > 0 && (
+            <div className="grid gap-4 xl:grid-cols-2">
               <Panel flush>
                 <PanelHeader
-                  title="Confusion matrix"
-                  subtitle="Rows = actual severity, columns = predicted. The diagonal is correct."
+                  title="Deployed forecast model"
+                  subtitle="Serves the 14-day drought forecasts"
+                  actions={<StatusPill status={d.status} />}
                 />
                 <PanelBody>
-                  <div className="overflow-x-auto">
-                    <table className="text-caption">
-                      <caption className="sr-only">
-                        Confusion matrix of actual against predicted severity class
-                      </caption>
-                      <thead>
-                        <tr>
-                          <th scope="col" className="px-2 py-1 text-left text-micro uppercase tracking-wider text-content-subtle">
-                            Actual ↓ / Predicted →
-                          </th>
-                          {m.classes.map((c) => (
-                            <th
-                              key={c}
-                              scope="col"
-                              className="px-2 py-1 text-right text-micro uppercase tracking-wider text-content-subtle"
-                            >
-                              {c}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {m.confusion_matrix.map((row, i) => (
-                          <tr key={m.classes[i] ?? i} className="border-t border-line-subtle">
-                            <th scope="row" className="px-2 py-1 text-left font-medium text-content">
-                              {m.classes[i] ?? `class ${i}`}
-                            </th>
-                            {row.map((count, j) => (
-                              <td
-                                key={j}
-                                className={`gv-numeric px-2 py-1 text-right ${
-                                  i === j
-                                    ? 'font-semibold text-sev-ok'
-                                    : count > 0
-                                      ? 'text-sev-critical'
-                                      : 'text-content-subtle'
-                                }`}
-                              >
-                                {count}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  {d.status !== 'TRAINED' ? (
+                    <NotTrained />
+                  ) : (
+                    <dl className="divide-y divide-line-subtle">
+                      <Row label="Model">Drought Prediction Model</Row>
+                      <Row label="Algorithm">{d.model}</Row>
+                      <Row label="Purpose"><Value v={d.task} /></Row>
+                      <Row label="Target label"><Value v={d.label} /></Row>
+                      <Row label="Version"><span className="font-mono">{d.model_version}</span></Row>
+                      <Row label="Training date"><Value v={d.exported_at ? formatDateTime(d.exported_at) : null} /></Row>
+                      <Row label="Dataset size">
+                        <Value v={o.dataset.total_records != null ? `${count(o.dataset.total_records)} ${o.dataset.unit}` : null} />
+                      </Row>
+                      <Row label="Number of features">{d.n_features}</Row>
+                      <Row label="Training duration">
+                        <Value v={report?.training_seconds != null ? `${Math.round(report.training_seconds)} s (kept seed ${d.kept_seed})` : null} />
+                      </Row>
+                      <Row label="Validation method">
+                        Chronological split — train {d.training_period?.train}, validate {d.training_period?.validation}, test{' '}
+                        {d.training_period?.test}
+                      </Row>
+                      <Row label="Last evaluation date">
+                        <Value v={d.exported_at ? `${formatDateTime(d.exported_at)} (model card at export)` : null} />
+                      </Row>
+                      <Row label="Test F1 (macro / weighted)">
+                        {fx(d.metrics?.test_served?.f1_macro) ?? NA} / {fx(d.metrics?.test_served?.f1_weighted) ?? NA}
+                      </Row>
+                    </dl>
+                  )}
                 </PanelBody>
               </Panel>
-            )}
 
-            <div className="grid gap-4 lg:grid-cols-2">
               <Panel flush>
-                <PanelHeader title="Features" subtitle={`${m.features.length} inputs, in model order`} />
+                <PanelHeader
+                  title="Specification model"
+                  subtitle="The documented project scope (scripts/train_xgboost.py)"
+                  actions={<StatusPill status={s.status} />}
+                />
                 <PanelBody>
-                  <ul className="flex flex-wrap gap-1.5">
-                    {m.features.map((f) => (
-                      <li
-                        key={f}
-                        className="gv-numeric rounded-sm border border-line bg-surface-sunken px-1.5 py-0.5 text-micro text-content"
-                      >
-                        {f}
-                      </li>
+                  <dl className="divide-y divide-line-subtle">
+                    <Row label="Algorithm">{s.model}</Row>
+                    <Row label="Purpose">{s.purpose}</Row>
+                    <Row label="Parameters">
+                      {s.params.n_estimators} estimators · max depth {s.params.max_depth} · learning rate {s.params.learning_rate}
+                    </Row>
+                    <Row label="Validation">{s.validation}</Row>
+                    <Row label="Features">{s.features.join(', ')}</Row>
+                    <Row label="Status">
+                      {s.status === 'TRAINED' ? (
+                        `Trained${s.trained_at ? ` ${formatDateTime(s.trained_at)}` : ''}`
+                      ) : (
+                        <span className="text-content-muted">
+                          Not trained. No artifact has been produced by its pipeline yet; its metrics will appear here once
+                          one is.
+                        </span>
+                      )}
+                    </Row>
+                  </dl>
+                  <Link
+                    href="/admin/model-performance/training"
+                    className="mt-2 inline-flex items-center gap-1 text-caption text-brand hover:underline"
+                  >
+                    Training configuration <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                </PanelBody>
+              </Panel>
+            </div>
+
+            <TargetVsActual o={o} />
+
+            <DataFlow o={o} />
+
+            {d.notes && d.notes.length > 0 && (
+              <Panel flush>
+                <PanelHeader title="Model card notes" subtitle="Written by the training pipeline at export" />
+                <PanelBody>
+                  <ul className="list-disc space-y-1 pl-5 text-caption text-content-muted">
+                    {d.notes.map((n) => (
+                      // Notes cite pipeline report files ("(see results/...)");
+                      // file locations stay out of the UI.
+                      <li key={n}>{n.replace(/\s*\(see [^)]*\)/g, '')}</li>
                     ))}
                   </ul>
                 </PanelBody>
               </Panel>
-              <Panel flush>
-                <PanelHeader title="Severity classes" subtitle="Ordered, lowest severity first" />
-                <PanelBody>
-                  <ol className="flex flex-wrap gap-1.5">
-                    {m.classes.map((c) => (
-                      <li key={c} className="inline-flex">
-                        <SeverityBadge level={c.toUpperCase()} label={c} />
-                      </li>
-                    ))}
-                  </ol>
-                </PanelBody>
-              </Panel>
-            </div>
-          </>
-        )}
-      </PageBody>
-    </AppShell>
-  )
-}
+            )}
 
-export default function ModelPerformancePage() {
-  return (
-    <ProtectedRoute roles={['admin', 'operator']}>
-      <ModelPerformance />
-    </ProtectedRoute>
+            <MetricDefinitions />
+          </>
+        )
+      }}
+    </MlPage>
   )
 }
