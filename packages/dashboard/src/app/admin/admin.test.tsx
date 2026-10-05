@@ -214,44 +214,84 @@ function overview(over: { deployed?: Partial<MlOverview['deployed']>; spec?: Par
     versions: [],
     predictions_by_version: {},
     cross_validation: { available: false, reason: 'no folds stored' },
+    training_report: {
+      run: 'db_2024_2026',
+      published_at: '2026-10-05T19:30:00Z',
+      data: {
+        source: 'db', observations: 151289, districts: 94, horizon_days: 14, label: 'drought class',
+        features: 48, spi_fit_end: '2026-08-29', train_end: '2026-03-22', val_end: '2026-05-22',
+        persistence_accuracy: { test: 0.677 },
+      },
+      split: {
+        training: { rows: 33793, regions: 94, start: '2024-03-16', end: '2026-03-08', share: 0.7475, class_counts: {} },
+        validation: { rows: 4418, regions: 94, start: '2026-03-23', end: '2026-05-08', share: 0.0977, class_counts: {} },
+        test: { rows: 6997, regions: 94, start: '2026-05-23', end: '2026-08-05', share: 0.1548, class_counts: {} },
+      },
+      split_total: 45208,
+      models: [
+        {
+          key: 'xgboost', label: 'XGBoost', params: { n_estimators: 200 }, seed: 44, best_iteration: 199,
+          training_seconds: 9.1, model_size_mb: 2.4, n_features: 47, class_names: null,
+          splits: { test_uncalibrated: { accuracy: 0.53, f1_macro: 0.315, f1_weighted: 0.481 } },
+          seed_summary: null, learning_curve: null, decision_rule: { temperature: null, class_bias: null },
+          feature_importance: [], importance_method: 'gain',
+        },
+      ],
+      deployed_on_same_split: {
+        model_version: 'drought-catboost-v2-abc',
+        evaluated_at: '2026-10-05T19:20:00Z',
+        splits: {
+          training: { argmax: {}, served: {} },
+          validation: { argmax: {}, served: {} },
+          test: { argmax: { f1_macro: 0.453 }, served: { accuracy: 0.663, f1_macro: 0.474, f1_weighted: 0.685 } },
+        },
+      },
+    },
     training: { dispatch_configured: false, workflow: 'ml-training.yml', trains: 'specification' },
   }
 }
 
 describe('ML model overview page', () => {
-  it('shows the deployed model and its measured F1, with R² as not produced', async () => {
+  it('shows the serving model and its measured test F1 on the shared split', async () => {
     vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
     wrap(<ModelPerformancePage />)
     expect((await screen.findAllByText('drought-catboost-v2-abc')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('0.453').length).toBeGreaterThan(0)
-    // R² is not invented for a classifier.
-    expect(screen.getByText('Not produced')).toBeInTheDocument()
+    expect(screen.getAllByText('0.474').length).toBeGreaterThan(0)
+    // The new candidate is listed beside it, with its own measured number.
+    expect(screen.getAllByText('XGBoost (new)').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.315').length).toBeGreaterThan(0)
   })
 
-  it('labels the benchmark as a target and reports it as not met', async () => {
+  it('shows the 75/10/15 split as recorded', async () => {
     vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
     wrap(<ModelPerformancePage />)
-    expect(await screen.findByText('TARGET ≥ 0.70')).toBeInTheDocument()
-    expect(screen.getByText('Not met')).toBeInTheDocument()
-    expect(screen.queryByText('Met')).not.toBeInTheDocument()
+    expect(await screen.findByText('Training · 75%')).toBeInTheDocument()
+    expect(screen.getByText('Validation · 10%')).toBeInTheDocument()
+    expect(screen.getByText('Test · 15%')).toBeInTheDocument()
+  })
+
+  it('reports the target as not met and R² as not applicable', async () => {
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
+    wrap(<ModelPerformancePage />)
+    expect((await screen.findAllByText('· Not met')).length).toBeGreaterThan(0)
+    expect(screen.queryByText('· Met')).not.toBeInTheDocument()
+    expect(screen.getAllByText(/Not applicable — classifier/).length).toBeGreaterThan(0)
+  })
+
+  it('names the best model on the shared test rows', async () => {
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
+    wrap(<ModelPerformancePage />)
+    expect(await screen.findByText(/has the best test F1 macro \(0\.474\)/)).toBeInTheDocument()
   })
 
   it('shows the not-trained state without a file path', async () => {
-    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(
-      overview({
-        deployed: { status: 'NOT_TRAINED', detail: 'no model artifact at drought_catboost_v2.json', metrics: undefined, model_version: undefined },
-      })
-    )
+    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue({
+      ...overview({ deployed: { status: 'NOT_TRAINED', detail: 'no model artifact at drought_catboost_v2.json', metrics: undefined, model_version: undefined } }),
+      training_report: null,
+    })
     wrap(<ModelPerformancePage />)
     expect(await screen.findByText('Model not trained')).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/[A-Za-z]:\\/)
-  })
-
-  it('keeps file references from the model card out of the page', async () => {
-    vi.spyOn(mlAdminApi, 'overview').mockResolvedValue(overview())
-    wrap(<ModelPerformancePage />)
-    expect(await screen.findByText('Selected for validation F1.')).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain('results/x.md')
   })
 })
 

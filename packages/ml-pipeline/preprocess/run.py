@@ -86,8 +86,12 @@ def run_pipeline(
 
     step("6/8 features (lags, rolling, anomalies, SPI-3, temporal)")
     frame = features.build_features(
-        daily, spi_window_days=config.spi_window_days, fit_end=config.fit_end
+        daily, spi_window_days=config.spi_window_days, fit_end=config.fit_end,
+        spi_fit_end=config.spi_fit_end,
     )
+    if config.spi_fit_end and config.spi_fit_end > config.fit_end:
+        log(f"  NOTE SPI fitted on rainfall up to {config.spi_fit_end} (beyond training end "
+            f"{config.fit_end}): validation/test rainfall informs the SPI distribution")
     frame = frame.merge(meta, left_on="region_id", right_index=True, how="left")
     log(f"  spi_3month available on {frame['spi_3month'].notna().mean():.1%} of rows")
 
@@ -183,6 +187,9 @@ def parse_args(argv=None) -> PipelineConfig:
     parser.add_argument("--vci", dest="use_vci", action=argparse.BooleanOptionalAction,
                         default=defaults.use_vci_for_ndvi,
                         help="NDVI component of the label: VCI (--vci) or backend scaling (--no-vci)")
+    parser.add_argument("--spi-fit-end", type=date.fromisoformat, default=None,
+                        help="Fit SPI on rainfall up to this date (default: --train-end). "
+                             "Later than --train-end shares val/test RAINFALL with the fit; opt-in.")
     parser.add_argument("--loyo-climatology", action=argparse.BooleanOptionalAction,
                         default=defaults.loyo_climatology,
                         help="Leave-one-year-out climatology features for training rows")
@@ -199,6 +206,7 @@ def parse_args(argv=None) -> PipelineConfig:
         val_end=args.val_end,
         use_vci_for_ndvi=args.use_vci,
         loyo_climatology=args.loyo_climatology,
+        spi_fit_end=args.spi_fit_end,
     )
 
 

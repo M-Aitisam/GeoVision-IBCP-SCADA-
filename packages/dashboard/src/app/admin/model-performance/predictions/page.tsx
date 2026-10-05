@@ -17,8 +17,10 @@ import SeverityBadge from '@/components/ui/SeverityBadge'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useHierarchy } from '@/hooks/useGeovision'
 import { useAdminPredictions } from '@/hooks/useMlAdmin'
+import { cn } from '@/lib/cn'
 import { formatDateTime, formatDay } from '@/lib/dateRange'
-import type { PredictionQuery } from '@/services/api/mlAdminApi'
+import { modelViews, type ModelView } from '@/lib/mlModels'
+import type { AdminPrediction, PredictionQuery } from '@/services/api/mlAdminApi'
 import { openRegion } from '@/store/intelligenceDrawer'
 import { apiErrorMessage } from '@/utils/axios'
 import { MlPage } from '../components/ml'
@@ -35,8 +37,97 @@ const LEVEL: Record<string, string> = {
   Extreme: 'EXTREME',
 }
 
+/**
+ * One row per district, one column per model: each model's latest 2-week
+ * forecast for that district, straight from the stored rows.
+ */
+function CompareTable({ rows, views }: { rows: AdminPrediction[]; views: ModelView[] }) {
+  const byRegion = new Map<string, { district: string; province: string | null; ref: string; target: string; cells: Record<string, AdminPrediction> }>()
+  for (const r of rows) {
+    const view = views.find((v) => v.version === r.model_version)
+    if (!view) continue
+    const entry = byRegion.get(r.region_id) ?? {
+      district: r.district ?? r.region_id,
+      province: r.province,
+      ref: r.prediction_date,
+      target: r.forecast_date,
+      cells: {},
+    }
+    const prev = entry.cells[view.key]
+    if (!prev || r.forecast_date > prev.forecast_date) entry.cells[view.key] = r
+    byRegion.set(r.region_id, entry)
+  }
+  const list = Array.from(byRegion.entries()).sort((a, b) => a[1].district.localeCompare(b[1].district))
+  if (list.length === 0) return <EmptyState title="No forecasts match." description="Try clearing the filters." />
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-caption">
+        <caption className="sr-only">Each model&apos;s 2-week forecast per district</caption>
+        <thead className="bg-canvas/50 text-micro uppercase tracking-wider text-content-subtle">
+          <tr>
+            <th scope="col" className="px-3 py-2 text-left font-medium">District</th>
+            <th scope="col" className="px-3 py-2 text-left font-medium">Today</th>
+            {views.map((v) => (
+              <th key={v.key} scope="col" className="px-3 py-2 text-left font-medium">{v.label}</th>
+            ))}
+            <th scope="col" className="px-3 py-2 text-left font-medium">Agree?</th>
+            <th scope="col" className="px-3 py-2" />
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-subtle">
+          {list.map(([regionId, e]) => {
+            const classes = views.map((v) => e.cells[v.key]?.predicted_class).filter(Boolean)
+            const agree = classes.length > 1 && new Set(classes).size === 1
+            const today = Object.values(e.cells)[0]?.current_class ?? null
+            return (
+              <tr key={regionId}>
+                <td className="whitespace-nowrap px-3 py-1.5">
+                  <span className="text-content">{e.district}</span>
+                  <span className="block text-micro text-content-subtle">{e.province ?? '—'}</span>
+                </td>
+                <td className="px-3 py-1.5 text-content-muted">{today ?? '—'}</td>
+                {views.map((v) => {
+                  const c = e.cells[v.key]
+                  return (
+                    <td key={v.key} className="whitespace-nowrap px-3 py-1.5">
+                      {c?.predicted_class ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <SeverityBadge level={LEVEL[c.predicted_class] ?? c.predicted_class} label={c.predicted_class} />
+                          <span className="gv-numeric text-micro text-content-subtle">
+                            {c.confidence == null ? '' : `${Math.round(c.confidence * 100)}%`}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-content-subtle">—</span>
+                      )}
+                    </td>
+                  )
+                })}
+                <td className={cn('px-3 py-1.5 text-micro', agree ? 'text-sev-ok' : 'text-content-subtle')}>
+                  {classes.length < 2 ? '—' : agree ? 'All agree' : 'Differ'}
+                </td>
+                <td className="px-3 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openRegion(regionId)}
+                    aria-label={`District intelligence for ${e.district}`}
+                    className="rounded p-1 text-content-subtle hover:bg-surface-sunken hover:text-content focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  >
+                    <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export default function PredictionsPage() {
-  const [q, setQ] = useState<PredictionQuery>({ limit: 200 })
+  const [q, setQ] = useState<PredictionQuery>({ limit: 1000 })
+  const [mode, setMode] = useState<'compare' | 'all'>('compare')
   const predictions = useAdminPredictions(q)
   const hierarchy = useHierarchy()
   const set = (patch: Partial<PredictionQuery>) => setQ((prev) => ({ ...prev, ...patch }))
@@ -54,8 +145,40 @@ export default function PredictionsPage() {
         const facets = data?.facets
         const loaded = data?.loaded_model_version ?? o.deployed.model_version ?? null
         const anyOld = rows.some((r) => !r.is_loaded_version)
+        const views = modelViews(o).filter((v) => v.version)
+        const summary = views.map((v) => {
+          const mine = rows.filter((r) => r.model_version === v.version)
+          const classes: Record<string, number> = {}
+          for (const r of mine) if (r.predicted_class) classes[r.predicted_class] = (classes[r.predicted_class] ?? 0) + 1
+          const refs = mine.map((r) => r.prediction_date).sort()
+          const targets = mine.map((r) => r.forecast_date).sort()
+          return { v, n: mine.length, classes, from: refs[0], to: refs[refs.length - 1], target: targets[targets.length - 1] }
+        })
         return (
           <>
+            <div className="grid gap-3 md:grid-cols-3">
+              {summary.map(({ v, n, classes, from, to, target }) => (
+                <div key={v.key} className="rounded border border-line bg-surface p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-label font-semibold text-content">{v.label}</span>
+                    <span className="text-micro uppercase tracking-wider text-content-subtle">{v.role === 'deployed' ? 'serving' : 'candidate'}</span>
+                  </div>
+                  <p className="gv-numeric mt-1 text-xl font-semibold text-content">
+                    {n} <span className="text-caption font-normal text-content-subtle">district forecasts</span>
+                  </p>
+                  <p className="text-micro text-content-subtle">
+                    {from ? `data as of ${formatDay(from)}${to && to !== from ? ` – ${formatDay(to)}` : ''} · for up to ${formatDay(target)}` : 'none stored'}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {Object.entries(classes)
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([c, k]) => (
+                        <SeverityBadge key={c} level={LEVEL[c] ?? c} label={`${c} ${k}`} />
+                      ))}
+                  </div>
+                </div>
+              ))}
+            </div>
             <Panel flush>
               <PanelHeader title="Filters" subtitle="Applied on the server to stored forecasts" />
               <PanelBody className="flex flex-wrap items-end gap-3">
@@ -126,6 +249,40 @@ export default function PredictionsPage() {
               </div>
             )}
 
+            <div role="tablist" aria-label="View" className="inline-flex gap-1 rounded border border-line bg-surface p-1">
+              {(
+                [
+                  ['compare', 'Compare models'],
+                  ['all', 'All stored forecasts'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === k}
+                  onClick={() => setMode(k)}
+                  className={cn(
+                    'rounded-sm px-3 py-1.5 text-label font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+                    mode === k ? 'bg-brand text-brand-fg' : 'text-content-muted hover:bg-surface-sunken hover:text-content'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {mode === 'compare' && (
+              <Panel flush>
+                <PanelHeader
+                  title="2-week forecast per district, by model"
+                  subtitle="Each model's latest stored forecast · confidence is that model's probability for its class"
+                />
+                {predictions.isLoading ? <PanelLoading rows={6} /> : <CompareTable rows={rows} views={views} />}
+              </Panel>
+            )}
+
+            {mode === 'all' && (
             <Panel flush>
               <PanelHeader
                 title="Stored forecasts"
@@ -162,7 +319,7 @@ export default function PredictionsPage() {
                         <tr key={`${r.model_version}-${r.region_id}-${r.forecast_date}`} className={r.is_loaded_version ? undefined : 'text-content-muted'}>
                           <td className="whitespace-nowrap px-3 py-1.5">
                             <span className="text-content">{r.district ?? r.region_id}</span>
-                            <span className="block text-micro text-content-subtle">{r.province ?? '—'} · tehsil unavailable</span>
+                            <span className="block text-micro text-content-subtle">{r.province ?? '—'}</span>
                           </td>
                           <td className="gv-numeric whitespace-nowrap px-3 py-1.5">{formatDay(r.prediction_date)}</td>
                           <td className="gv-numeric whitespace-nowrap px-3 py-1.5">
@@ -207,6 +364,7 @@ export default function PredictionsPage() {
                 </p>
               )}
             </Panel>
+            )}
           </>
         )
       }}

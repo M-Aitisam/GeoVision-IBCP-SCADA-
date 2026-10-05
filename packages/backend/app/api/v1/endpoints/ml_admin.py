@@ -191,6 +191,22 @@ def _pipeline_report(card: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# Written by packages/ml-pipeline/training/publish_report.py next to the served
+# artifact, so it ships with the API (the pipeline's own results folder does not).
+TRAINING_REPORT = Path(__file__).resolve().parents[3] / "services" / "ml" / "artifacts" / "training_report.json"
+
+
+def _training_report() -> Optional[dict[str, Any]]:
+    """The latest training run's published report, or None when there is none."""
+    if not TRAINING_REPORT.exists():
+        return None
+    try:
+        return json.loads(TRAINING_REPORT.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("could not read training report: %s", type(exc).__name__)
+        return None
+
+
 def _split_usage(runtime) -> list[dict[str, Any]]:
     """How often the trees split on each feature — structural, not CatBoost's importance."""
     counts: Counter[int] = Counter()
@@ -341,8 +357,13 @@ async def overview(db: AsyncSession = Depends(get_db), _user: User = Depends(req
                 "parameters": r.hyperparameters,
                 "evaluation": "evaluated" if r.f1_score is not None else "not evaluated",
                 "performance": {"f1_macro": r.f1_score} if r.f1_score is not None else None,
-                # Not the loaded artifact, so not what is serving now.
-                "status": "FAILED" if (r.status or "").lower() == "failed" else "PREVIOUS",
+                # Not the loaded artifact, so not what is serving now. Candidates
+                # are trained-but-not-served models with their own forecasts.
+                "status": (
+                    "FAILED" if (r.status or "").lower() == "failed"
+                    else "CANDIDATE" if (r.status or "").lower() == "candidate"
+                    else "PREVIOUS"
+                ),
                 "registry_status": r.status,
                 "registered": True,
                 "forecasts": by_version.get(r.model_version, {}).get("forecasts", 0),
@@ -445,6 +466,7 @@ async def overview(db: AsyncSession = Depends(get_db), _user: User = Depends(req
                 "reported separately."
             ),
         },
+        "training_report": _training_report(),
         "training": {
             "dispatch_configured": dispatch_configured(),
             "workflow": settings.ML_TRAINING_WORKFLOW_FILE,
