@@ -16,6 +16,7 @@
 // and "measured as zero" are different facts about ingestion health.
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
+import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import Metric from '@/components/ui/Metric'
 import SeverityBadge from '@/components/ui/SeverityBadge'
@@ -27,6 +28,7 @@ import { formatDateTime, formatDay } from '@/lib/dateRange'
 import type { DatasetRegistryEntry } from '@/services/api/geovisionApi'
 import { apiErrorMessage } from '@/utils/axios'
 import AdminNav from '../components/AdminNav'
+import DamageProcessingPanel from '../components/DamageProcessingPanel'
 
 /** FRESH/DELAYED/STALE/UNAVAILABLE onto the one severity ramp. */
 function freshnessLevel(state: string | null): string | null {
@@ -69,7 +71,7 @@ function DataQuality() {
 
   return (
     <AppShell title="Data quality">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
+      <PageBody>
         <AdminNav role={user?.role} />
 
         <Panel flush>
@@ -302,7 +304,9 @@ function DataQuality() {
             </PanelBody>
           )}
         </Panel>
-      </div>
+
+        <DamageProcessingPanel />
+      </PageBody>
     </AppShell>
   )
 }

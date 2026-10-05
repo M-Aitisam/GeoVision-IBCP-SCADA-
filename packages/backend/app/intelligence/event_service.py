@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.databases.timestampdb.events import (
     EventObservation,
+    FloodExtent,
     HazardEvent,
     HazardHotspot,
     RecoveryMetric,
@@ -137,6 +138,83 @@ async def load_geometry_stats(db: AsyncSession) -> dict[str, RegionGeometryStats
 # ---------------------------------------------------------------------------
 
 
+#: How old a pixel-level change-detection extent may be and still stand in for
+#: a cycle's flood assessment (Module 9.3). Matches the default event window.
+EXTENT_MAX_AGE_DAYS = 12
+#: Confidence for a pixel-change assessment. One pre/during pair, no
+#: multi-year climatology, so it is reported as lower than a baseline score.
+PIXEL_CHANGE_CONFIDENCE = 0.5
+
+
+def _flood_row(
+    region_id: str,
+    reference_date: date,
+    assessment: Any,
+    *,
+    confidence: Optional[float],
+    component: str,
+    label: str,
+    data_quality: Optional[float],
+) -> dict[str, Any]:
+    payload = assessment.to_json()
+    return {
+        "region_id": region_id,
+        "hazard": "flood",
+        "reference_date": reference_date,
+        "score": assessment.score,
+        # A flood that cannot be assessed is INSUFFICIENT_DATA, never
+        # NORMAL: "not checked" and "checked and clear" are different.
+        "level": (
+            "INSUFFICIENT_DATA" if assessment.status != "ok" else assessment.severity
+        ),
+        "confidence": confidence if assessment.status == "ok" else None,
+        "contributors": {
+            "items": [
+                {
+                    "component": component,
+                    "label": label,
+                    "value": assessment.current_fraction,
+                    "anomaly": assessment.new_water_fraction,
+                    "weight": 1.0,
+                    "contribution": assessment.score or 0.0,
+                    "direction": "worsening" if (assessment.score or 0) > 0 else "stable",
+                    "detail": assessment.reason,
+                }
+            ],
+            "assessment": payload,
+        },
+        "primary_driver": "New surface water extent",
+        "reason": assessment.reason,
+        "previous_level": None,
+        "level_since": reference_date,
+        "consecutive_periods": 1,
+        "data_quality": data_quality,
+        "status": assessment.status,
+        "calculation_version": HAZARD_VERSION,
+    }
+
+
+async def _recent_change_extents(
+    db: AsyncSession, reference_date: date
+) -> dict[str, FloodExtent]:
+    """Each district's newest assessable pixel-change extent near the cycle."""
+    rows = (
+        await db.execute(
+            select(FloodExtent)
+            .where(
+                FloodExtent.status == "ok",
+                FloodExtent.inundation_area_km2.isnot(None),
+                FloodExtent.observation_date <= reference_date,
+                FloodExtent.observation_date
+                >= reference_date - timedelta(days=EXTENT_MAX_AGE_DAYS),
+            )
+            .distinct(FloodExtent.region_id)
+            .order_by(FloodExtent.region_id, FloodExtent.observation_date.desc())
+        )
+    ).scalars().all()
+    return {r.region_id: r for r in rows}
+
+
 async def detect_floods(
     db: AsyncSession, *, reference_date: Optional[date] = None
 ) -> StageResult:
@@ -146,6 +224,13 @@ async def detect_floods(
     flood-specific table, so the fused multi-hazard index, the ranking table
     and the alert engine all read flood the same way they read every other
     hazard — no special case anywhere downstream.
+
+    Two sources, one engine and one set of severity bands:
+      1. the district water fraction against its multi-year seasonal baseline
+         (preferred, when the baseline has the years to support it);
+      2. otherwise, a Module 9.3 pixel-level extent from Sentinel-1
+         pre-flood vs during-flood change detection, where the pre-flood
+         reference composite is the baseline. Lower confidence, and said so.
     """
     result = StageResult(stage="flood_detection")
     reference_date = reference_date or datetime.now(timezone.utc).date()
@@ -159,26 +244,24 @@ async def detect_floods(
             )
         )
     ).scalars().all()
-    result.records_in = len(features)
+    extents = await _recent_change_extents(db, reference_date)
+    result.records_in = len(features) + len(extents)
 
-    if not features:
+    if not features and not extents:
         result.status = "partial"
         result.details = {
             "note": (
-                "no water_fraction features for this cycle. Sentinel-1 must be "
-                "ingested with the water_fraction derived metric before flood "
-                "detection can run."
+                "no water_fraction features and no pixel-change flood extents for "
+                "this cycle. Sentinel-1 must be ingested with the water_fraction "
+                "derived metric, or a flood extent computed, before flood detection "
+                "can run."
             )
         }
         return result
 
     stats = await load_geometry_stats(db)
-    geography = await _region_geography(db)
 
-    rows: list[dict[str, Any]] = []
-    detected = 0
-    unknown = 0
-
+    rows: dict[str, dict[str, Any]] = {}
     for feature in features:
         region_stats = stats.get(feature.region_id)
         assessment = flood_engine.assess(
@@ -190,67 +273,62 @@ async def detect_floods(
             region_area_km2=region_stats.area_km2 if region_stats else None,
             data_quality=feature.quality_score,
         )
-
-        if assessment.status != "ok":
-            unknown += 1
-        elif assessment.severity != flood_engine.NONE:
-            detected += 1
-
-        payload = assessment.to_json()
-        rows.append(
-            {
-                "region_id": feature.region_id,
-                "hazard": "flood",
-                "reference_date": reference_date,
-                "score": assessment.score,
-                # A flood that cannot be assessed is INSUFFICIENT_DATA, never
-                # NORMAL: "not checked" and "checked and clear" are different.
-                "level": (
-                    "INSUFFICIENT_DATA"
-                    if assessment.status != "ok"
-                    else assessment.severity
-                ),
-                "confidence": (
-                    round(min(1.0, (feature.baseline_years or 0) / 10.0), 2)
-                    if assessment.status == "ok"
-                    else None
-                ),
-                "contributors": {
-                    "items": [
-                        {
-                            "component": "water_fraction_anomaly",
-                            "label": "New surface water",
-                            "value": assessment.current_fraction,
-                            "anomaly": assessment.new_water_fraction,
-                            "weight": 1.0,
-                            "contribution": assessment.score or 0.0,
-                            "direction": "worsening"
-                            if (assessment.score or 0) > 0
-                            else "stable",
-                            "detail": assessment.reason,
-                        }
-                    ],
-                    "assessment": payload,
-                },
-                "primary_driver": "New surface water extent",
-                "reason": assessment.reason,
-                "previous_level": None,
-                "level_since": reference_date,
-                "consecutive_periods": 1,
-                "data_quality": feature.quality_score,
-                "status": assessment.status,
-                "calculation_version": HAZARD_VERSION,
-            }
+        rows[feature.region_id] = _flood_row(
+            feature.region_id,
+            reference_date,
+            assessment,
+            confidence=round(min(1.0, (feature.baseline_years or 0) / 10.0), 2),
+            component="water_fraction_anomaly",
+            label="New surface water",
+            data_quality=feature.quality_score,
         )
 
-    if rows:
-        await _upsert(db, HazardScore, rows, "uq_hazard_score_identity")
+    pixel_change = 0
+    for region_id, extent in extents.items():
+        existing = rows.get(region_id)
+        if existing is not None and existing["status"] == "ok":
+            continue  # the multi-year baseline assessment is preferred
+        region_stats = stats.get(region_id)
+        area = region_stats.area_km2 if region_stats else None
+        if not area:
+            continue
+        permanent = extent.permanent_water_area_km2 or 0.0
+        # current - baseline = the pixel-level NEW inundation exactly.
+        assessment = flood_engine.assess(
+            region_id=region_id,
+            current_fraction=(permanent + extent.inundation_area_km2) / area,
+            baseline_fraction=permanent / area,
+            region_area_km2=area,
+        )
+        assessment.reason = (
+            "Sentinel-1 pre-flood vs during-flood change detection "
+            f"({extent.pre_window_start}..{extent.pre_window_end} vs to "
+            f"{extent.observation_date}; no multi-year baseline): {assessment.reason}"
+        )
+        rows[region_id] = _flood_row(
+            region_id,
+            reference_date,
+            assessment,
+            confidence=PIXEL_CHANGE_CONFIDENCE,
+            component="sar_change_detection",
+            label="New inundation (pre vs during flood)",
+            data_quality=None,
+        )
+        pixel_change += 1
 
+    if rows:
+        await _upsert(db, HazardScore, list(rows.values()), "uq_hazard_score_identity")
+
+    detected = sum(
+        1 for r in rows.values()
+        if r["status"] == "ok" and r["level"] != flood_engine.NONE
+    )
     result.records_out = len(rows)
     result.details = {
         "assessed": len(rows),
         "flood_detected": detected,
-        "insufficient_data": unknown,
+        "insufficient_data": sum(1 for r in rows.values() if r["status"] != "ok"),
+        "from_pixel_change": pixel_change,
         "parameters": flood_engine.DEFAULT_PARAMETERS.__dict__,
     }
     logger.info("flood detection: %s", result.details)
@@ -300,6 +378,92 @@ async def _mean_vv(
     }
 
 
+#: A Module 9.5 building-level assessment stands in for a cycle's area-level
+#: damage score while its post-flood window ended this recently.
+BUILDING_LEVEL_MAX_AGE_DAYS = 45
+#: Confidence for a building-level score: per-footprint GRD amplitude change
+#: is still a proxy (no InSAR coherence), so capped like the area path.
+BUILDING_LEVEL_CONFIDENCE = 0.6
+
+
+async def _recent_building_assessments(db: AsyncSession, reference_date: date) -> dict[str, Any]:
+    """Each district's newest classified Module 9.5 assessment near the cycle."""
+    from app.databases.timestampdb.events import DamageAssessment
+
+    rows = (
+        await db.execute(
+            select(DamageAssessment)
+            .where(
+                DamageAssessment.status.in_(("ok", "partial")),
+                DamageAssessment.damage_index.isnot(None),
+                DamageAssessment.post_window_end <= reference_date,
+                DamageAssessment.post_window_end
+                >= reference_date - timedelta(days=BUILDING_LEVEL_MAX_AGE_DAYS),
+            )
+            .distinct(DamageAssessment.region_id)
+            .order_by(DamageAssessment.region_id, DamageAssessment.started_at.desc())
+        )
+    ).scalars().all()
+    return {r.region_id: r for r in rows}
+
+
+def _building_level_row(a: Any, reference_date: date) -> dict[str, Any]:
+    """Hazard-score row from a building-level assessment (Module 9.5 → 9.6/9.7).
+
+    The score is the normalised damage index; the level uses the same index
+    cuts as the area path, so the risk index and alerts read both alike.
+    """
+    level = damage_engine.classify(a.damage_index)
+    counts = {
+        "destroyed": a.destroyed, "partial": a.partial, "safe": a.safe,
+        "insufficient_data": a.insufficient,
+        "damage_density_pct": a.damage_density_pct,
+        "destroyed_share_pct": a.destroyed_share_pct,
+        "partial_share_pct": a.partial_share_pct,
+    }
+    reason = (
+        f"Building-level Sentinel-1 assessment {a.id[:8]}: {a.destroyed} destroyed, "
+        f"{a.partial} partial, {a.safe} safe of {(a.destroyed or 0) + (a.partial or 0) + (a.safe or 0)} "
+        f"assessed buildings (damage density {a.damage_density_pct}%)."
+    )
+    return {
+        "region_id": a.region_id,
+        "hazard": "building_damage",
+        "reference_date": reference_date,
+        "score": a.damage_index,
+        "level": level,
+        "confidence": BUILDING_LEVEL_CONFIDENCE,
+        "contributors": {
+            "items": [{
+                "component": "building_level_sar_change",
+                "label": "Buildings damaged (pre/post-flood Sentinel-1)",
+                "value": a.damage_density_pct,
+                "anomaly": a.damage_index,
+                "weight": 1.0,
+                "contribution": a.damage_index or 0.0,
+                "direction": "worsening" if (a.damage_index or 0) > 0 else "stable",
+                "detail": reason,
+            }],
+            "assessment": {
+                "unit_of_assessment": "building",
+                "assessment_id": a.id,
+                "event_id": a.event_id,
+                "post_window_end": a.post_window_end.isoformat() if a.post_window_end else None,
+                **counts,
+            },
+        },
+        "primary_driver": "Buildings damaged (pre/post-flood Sentinel-1)",
+        "reason": reason,
+        "previous_level": None,
+        "level_since": reference_date,
+        "consecutive_periods": 1,
+        "data_quality": None,
+        "status": "ok",
+        "calculation_version": HAZARD_VERSION,
+    }
+
+
+
 async def assess_building_damage(
     db: AsyncSession,
     *,
@@ -327,9 +491,14 @@ async def assess_building_damage(
 
     pre = await _mean_vv(db, start=pre_start, end=pre_end)
     post = await _mean_vv(db, start=event_date, end=post_end)
-    result.records_in = len(pre)
+    building_level = await _recent_building_assessments(db, reference_date)
+    result.records_in = len(pre) + len(building_level)
 
-    if not pre or not post:
+    # Module 9.5 building-level results are preferred where they exist; they
+    # do not need the stored backscatter history the area path below does.
+    building_rows = [_building_level_row(a, reference_date) for a in building_level.values()]
+
+    if (not pre or not post) and not building_rows:
         result.status = "partial"
         result.details = {
             "note": (
@@ -350,6 +519,8 @@ async def assess_building_damage(
     no_built_up: list[str] = []
 
     for region_id, (pre_db, pre_n, _pre_date) in pre.items():
+        if region_id in building_level or not post:
+            continue  # building-level result preferred / no post-event pass
         post_entry = post.get(region_id)
         region_stats = stats.get(region_id)
         built_up = getattr(region_stats, "built_up_fraction", None)
@@ -427,6 +598,7 @@ async def assess_building_damage(
             }
         )
 
+    rows.extend(building_rows)
     if rows:
         await _upsert(db, HazardScore, rows, "uq_hazard_score_identity")
 
@@ -438,6 +610,7 @@ async def assess_building_damage(
         "pre_window": [pre_start.isoformat(), pre_end.isoformat()],
         "post_window": [event_date.isoformat(), post_end.isoformat()],
         "regions_without_built_up_surface": len(no_built_up),
+        "from_building_level": len(building_rows),
         "parameters": damage_engine.DEFAULT_PARAMETERS.__dict__,
     }
     if no_built_up:

@@ -712,6 +712,9 @@ export interface HazardListResponse {
 
 // --- Module 3: flood extent --------------------------------------------------
 
+/** 'ok' | 'no_pre_reference' | 'no_during_scenes' (null on pre-9.3 rows). */
+export type FloodExtentStatus = 'ok' | 'no_pre_reference' | 'no_during_scenes'
+
 export interface FloodExtentRegion {
   region_id: string
   province?: string | null
@@ -719,14 +722,79 @@ export interface FloodExtentRegion {
   name?: string
   observation_date: string
   severity: string | null
+  /** All water during the event window. */
   water_area_km2: number | null
+  /** Above the district's seasonal baseline (flood engine), when it had one. */
   new_water_area_km2: number | null
   polygon_count: number | null
+  // Module 9.3 — pixel-level pre-flood vs during-flood change detection.
+  status?: FloodExtentStatus | null
+  event_id?: string | null
+  window_start?: string | null
+  pre_window_start?: string | null
+  pre_window_end?: string | null
+  pre_scene_count?: number | null
+  during_scene_count?: number | null
+  /** Water already present in the pre-flood reference (rivers, reservoirs). */
+  permanent_water_area_km2?: number | null
+  /** Water during the event that was dry before it — the flood extent. */
+  inundation_area_km2?: number | null
+  /** SRTM low-lying ground: context, never flood evidence. */
+  low_lying_area_km2?: number | null
+  inundation_low_lying_km2?: number | null
+  calculation_version?: string | null
+}
+
+export type FloodPhase =
+  | 'no_inundation'
+  | 'initial'
+  | 'expanding'
+  | 'peak'
+  | 'receding'
+  | 'receded'
+  | 'unavailable'
+
+export interface FloodProgressionPoint {
+  observation_date: string
+  window_start: string | null
+  pre_window_start: string | null
+  pre_window_end: string | null
+  status: FloodExtentStatus | null
+  inundation_area_km2: number | null
+  permanent_water_area_km2: number | null
+  water_area_km2: number | null
+  low_lying_area_km2: number | null
+  inundation_low_lying_km2: number | null
+  severity: string | null
+  event_id: string | null
+  calculation_version: string
+  phase: FloodPhase
+}
+
+export interface FloodProgressionResponse {
+  status: string
+  region_id: string
+  province?: string | null
+  district?: string | null
+  count: number
+  pre_flood_reference: { start: string; end: string; permanent_water_area_km2: number | null } | null
+  points: FloodProgressionPoint[]
+  min_inundation_km2: number
+  detail: string | null
+}
+
+export interface FloodExtentQuery {
+  province?: string
+  /** Either bound switches the response to history mode. */
+  start?: string
+  end?: string
 }
 
 export interface FloodExtentResponse {
   status: string
   data_source: DataSource
+  /** 'current' = each district's latest extent; 'history' = every row in range. */
+  mode?: 'current' | 'history'
   count: number
   regions?: FloodExtentRegion[]
   geojson?: { type: 'FeatureCollection'; features: unknown[] }
@@ -959,9 +1027,17 @@ export const intelligenceApi = {
     return data
   },
 
-  floodExtent: async () => {
+  floodExtent: async (query: FloodExtentQuery = {}) => {
     const { data } = await apiClient.get<FloodExtentResponse>(
-      '/intelligence/flood/extent'
+      '/intelligence/flood/extent',
+      { params: query }
+    )
+    return data
+  },
+
+  floodProgression: async (regionId: string) => {
+    const { data } = await apiClient.get<FloodProgressionResponse>(
+      `/intelligence/flood/extent/${encodeURIComponent(regionId)}/progression`
     )
     return data
   },

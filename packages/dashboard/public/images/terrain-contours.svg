@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 500" preserveAspectRatio="xMidYMid slice" role="presentation" aria-hidden="true">
+  <!--
+    Topographic contour backdrop for the dashboard hero.
+
+    Hand-authored rather than sourced: it carries no licence encumbrance, weighs
+    a few kB against a photograph's hundreds, scales to any viewport without
+    artefacts, and cannot be mistaken for real satellite imagery — which matters
+    on a page whose whole purpose is reporting actual observations.
+
+    Strokes use currentColor so the artwork inherits the hero's text colour and
+    therefore follows the theme; opacity is set per-group here and the whole
+    thing is dimmed further by the hero.
+
+    Two landforms (relief contours), a river system with tributaries, and a
+    sparse graticule. Geometry is illustrative of terrain in general; it is not
+    a map of anywhere and is not presented as one.
+  -->
+  <defs>
+    <clipPath id="frame">
+      <rect x="0" y="0" width="1600" height="500" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Graticule: sparse, wide-spaced, the faintest layer. -->
+    <g opacity="0.10" stroke-width="1">
+      <path d="M0 100h1600M0 200h1600M0 300h1600M0 400h1600" />
+      <path d="M200 0v500M400 0v500M600 0v500M800 0v500M1000 0v500M1200 0v500M1400 0v500" />
+    </g>
+
+    <!-- Western massif: nested contours, tightest at the summit. -->
+    <g opacity="0.30" stroke-width="1.25">
+      <path d="M-40 430c120-14 196-72 268-118 74-48 150-92 244-86 92 6 150 62 214 108 66 48 130 88 214 84" />
+      <path d="M-40 392c116-16 190-70 260-114 72-46 146-88 236-82 88 6 146 60 208 104 64 46 126 84 206 80" />
+      <path d="M-20 352c108-16 178-66 244-108 68-44 138-84 222-78 84 6 138 56 196 98 60 44 118 80 194 76" />
+      <path d="M20 312c96-16 158-62 218-100 62-40 126-78 202-72 76 6 124 52 178 90 54 40 106 74 174 70" />
+      <path d="M80 272c80-14 132-56 184-90 52-34 106-68 172-62 64 6 104 46 150 80 46 34 90 64 148 60" />
+      <path d="M150 234c62-12 102-48 144-76 42-28 84-56 138-50 52 6 84 40 120 68 36 28 70 52 114 50" />
+      <path d="M230 198c44-10 72-38 104-58 32-20 62-42 102-36 38 6 60 30 86 50 26 20 50 38 82 36" />
+      <path d="M320 168c26-8 44-26 64-38 20-12 38-26 62-22 24 4 36 18 52 30 16 12 30 22 50 22" />
+      <path d="M400 146c12-6 20-14 30-20 10-6 18-12 30-10 12 2 18 8 26 14" />
+    </g>
+
+    <!-- Eastern plateau: broader, flatter spacing. -->
+    <g opacity="0.24" stroke-width="1.25">
+      <path d="M1080 470c90-8 150-46 216-82 68-36 138-66 222-58 82 8 134 48 192 82" />
+      <path d="M1120 432c84-8 140-42 202-76 64-34 128-62 208-54 76 8 124 44 178 76" />
+      <path d="M1170 396c74-8 124-38 180-70 58-30 116-56 188-48 68 8 110 40 160 70" />
+      <path d="M1230 360c62-6 104-32 152-60 48-26 98-48 160-40 58 8 94 34 136 60" />
+      <path d="M1300 326c48-6 80-26 118-48 38-20 76-38 126-30 46 6 74 26 106 46" />
+      <path d="M1380 296c32-4 54-18 80-32 26-14 52-26 86-20 30 4 48 18 70 30" />
+    </g>
+
+    <!-- River system: a trunk channel with tributaries, the strongest layer.
+         Drawn heavier than the contours because in this landscape water is the
+         feature the platform actually watches. -->
+    <g opacity="0.42">
+      <path stroke-width="2.25" d="M470 -20c14 70-10 122-36 170-28 52-58 100-52 160 6 58 44 104 66 156 16 38 22 74 14 114" />
+      <path stroke-width="1.4" d="M470 150c-46 18-88 30-140 28-50-2-94-18-140-38" />
+      <path stroke-width="1.4" d="M448 268c52 22 100 34 158 30 56-4 106-22 156-44" />
+      <path stroke-width="1.15" d="M462 206c-34 8-64 8-98 0" />
+      <path stroke-width="1.15" d="M492 386c40 16 76 22 120 18" />
+      <path stroke-width="1.15" d="M440 330c-30 12-58 18-92 16" />
+      <!-- A second, smaller drainage on the eastern side. -->
+      <path stroke-width="1.75" d="M1240 520c-8-54 10-96 30-136 22-44 44-84 40-134" />
+      <path stroke-width="1.15" d="M1268 356c34 14 64 20 102 16" />
+      <path stroke-width="1.15" d="M1290 268c-28 10-54 14-84 12" />
+    </g>
+
+    <!-- Survey marks: a few registration ticks, of the kind printed on a chart. -->
+    <g opacity="0.30" stroke-width="1.25">
+      <path d="M800 94v18M791 103h18" />
+      <path d="M1160 214v14M1153 221h14" />
+      <path d="M300 386v14M293 393h14" />
+    </g>
+  </g>
+</svg>

@@ -21,10 +21,20 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "daily (incremental) or backfill (historical, resumable)"
+        description: "daily (incremental), backfill (historical, resumable), drought-inputs (minimal fetch for current Drought Scores + trend) or flood-extent (Sentinel-1 pre vs during flood change detection)"
         type: choice
         default: daily
-        options: [daily, backfill]
+        options: [daily, backfill, drought-inputs, flood-extent, building-damage]
+      regions:
+        # flood-extent only. Blank = the districts the flood engine flagged.
+        description: "flood-extent / building-damage: comma-separated district region_ids (flood-extent blank = engine-flagged districts)"
+        type: string
+        default: ""
+      event_id:
+        # building-damage only: assess every district this flood event has an extent for.
+        description: "building-damage: flood event id (optional)"
+        type: string
+        default: ""
       dry_run:
         description: "Run without writing to timestampdb"
         type: boolean
@@ -110,6 +120,8 @@ jobs:
           IN_DATASET: ${{ inputs.dataset }}
           IN_START: ${{ inputs.start_date }}
           IN_END: ${{ inputs.end_date }}
+          IN_REGIONS: ${{ inputs.regions }}
+          IN_EVENT: ${{ inputs.event_id }}
           DEFAULT_TARGET_END: ${{ vars.GEE_TARGET_END }}
         run: |
           set -euo pipefail
@@ -117,7 +129,7 @@ jobs:
           # A scheduled run supplies no inputs at all.
           MODE="${IN_MODE:-daily}"
           case "$MODE" in
-            daily|backfill) ;;
+            daily|backfill|drought-inputs|flood-extent|building-damage) ;;
             *) echo "::error::unsupported mode '$MODE'"; exit 1 ;;
           esac
 
@@ -146,6 +158,56 @@ jobs:
           elif [ "$MODE" = "daily" ]; then
             # Daily ingestion must advance beyond the historical backfill cutoff.
             export GEE_TARGET_END="$(date -u +%F)"
+          fi
+
+          # Module 9.2: fetch only the windows the Drought Score needs, score
+          # each week, rebuild the LST climatology and prune the reference
+          # history again (see app/services/features/drought_inputs.py).
+          # end_date, when given, is the latest date to consider.
+          if [ "$MODE" = "drought-inputs" ]; then
+            ARGS=("drought-inputs")
+            if [ -n "${IN_END:-}" ]; then
+              ARGS+=("--until" "$IN_END")
+            fi
+            if [ "${IN_DRY_RUN:-false}" = "true" ]; then
+              ARGS+=("--dry-run")
+            fi
+            echo "Running: python -m app.ingestion.cli ${ARGS[*]}"
+            python -m app.ingestion.cli "${ARGS[@]}" | tee "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Module 9.3: Sentinel-1 pre-flood vs during-flood change detection.
+          # end_date is the end of the event window; regions names districts.
+          if [ "$MODE" = "flood-extent" ] || [ "$MODE" = "building-damage" ]; then
+            ARGS=("$MODE")
+            if [ "$MODE" = "flood-extent" ] && [ -n "${IN_END:-}" ]; then
+              ARGS+=("--date" "$IN_END")
+            fi
+            # Module 9.5: an event id names a flood event; same safe character set.
+            if [ "$MODE" = "building-damage" ] && [ -n "${IN_EVENT:-}" ]; then
+              if ! echo "$IN_EVENT" | grep -Eq '^[A-Za-z0-9_.:-]{1,48}$'; then
+                echo "::error::invalid event_id '$IN_EVENT'"
+                exit 1
+              fi
+              ARGS+=("--event" "$IN_EVENT")
+            fi
+            if [ -n "${IN_REGIONS:-}" ]; then
+              IFS=',' read -ra RIDS <<< "$IN_REGIONS"
+              for rid in "${RIDS[@]}"; do
+                rid="$(echo "$rid" | tr -d '[:space:]')"
+                if [ -n "$rid" ]; then
+                  if ! echo "$rid" | grep -Eq '^[A-Za-z0-9_.:-]{1,64}$'; then
+                    echo "::error::invalid region_id '$rid'"
+                    exit 1
+                  fi
+                  ARGS+=("--region" "$rid")
+                fi
+              done
+            fi
+            echo "Running: python -m app.ingestion.cli ${ARGS[*]}"
+            python -m app.ingestion.cli "${ARGS[@]}" | tee "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
 
           # -----------------------------------------------------------------

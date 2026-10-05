@@ -29,9 +29,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Optional
 
+from app.intelligence import damage as damage_engine
 from app.intelligence import flood as flood_engine
 from app.intelligence.hazards import (
     HAZARD_CROP,
+    HAZARD_DAMAGE,
     HAZARD_DROUGHT,
     HAZARD_FLOOD,
     HAZARD_HEAT,
@@ -98,6 +100,15 @@ FLOOD_LEVEL_TO_SEVERITY: dict[str, str] = {
     flood_engine.SEVERE: SEVERITY_CRITICAL,
 }
 
+# Building damage (Modules 5 / 9.5) speaks a third vocabulary — SAFE < PARTIAL
+# < DESTROYED — none of which exists in the shared table, so every damage level
+# read as "below the alerting floor" and no damage finding could ever alert.
+# Kept separate for the same reason as flood.
+DAMAGE_LEVEL_TO_SEVERITY: dict[str, str] = {
+    damage_engine.PARTIAL: SEVERITY_WARNING,
+    damage_engine.DESTROYED: SEVERITY_CRITICAL,
+}
+
 # ML forecast alerts are a distinct hazard key, not drought with a flag. They
 # have to dedupe separately: a district can be MODERATE now and predicted SEVERE
 # in two weeks, and those are two situations an operator needs to see at once.
@@ -122,6 +133,9 @@ PERSISTENCE_REQUIRED: dict[str, int] = {
     HAZARD_CROP: 2,
     HAZARD_HEAT: 2,
     HAZARD_FLOOD: 1,
+    # Damage is a post-event finding, not a trend: confirming it a cycle later
+    # only delays the response.
+    HAZARD_DAMAGE: 1,
     HAZARD_MULTI: 2,
     # A forecast's whole value is lead time. Holding a two-week-ahead warning
     # back for a confirmation cycle spends a day of the warning to buy
@@ -210,6 +224,8 @@ def severity_for(level: str, hazard: Optional[str] = None) -> Optional[str]:
     """
     if hazard == HAZARD_FLOOD:
         return FLOOD_LEVEL_TO_SEVERITY.get(level)
+    if hazard == HAZARD_DAMAGE:
+        return DAMAGE_LEVEL_TO_SEVERITY.get(level)
     return LEVEL_TO_SEVERITY.get(level)
 
 
