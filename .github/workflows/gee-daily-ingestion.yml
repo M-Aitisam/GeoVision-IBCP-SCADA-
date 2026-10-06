@@ -151,13 +151,16 @@ jobs:
           if [ -n "${IN_START:-}" ]; then
             export GEE_HISTORICAL_START="$IN_START"
           fi
+          # Daily ingestion always runs up to today. vars.GEE_TARGET_END is the
+          # backfill cutoff; letting it cap daily runs froze every dataset at
+          # that date (requested_until stuck at 2026-08-19 from mid-Sept 2026).
+          # Only an explicit end_date on a manual dispatch overrides today.
           if [ -n "${IN_END:-}" ]; then
             export GEE_TARGET_END="$IN_END"
+          elif [ "$MODE" = "daily" ]; then
+            export GEE_TARGET_END="$(date -u +%F)"
           elif [ -n "${DEFAULT_TARGET_END:-}" ]; then
             export GEE_TARGET_END="$DEFAULT_TARGET_END"
-          elif [ "$MODE" = "daily" ]; then
-            # Daily ingestion must advance beyond the historical backfill cutoff.
-            export GEE_TARGET_END="$(date -u +%F)"
           fi
 
           # Module 9.2: fetch only the windows the Drought Score needs, score

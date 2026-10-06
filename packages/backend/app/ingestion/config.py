@@ -54,12 +54,12 @@ class IngestionSettings(BaseSettings):
     GEE_ROI_TEHSIL_PROPERTY: Optional[str] = None
     GEE_ROI_ID_PROPERTY: str = "ADM2_CODE"
     GEE_ROI_PROVINCES: str = "Balochistan,Sindh"
-    # GAUL level-1 units the project does not monitor, removed wherever the
-    # region set is built (ingestion ROI, boundary export, built-up sync) and
-    # from boundaries served out of the cache. GAUL 2015 lists the capital
-    # territory and the former North-West Frontier as level-1 units; the
-    # project decided (2026-10-05) not to treat them as regions.
-    GEE_ROI_EXCLUDED_PROVINCES: str = "Islamabad,North-West Frontier"
+    # GAUL level-1 units to leave out, removed wherever the region set is built
+    # (ingestion ROI, boundary export, built-up sync) and from boundaries served
+    # out of the cache. Empty: all 119 districts are monitored. Islamabad and
+    # North-West Frontier were excluded on 2026-10-05 and restored on
+    # 2026-10-06; the 2016-2026 training data covers all 119.
+    GEE_ROI_EXCLUDED_PROVINCES: str = ""
     GEE_ROI_COUNTRY_PROPERTY: str = "ADM0_NAME"
     GEE_ROI_COUNTRY: str = "Pakistan"
     # Local GeoJSON overrides the asset entirely, for supplied tehsil files.
