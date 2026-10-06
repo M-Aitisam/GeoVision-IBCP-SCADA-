@@ -652,8 +652,7 @@ async def get_dataset_catalog(
             "vintage_note": (
                 "FAO GAUL 2015 administrative boundaries. Province names reflect "
                 "the pre-2018 arrangement; Gilgit-Baltistan and Azad Jammu & "
-                "Kashmir are not included in this source. Islamabad and North-West "
-                "Frontier are excluded from monitoring."
+                "Kashmir are not included in this source."
             ),
         },
     }
