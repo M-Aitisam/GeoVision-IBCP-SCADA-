@@ -321,6 +321,10 @@ def build_cache_key(settings: IngestionSettings, simplify_metres: float) -> str:
         str(settings.GEE_ROI_LIMIT or ""),
         f"{simplify_metres:.0f}",
     ]
+    # Exclusions change the export too. Appended only when set, so the key of
+    # the full region set stays the same as before exclusions existed.
+    if settings.roi_excluded_provinces:
+        parts.append("-" + ",".join(settings.roi_excluded_provinces))
     return "|".join(parts)[:128]
 
 

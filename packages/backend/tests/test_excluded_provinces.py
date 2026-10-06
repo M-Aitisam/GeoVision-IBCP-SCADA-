@@ -1,14 +1,22 @@
-"""Islamabad and North-West Frontier are not monitored regions (2026-10-05)."""
+"""Province exclusion: off by default (all 119 districts), still configurable."""
 from app.ingestion.config import IngestionSettings
-from app.services.region_geometry import drop_excluded_provinces
+from app.services.region_geometry import build_cache_key, drop_excluded_provinces
 
 
 def _f(province: str, rid: str) -> dict:
     return {"type": "Feature", "properties": {"province": province, "region_id": rid}, "geometry": None}
 
 
-def test_default_excludes_islamabad_and_north_west_frontier():
-    assert IngestionSettings().roi_excluded_provinces == ["Islamabad", "North-West Frontier"]
+def test_default_excludes_nothing():
+    assert IngestionSettings(GEE_ROI_EXCLUDED_PROVINCES="").roi_excluded_provinces == []
+    assert IngestionSettings.model_fields["GEE_ROI_EXCLUDED_PROVINCES"].default == ""
+
+
+def test_exclusions_change_the_stored_boundary_key():
+    full = build_cache_key(IngestionSettings(GEE_ROI_EXCLUDED_PROVINCES=""), 1000)
+    cut = build_cache_key(IngestionSettings(GEE_ROI_EXCLUDED_PROVINCES="Islamabad"), 1000)
+    assert full != cut
+    assert full.endswith("|1000")  # unchanged key for the full region set
 
 
 def test_cached_boundaries_lose_excluded_provinces_without_mutating_the_cache():
