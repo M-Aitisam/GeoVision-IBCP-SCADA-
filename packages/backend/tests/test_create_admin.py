@@ -51,8 +51,8 @@ class TestArguments:
 
 class TestPassword:
     def test_read_from_environment(self, monkeypatch):
-        monkeypatch.setenv("ADMIN_PASSWORD", "long-enough-password")
-        assert _read_password(confirm=True) == "long-enough-password"
+        monkeypatch.setenv("ADMIN_PASSWORD", "Long-Enough-Password1")
+        assert _read_password(confirm=True) == "Long-Enough-Password1"
 
     def test_no_default_when_absent_and_not_interactive(self, monkeypatch):
         # The failure mode this guards against is a default password: the script
@@ -70,7 +70,9 @@ class TestPassword:
         assert str(MIN_PASSWORD_LENGTH) in str(exc.value)
 
     def test_accepts_the_shortest_allowed_password(self, monkeypatch):
-        monkeypatch.setenv("ADMIN_PASSWORD", "a" * MIN_PASSWORD_LENGTH)
+        # Shortest value that still clears the complexity rule.
+        shortest = "Aa1" + "b" * (MIN_PASSWORD_LENGTH - 3)
+        monkeypatch.setenv("ADMIN_PASSWORD", shortest)
         assert len(_read_password(confirm=False)) == MIN_PASSWORD_LENGTH
 
     def test_rejects_a_password_bcrypt_would_silently_truncate(self, monkeypatch):
@@ -90,8 +92,8 @@ class TestPassword:
     def test_prompts_when_the_environment_has_nothing(self, monkeypatch):
         monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
         monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-        monkeypatch.setattr("getpass.getpass", lambda *_: "prompted-password")
-        assert _read_password(confirm=True) == "prompted-password"
+        monkeypatch.setattr("getpass.getpass", lambda *_: "Prompted-Password1")
+        assert _read_password(confirm=True) == "Prompted-Password1"
 
     def test_mismatched_confirmation_aborts(self, monkeypatch):
         monkeypatch.delenv("ADMIN_PASSWORD", raising=False)

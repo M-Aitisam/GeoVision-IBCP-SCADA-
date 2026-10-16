@@ -46,6 +46,64 @@ export const EMPTY_NEW_USER: NewUserForm = {
 /** Same pattern the server enforces: 3–50 of letters, digits, _ . - */
 const USERNAME = /^[A-Za-z0-9_.-]+$/
 const PASSWORD_MIN = 8
+
+/**
+ * Mirrors RESERVED_TLDS in packages/backend/app/api/v1/endpoints/auth.py.
+ * RFC 2606 / 6761 names that can never receive mail.
+ */
+const RESERVED_TLDS = new Set([
+  'test',
+  'invalid',
+  'example',
+  'local',
+  'localhost',
+  'internal',
+  'lan',
+  'home',
+])
+const DOMAIN_LABEL = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/
+
+/**
+ * Plausibility check on the domain, mirroring validate_email_domain on the
+ * server. Returns an error message, or null when the address looks usable.
+ *
+ * Syntax alone cannot reject `abc@g.com` — it is well formed, and g.com is a
+ * registered domain — so the rule that actually catches it is the
+ * two-character minimum on the second-level label. That will also reject a
+ * genuine address at a one-letter domain; the server makes the same trade and
+ * the two must agree, or the form would accept what the API refuses.
+ */
+export function emailDomainError(email: string): string | null {
+  const at = email.lastIndexOf('@')
+  if (at < 1 || at === email.length - 1) return 'Enter a valid email address.'
+  const domain = email.slice(at + 1).toLowerCase()
+
+  const labels = domain.split('.')
+  if (labels.length < 2) return 'Include a domain with a dot (for example: name@org.pk).'
+
+  const tld = labels[labels.length - 1]
+  if (RESERVED_TLDS.has(tld)) return `'.${tld}' is a reserved test domain and cannot receive mail.`
+  if (tld.length < 2 || !/^[A-Za-z]+$/.test(tld)) return 'Invalid top-level domain.'
+  if (!labels.every((l) => DOMAIN_LABEL.test(l))) return 'The email domain contains an invalid part.'
+  if (labels[labels.length - 2].length < 2) {
+    return `'${domain}' does not look like a real mail domain — check for a typo (gmail.com, not g.com).`
+  }
+  return null
+}
+
+/**
+ * Mirrors validate_password_strength on the server: three character classes.
+ * Returns an error message, or null when the password is acceptable.
+ */
+export function passwordStrengthError(password: string): string | null {
+  const classes =
+    Number(/[a-z]/.test(password)) +
+    Number(/[A-Z]/.test(password)) +
+    Number(/[0-9]/.test(password))
+  return classes < 3
+    ? 'Must mix lower case letters, upper case letters and digits.'
+    : null
+}
 /** bcrypt truncates past 72 *bytes*, so the limit is measured in bytes. */
 const PASSWORD_MAX_BYTES = 72
 
@@ -65,10 +123,13 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
   }
 
   const email = form.email.trim()
-  // Deliberately loose: the server owns address validation, and a strict
-  // pattern here would reject addresses that are actually deliverable.
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     errors.email = 'Enter a valid email address.'
+  } else {
+    // Beyond syntax: reject the implausible domains the server also rejects,
+    // so the administrator sees the reason inline instead of a 422.
+    const domainError = emailDomainError(email)
+    if (domainError) errors.email = domainError
   }
 
   // Only validated when a password is actually being set. A Google account is
@@ -79,6 +140,9 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
       errors.password = `At least ${PASSWORD_MIN} characters.`
     } else if (byteLength(form.password) > PASSWORD_MAX_BYTES) {
       errors.password = `At most ${PASSWORD_MAX_BYTES} bytes (accented characters count as more than one).`
+    } else {
+      const weak = passwordStrengthError(form.password)
+      if (weak) errors.password = weak
     }
   }
 

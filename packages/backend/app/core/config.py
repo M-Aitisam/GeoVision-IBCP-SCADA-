@@ -50,9 +50,31 @@ class Settings(BaseSettings):
     # CORS. Comma-separated exact origins, plus an optional regex for preview
     # deployments (Starlette matches allow_origins literally, never as globs).
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
-    CORS_ORIGIN_REGEX: Optional[str] = r"^https://[a-z0-9-]+\.vercel\.app$"
+    # Preview deployments of THIS project only.
+    #
+    # This was r"^https://[a-z0-9-]+\.vercel\.app$", which matched every Vercel
+    # deployment on the internet — anyone could deploy a site in two minutes and
+    # get a matching origin, with allow_credentials=True. The project slug is
+    # now required. Override CORS_ORIGIN_REGEX in the environment if the Vercel
+    # project is renamed; set it empty to allow no previews at all.
+    CORS_ORIGIN_REGEX: Optional[str] = (
+        r"^https://ibcp-scada(-[a-z0-9-]+)?\.vercel\.app$"
+    )
 
-    ENABLE_DOCS: bool = True
+    # Off unless explicitly enabled. The default was True, which contradicted
+    # the comment in main.py and published the whole API surface at /docs on
+    # any deployment where nobody had set the variable. Forced off in
+    # production regardless — see _docs_off_in_production below.
+    ENABLE_DOCS: bool = False
+
+    # Brute-force throttle on the authentication endpoints. Switchable because
+    # the test suite drives the same endpoint dozens of times in a second and
+    # would otherwise be rate-limiting itself rather than testing anything.
+    # Never set this false on a deployment.
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_LOGIN: str = "10/minute"
+    RATE_LIMIT_REGISTER: str = "5/minute"
+    RATE_LIMIT_CAPTCHA: str = "20/minute"
 
     # GEE
     GEE_PROJECT: Optional[str] = None
@@ -228,6 +250,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DROUGHT_SPI_WINDOW_DAYS must be positive and DROUGHT_SPI_MIN_YEARS >= 2"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _docs_off_in_production(self) -> "Settings":
+        """Interactive docs can never be on in production, whatever the env says.
+
+        A default alone was not enough: the variable is set per deployment, and
+        one stray ENABLE_DOCS=true in a dashboard would publish the whole API
+        surface. This makes it unreachable rather than merely off by default.
+        """
+        if self.ENVIRONMENT.lower() in {"production", "prod"} and self.ENABLE_DOCS:
+            object.__setattr__(self, "ENABLE_DOCS", False)
         return self
 
     @model_validator(mode="after")
