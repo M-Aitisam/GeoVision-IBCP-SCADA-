@@ -1,0 +1,64 @@
+# .github/workflows/ml-batch-predict.yml
+#
+# Daily 14-day drought forecast for all 119 districts.
+#
+# Runs packages/ml-pipeline/serving/batch_predict.py against the same Postgres
+# database the backend reads. It builds each district's feature row with the
+# training pipeline's own code, predicts with the exported model
+# (packages/backend/app/services/ml/artifacts/), and upserts gv_predictions.
+# It also scores earlier forecasts whose target date has been observed. The API
+# (/api/v1/ml/predict*) and the dashboard's Forecasts page read those rows.
+#
+# Scheduled after the nightly GEE ingestion (02:30 UTC), so it sees that
+# night's observations. Re-running a day updates rows instead of duplicating
+# them (uq_prediction_identity).
+
+name: ML daily forecast
+
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Compute forecasts without writing to the database"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ml-batch-predict
+  cancel-in-progress: false
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: packages/ml-pipeline
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # No catboost here: predictions use the backend's pure-Python runtime.
+      - name: Install dependencies
+        run: pip install "pandas>=2.0" "numpy>=1.24" "scipy>=1.10" "sqlalchemy>=2.0" "psycopg2-binary>=2.9" python-dotenv
+
+      - name: Predict and store
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m serving.batch_predict --source db ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Keep the run's predictions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: predictions
+          path: packages/ml-pipeline/results/serving/*.json
+          if-no-files-found: ignore
+          retention-days: 14

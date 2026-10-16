@@ -1,0 +1,42 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "name": "No feature uses data from after its own date",
+      "passed": true,
+      "rows_checked": 17964,
+      "cutoff": "2024-06-30",
+      "features_changed": {},
+      "clip_bounds_unchanged": true,
+      "target_rows_changed_before_cutoff": 14,
+      "note": "Targets of rows within 14 days before the cut-off are expected to change (the target is the future by design); features must not."
+    },
+    {
+      "name": "Target equals drought_class 14 days later (same district)",
+      "passed": true,
+      "rows_checked": 439891,
+      "mismatches": 0
+    },
+    {
+      "name": "Chronological split; no target date crosses its split end",
+      "passed": true,
+      "train_rows_crossing": 0,
+      "val_rows_crossing": 0,
+      "ordered": true
+    },
+    {
+      "name": "Sequence standardisation fitted on training rows only",
+      "passed": true
+    },
+    {
+      "name": "Code: trailing windows only, no backward fill, negative shift only for the target",
+      "passed": true,
+      "centered_rolling": [],
+      "bfill": [],
+      "negative_shifts": [
+        "target.py: shift(-horizon_days)"
+      ]
+    }
+  ],
+  "regions_in_perturbation_test": 6
+}

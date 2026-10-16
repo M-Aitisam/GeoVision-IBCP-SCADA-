@@ -1,0 +1,523 @@
+{
+  "model": "XGBoost",
+  "class_names": [
+    "Normal",
+    "Watch",
+    "Moderate",
+    "Severe",
+    "Extreme"
+  ],
+  "training_seconds": 198.16369840013795,
+  "best_iteration": 428,
+  "n_features": 48,
+  "features": [
+    "ndvi",
+    "evi",
+    "s2_ndvi",
+    "s2_evi",
+    "lst_day_c",
+    "lst_night_c",
+    "rainfall_mm",
+    "backscatter_vv",
+    "backscatter_vh",
+    "water_fraction",
+    "month",
+    "day_of_year",
+    "season",
+    "ndvi_lag1",
+    "ndvi_lag7",
+    "ndvi_lag14",
+    "lst_day_c_lag1",
+    "lst_day_c_lag7",
+    "lst_day_c_lag14",
+    "rainfall_mm_lag1",
+    "rainfall_mm_lag7",
+    "rainfall_mm_lag14",
+    "ndvi_rolling7",
+    "ndvi_rolling14",
+    "ndvi_rolling30",
+    "lst_day_c_rolling7",
+    "lst_day_c_rolling14",
+    "lst_day_c_rolling30",
+    "rainfall_mm_rolling7",
+    "rainfall_mm_rolling14",
+    "rainfall_mm_rolling30",
+    "ndvi_anomaly",
+    "lst_anomaly",
+    "spi_3month",
+    "lst_clim_anomaly",
+    "vci",
+    "drought_score",
+    "drought_class",
+    "drought_score_delta7",
+    "spi_3month_delta7",
+    "drought_score_delta14",
+    "spi_3month_delta14",
+    "score_clim_now",
+    "score_clim_ahead",
+    "score_clim_change",
+    "score_vs_clim",
+    "rain_clim_next",
+    "rain_carryover"
+  ],
+  "class_weight_mode": "balanced",
+  "class_weight": {
+    "0": 5.889882697947214,
+    "1": 0.8110385208901195,
+    "2": 0.4802483368773431,
+    "3": 0.7284439320734187,
+    "4": 7.033091545772886
+  },
+  "time_decay_tau_years": 2.0,
+  "ndvi_component": "vci",
+  "feature_importance": {
+    "drought_class": 0.1814728081226349,
+    "score_vs_clim": 0.15708498656749725,
+    "drought_score": 0.08221827447414398,
+    "spi_3month": 0.060651589184999466,
+    "score_clim_change": 0.043991558253765106,
+    "score_clim_ahead": 0.04050006344914436,
+    "month": 0.036385428160429,
+    "day_of_year": 0.022390464320778847,
+    "rainfall_mm_rolling14": 0.015924595296382904,
+    "season": 0.01553824171423912,
+    "rainfall_mm_rolling30": 0.014190814457833767,
+    "rain_clim_next": 0.014087214134633541,
+    "lst_day_c_rolling30": 0.013737565837800503,
+    "rainfall_mm_rolling7": 0.013143972493708134,
+    "drought_score_delta7": 0.012875108979642391,
+    "lst_night_c": 0.012124991044402122,
+    "evi": 0.012018762528896332,
+    "vci": 0.011809263378381729,
+    "lst_day_c_lag7": 0.01172918826341629,
+    "rain_carryover": 0.011418120935559273,
+    "lst_clim_anomaly": 0.010947935283184052,
+    "ndvi_anomaly": 0.010911722667515278,
+    "lst_day_c": 0.010327009484171867,
+    "lst_day_c_lag14": 0.01026422530412674,
+    "ndvi_lag1": 0.010189698077738285,
+    "lst_day_c_lag1": 0.009688785299658775,
+    "drought_score_delta14": 0.009398045018315315,
+    "lst_day_c_rolling7": 0.009395159780979156,
+    "ndvi_rolling30": 0.009245741181075573,
+    "spi_3month_delta14": 0.00923964474350214,
+    "ndvi_lag14": 0.009141985327005386,
+    "ndvi": 0.008902152068912983,
+    "score_clim_now": 0.008763903751969337,
+    "ndvi_rolling7": 0.008732247166335583,
+    "ndvi_lag7": 0.008626896888017654,
+    "spi_3month_delta7": 0.008509689010679722,
+    "lst_anomaly": 0.008106746710836887,
+    "ndvi_rolling14": 0.008078699931502342,
+    "lst_day_c_rolling14": 0.007916230708360672,
+    "backscatter_vh": 0.00635461276397109,
+    "rainfall_mm": 0.005719252396374941,
+    "water_fraction": 0.005558038596063852,
+    "backscatter_vv": 0.005117099732160568,
+    "rainfall_mm_lag1": 0.004483234602957964,
+    "rainfall_mm_lag7": 0.0038942559622228146,
+    "rainfall_mm_lag14": 0.0038854489102959633,
+    "s2_ndvi": 0.0031045200303196907,
+    "s2_evi": 0.002204026561230421
+  },
+  "validation": {
+    "n_samples": 40035,
+    "accuracy": 0.5645809916323217,
+    "f1_macro": 0.4077971428869967,
+    "f1_weighted": 0.5646199520680865,
+    "precision_macro": 0.4077641905771133,
+    "recall_macro": 0.4125813013821834,
+    "precision_weighted": 0.566427330691385,
+    "recall_weighted": 0.5645809916323217,
+    "roc_auc_per_class": {
+      "Normal": 0.8780145286694734,
+      "Watch": 0.7587909442462788,
+      "Moderate": 0.7334890157745707,
+      "Severe": 0.8637172100081693,
+      "Extreme": 0.9293395085119224
+    },
+    "roc_auc_macro": 0.8326702414420829,
+    "per_class": {
+      "Normal": {
+        "precision": 0.3632781717888101,
+        "recall": 0.3395948434622468,
+        "f1": 0.35103750237959264,
+        "support": 2715
+      },
+      "Watch": {
+        "precision": 0.6297575599582899,
+        "recall": 0.5977729662851841,
+        "f1": 0.6133485670760735,
+        "support": 16165
+      },
+      "Moderate": {
+        "precision": 0.5953945385496413,
+        "recall": 0.6003890341012704,
+        "f1": 0.5978813559322034,
+        "support": 16451
+      },
+      "Severe": {
+        "precision": 0.39775910364145656,
+        "recall": 0.5007052186177715,
+        "f1": 0.44333437402435216,
+        "support": 4254
+      },
+      "Extreme": {
+        "precision": 0.05263157894736842,
+        "recall": 0.024444444444444446,
+        "f1": 0.03338391502276176,
+        "support": 450
+      }
+    },
+    "confusion_matrix": [
+      [
+        922,
+        1586,
+        200,
+        7,
+        0
+      ],
+      [
+        1342,
+        9663,
+        4695,
+        460,
+        5
+      ],
+      [
+        265,
+        3898,
+        9877,
+        2364,
+        47
+      ],
+      [
+        9,
+        191,
+        1778,
+        2130,
+        146
+      ],
+      [
+        0,
+        6,
+        39,
+        394,
+        11
+      ]
+    ],
+    "labels_in_macro": [
+      "Normal",
+      "Watch",
+      "Moderate",
+      "Severe",
+      "Extreme"
+    ]
+  },
+  "validation_calibrated": {
+    "n_samples": 40035,
+    "accuracy": 0.5469714000249781,
+    "f1_macro": 0.42366567899483015,
+    "f1_weighted": 0.5545780860149074,
+    "precision_macro": 0.4100337892074005,
+    "recall_macro": 0.4591727250534525,
+    "precision_weighted": 0.5667976009746091,
+    "recall_weighted": 0.5469714000249781,
+    "roc_auc_per_class": {
+      "Normal": 0.8795327652535732,
+      "Watch": 0.7540527662274168,
+      "Moderate": 0.7333309201529116,
+      "Severe": 0.8509458567409244,
+      "Extreme": 0.9311634317151558
+    },
+    "roc_auc_macro": 0.8298051480179964,
+    "per_class": {
+      "Normal": {
+        "precision": 0.33885383806519453,
+        "recall": 0.47476979742173114,
+        "f1": 0.3954594262923761,
+        "support": 2715
+      },
+      "Watch": {
+        "precision": 0.6362865621025858,
+        "recall": 0.5571296009897928,
+        "f1": 0.5940829183020548,
+        "support": 16165
+      },
+      "Moderate": {
+        "precision": 0.5978161410358079,
+        "recall": 0.5957084675703604,
+        "f1": 0.5967604433077579,
+        "support": 16451
+      },
+      "Severe": {
+        "precision": 0.3776978417266187,
+        "recall": 0.39492242595204513,
+        "f1": 0.3861181337623535,
+        "support": 4254
+      },
+      "Extreme": {
+        "precision": 0.09951456310679611,
+        "recall": 0.2733333333333333,
+        "f1": 0.14590747330960854,
+        "support": 450
+      }
+    },
+    "confusion_matrix": [
+      [
+        1289,
+        1221,
+        198,
+        7,
+        0
+      ],
+      [
+        2038,
+        9006,
+        4626,
+        391,
+        104
+      ],
+      [
+        452,
+        3743,
+        9800,
+        2086,
+        370
+      ],
+      [
+        25,
+        178,
+        1732,
+        1680,
+        639
+      ],
+      [
+        0,
+        6,
+        37,
+        284,
+        123
+      ]
+    ],
+    "labels_in_macro": [
+      "Normal",
+      "Watch",
+      "Moderate",
+      "Severe",
+      "Extreme"
+    ]
+  },
+  "test_uncalibrated": {
+    "n_samples": 107477,
+    "accuracy": 0.5645393898229388,
+    "f1_macro": 0.45700117175632393,
+    "f1_weighted": 0.5688293304990274,
+    "precision_macro": 0.44478336195258894,
+    "recall_macro": 0.48684946604946927,
+    "precision_weighted": 0.5763434329428218,
+    "recall_weighted": 0.5645393898229388,
+    "roc_auc_per_class": {
+      "Normal": 0.8699319488300272,
+      "Watch": 0.7541405903964449,
+      "Moderate": 0.7524852153776094,
+      "Severe": 0.8593288985488128,
+      "Extreme": 0.958596605867942
+    },
+    "roc_auc_macro": 0.8388966518041674,
+    "per_class": {
+      "Normal": {
+        "precision": 0.5225217682518419,
+        "recall": 0.47187358233781945,
+        "f1": 0.49590782677791023,
+        "support": 13226
+      },
+      "Watch": {
+        "precision": 0.6669853409815168,
+        "recall": 0.6354491357325022,
+        "f1": 0.6508354409386791,
+        "support": 49406
+      },
+      "Moderate": {
+        "precision": 0.5375888218785454,
+        "recall": 0.5223369691343699,
+        "f1": 0.5298531618750552,
+        "support": 34472
+      },
+      "Severe": {
+        "precision": 0.3537340619307832,
+        "recall": 0.495559865264877,
+        "f1": 0.41280503358557946,
+        "support": 9797
+      },
+      "Extreme": {
+        "precision": 0.14308681672025725,
+        "recall": 0.3090277777777778,
+        "f1": 0.1956043956043956,
+        "support": 576
+      }
+    },
+    "confusion_matrix": [
+      [
+        6241,
+        6498,
+        435,
+        51,
+        1
+      ],
+      [
+        5167,
+        31395,
+        11477,
+        1342,
+        25
+      ],
+      [
+        508,
+        8437,
+        18006,
+        7135,
+        386
+      ],
+      [
+        28,
+        735,
+        3525,
+        4855,
+        654
+      ],
+      [
+        0,
+        5,
+        51,
+        342,
+        178
+      ]
+    ],
+    "labels_in_macro": [
+      "Normal",
+      "Watch",
+      "Moderate",
+      "Severe",
+      "Extreme"
+    ]
+  },
+  "test": {
+    "n_samples": 107477,
+    "accuracy": 0.5412879034584144,
+    "f1_macro": 0.4350679482838662,
+    "f1_weighted": 0.5513967087262519,
+    "precision_macro": 0.41800158157409656,
+    "recall_macro": 0.5336118424449703,
+    "precision_weighted": 0.5690178674871761,
+    "recall_weighted": 0.5412879034584144,
+    "roc_auc_per_class": {
+      "Normal": 0.8724965698223758,
+      "Watch": 0.7508973235991678,
+      "Moderate": 0.7492564651063536,
+      "Severe": 0.8454179079791512,
+      "Extreme": 0.9593796837208675
+    },
+    "roc_auc_macro": 0.8354895900455832,
+    "per_class": {
+      "Normal": {
+        "precision": 0.45861324376199614,
+        "recall": 0.5781037350672917,
+        "f1": 0.5114723392869088,
+        "support": 13226
+      },
+      "Watch": {
+        "precision": 0.6729136783690362,
+        "recall": 0.5792211472290815,
+        "f1": 0.6225620832562845,
+        "support": 49406
+      },
+      "Moderate": {
+        "precision": 0.5396955113653561,
+        "recall": 0.5172603852401949,
+        "f1": 0.5282398423960539,
+        "support": 34472
+      },
+      "Severe": {
+        "precision": 0.3252507631923245,
+        "recall": 0.38062672246606105,
+        "f1": 0.3507666259053711,
+        "support": 9797
+      },
+      "Extreme": {
+        "precision": 0.09353471118177001,
+        "recall": 0.6128472222222222,
+        "f1": 0.16229885057471263,
+        "support": 576
+      }
+    },
+    "confusion_matrix": [
+      [
+        7646,
+        5112,
+        415,
+        37,
+        16
+      ],
+      [
+        8055,
+        28617,
+        11319,
+        1245,
+        170
+      ],
+      [
+        901,
+        8089,
+        17831,
+        6283,
+        1368
+      ],
+      [
+        70,
+        704,
+        3427,
+        3729,
+        1867
+      ],
+      [
+        0,
+        5,
+        47,
+        171,
+        353
+      ]
+    ],
+    "labels_in_macro": [
+      "Normal",
+      "Watch",
+      "Moderate",
+      "Severe",
+      "Extreme"
+    ],
+    "inference_seconds": 4.746679899981245,
+    "inference_ms_per_1k": 44.164611032883734
+  },
+  "temperature": 1.206750715248951,
+  "class_bias": [
+    0.40000000000000036,
+    0.0,
+    0.0,
+    0.0,
+    1.2000000000000002
+  ],
+  "calibration": {
+    "validation": {
+      "nll_raw": 0.9644414423371109,
+      "nll_temperature": 0.9544626877584448,
+      "ece_raw": 0.06390729557415276,
+      "ece_temperature": 0.033976673678895834
+    },
+    "test": {
+      "nll_raw": 0.9632519724591182,
+      "nll_temperature": 0.9514722354865445,
+      "ece_raw": 0.07135402291855944,
+      "ece_temperature": 0.044615702989543274
+    }
+  }
+}

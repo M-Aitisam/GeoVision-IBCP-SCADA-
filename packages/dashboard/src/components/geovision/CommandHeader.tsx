@@ -4,6 +4,7 @@
 import { RefreshCw, Satellite } from 'lucide-react'
 import { useState } from 'react'
 
+import { smallestCoveringRange, windowIsEmpty } from '@/lib/staleWindow'
 import { RANGE_LABELS, type RangeKey } from '@/services/api/geovisionApi'
 import { useGeovisionFilters, windowLabel } from '@/store/geovisionFilters'
 import { formatDate, formatDateTime, NO_VALUE, relativeDays } from './primitives'
@@ -37,6 +38,12 @@ export default function CommandHeader({
 
   const [showCustom, setShowCustom] = useState(false)
   const isCustom = Boolean(customStart && customEnd)
+  // A named window that ends before the newest observation shows nothing.
+  // Say so and offer the smallest window that has data, instead of leaving
+  // every panel reading "No observations" with no explanation.
+  const latest = freshness?.latest_observation ?? null
+  const staleSuggestion =
+    !isCustom && latest && windowIsEmpty(range, latest) ? smallestCoveringRange(latest) : null
 
   return (
     <header className="bg-surface border-b border-line">
@@ -145,6 +152,25 @@ export default function CommandHeader({
           </div>
 
           <span className="text-xs text-content-subtle">{label}</span>
+
+          {staleSuggestion && freshness?.latest_observation && (
+            <p
+              role="status"
+              className="basis-full rounded border border-sev-watch/40 bg-sev-watch-soft px-3 py-2 text-xs text-content"
+            >
+              No observations fall in {label.toLowerCase()}: the newest stored data is from{' '}
+              {formatDate(freshness.latest_observation)}
+              {freshness.age_days !== null && ` (${relativeDays(freshness.age_days)})`}, because ingestion has not
+              added anything newer. Panels below are empty for this window, not broken.{' '}
+              <button
+                type="button"
+                onClick={() => setRange(staleSuggestion)}
+                className="font-medium text-brand underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                Show {RANGE_LABELS[staleSuggestion]} instead
+              </button>
+            </p>
+          )}
 
           {showCustom && (
             <div className="flex items-center gap-2">
