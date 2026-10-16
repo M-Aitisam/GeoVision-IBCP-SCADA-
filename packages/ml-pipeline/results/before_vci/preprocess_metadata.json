@@ -1,0 +1,274 @@
+{
+  "created_at": "2026-10-04T06:15:05.178278+00:00",
+  "config": {
+    "input_path": "C:\\Users\\aitis\\OneDrive\\Desktop\\IBCP-SCADA\\combined_exports_v5\\gee_satellite_observations.csv.gz",
+    "output_dir": "C:\\Users\\aitis\\OneDrive\\Desktop\\IBCP-SCADA\\packages\\ml-pipeline\\Data\\processed",
+    "train_end": "2022-12-31",
+    "val_end": "2023-12-31",
+    "horizon_days": 14,
+    "clip_quantiles": [
+      0.01,
+      0.99
+    ],
+    "spi_window_days": 90,
+    "region_limit": null
+  },
+  "target": "target_drought_class",
+  "target_description": "drought_class 14 days after observation_date; 0 Normal, 1 Watch, 2 Moderate, 3 Severe, 4 Extreme",
+  "class_names": [
+    "Normal",
+    "Watch",
+    "Moderate",
+    "Severe",
+    "Extreme"
+  ],
+  "id_columns": [
+    "region_id",
+    "observation_date"
+  ],
+  "meta_columns": [
+    "province",
+    "district"
+  ],
+  "features": [
+    "ndvi",
+    "evi",
+    "s2_ndvi",
+    "s2_evi",
+    "lst_day_c",
+    "lst_night_c",
+    "rainfall_mm",
+    "backscatter_vv",
+    "backscatter_vh",
+    "water_fraction",
+    "year",
+    "month",
+    "day_of_year",
+    "season",
+    "ndvi_lag1",
+    "ndvi_lag7",
+    "ndvi_lag14",
+    "lst_day_c_lag1",
+    "lst_day_c_lag7",
+    "lst_day_c_lag14",
+    "rainfall_mm_lag1",
+    "rainfall_mm_lag7",
+    "rainfall_mm_lag14",
+    "ndvi_rolling7",
+    "ndvi_rolling14",
+    "ndvi_rolling30",
+    "lst_day_c_rolling7",
+    "lst_day_c_rolling14",
+    "lst_day_c_rolling30",
+    "rainfall_mm_rolling7",
+    "rainfall_mm_rolling14",
+    "rainfall_mm_rolling30",
+    "ndvi_anomaly",
+    "lst_anomaly",
+    "spi_3month",
+    "lst_clim_anomaly",
+    "drought_score",
+    "drought_class",
+    "drought_score_delta7",
+    "spi_3month_delta7",
+    "drought_score_delta14",
+    "spi_3month_delta14",
+    "score_clim_now",
+    "score_clim_ahead",
+    "score_clim_change",
+    "score_vs_clim",
+    "rain_clim_next",
+    "rain_carryover"
+  ],
+  "clip_bounds": {
+    "ndvi": [
+      0.06421355103709979,
+      0.6728802394387737
+    ],
+    "evi": [
+      0.04338074355685134,
+      0.45903806117959
+    ],
+    "s2_ndvi": [
+      0.02171136145841713,
+      0.6840712727893835
+    ],
+    "s2_evi": [
+      0.018668093298600592,
+      0.495462393944811
+    ],
+    "lst_day_c": [
+      1.510222654448007,
+      50.74708770312473
+    ],
+    "lst_night_c": [
+      -7.203302257400777,
+      29.8452719445446
+    ],
+    "backscatter_vv": [
+      -18.528171503123975,
+      -6.05874578966983
+    ],
+    "backscatter_vh": [
+      -26.68683213794625,
+      -14.48803973173444
+    ]
+  },
+  "null_fraction_before_ffill": {
+    "ndvi": 0.9371955908741348,
+    "evi": 0.9371955908741348,
+    "s2_ndvi": 0.9950303628244428,
+    "s2_evi": 0.9952651657945927,
+    "lst_day_c": 0.8748112421077121,
+    "lst_night_c": 0.8749060249580478,
+    "rainfall_mm": 0.004357856959753909,
+    "backscatter_vv": 0.9842143471077228,
+    "backscatter_vh": 0.9970272651485613,
+    "water_fraction": 0.9842035763292756
+  },
+  "null_fraction_after_ffill": {
+    "ndvi": 0.003845167905665214,
+    "evi": 0.003845167905665214,
+    "s2_ndvi": 0.959083966834619,
+    "s2_evi": 0.9604884763441393,
+    "lst_day_c": 0.006352605128183034,
+    "lst_night_c": 0.0072207298710306985,
+    "rainfall_mm": 0.004357856959753909,
+    "backscatter_vv": 0.9071020358925421,
+    "backscatter_vh": 0.9725043567798819,
+    "water_fraction": 0.9071968187428778
+  },
+  "rainfall_coverage_by_year": {
+    "2016": 1.0,
+    "2017": 1.0,
+    "2018": 1.0,
+    "2019": 1.0,
+    "2020": 1.0,
+    "2021": 1.0,
+    "2022": 1.0,
+    "2023": 1.0,
+    "2024": 1.0,
+    "2025": 1.0,
+    "2026": 0.931
+  },
+  "splits": {
+    "training": {
+      "rows": 292446,
+      "regions": 119,
+      "start": "2016-03-16",
+      "end": "2022-12-17",
+      "class_counts": {
+        "Normal": 1560,
+        "Watch": 102378,
+        "Moderate": 174585,
+        "Severe": 13923,
+        "Extreme": 0
+      }
+    },
+    "validation": {
+      "rows": 41668,
+      "regions": 119,
+      "start": "2023-01-01",
+      "end": "2023-12-17",
+      "class_counts": {
+        "Normal": 259,
+        "Watch": 17717,
+        "Moderate": 22571,
+        "Severe": 1121,
+        "Extreme": 0
+      }
+    },
+    "test": {
+      "rows": 112276,
+      "regions": 119,
+      "start": "2024-01-01",
+      "end": "2026-08-05",
+      "class_counts": {
+        "Normal": 1844,
+        "Watch": 62084,
+        "Moderate": 47138,
+        "Severe": 1210,
+        "Extreme": 0
+      }
+    }
+  },
+  "persistence_baseline_accuracy": {
+    "training": 0.6790121324938785,
+    "validation": 0.6280294287362954,
+    "test": 0.6844082654978084
+  },
+  "load_report": {
+    "rows_read": 2339176,
+    "dropped_unmapped": 838445,
+    "dropped_null_value": 823908,
+    "dropped_unusable": 0,
+    "kept": 676823,
+    "kept_per_column": {
+      "water_fraction": 11521,
+      "backscatter_vv": 11512,
+      "backscatter_vh": 2108,
+      "s2_ndvi": 7751,
+      "s2_evi": 7239,
+      "rainfall_mm": 462196,
+      "lst_day_c": 58115,
+      "lst_night_c": 58071,
+      "evi": 29155,
+      "ndvi": 29155
+    }
+  },
+  "sequence": {
+    "window": 30,
+    "features": [
+      "ndvi",
+      "evi",
+      "lst_day_c",
+      "lst_night_c",
+      "rainfall_mm",
+      "month",
+      "day_of_year",
+      "season",
+      "ndvi_lag1",
+      "ndvi_lag7",
+      "ndvi_lag14",
+      "lst_day_c_lag1",
+      "lst_day_c_lag7",
+      "lst_day_c_lag14",
+      "rainfall_mm_lag1",
+      "rainfall_mm_lag7",
+      "rainfall_mm_lag14",
+      "ndvi_rolling7",
+      "ndvi_rolling14",
+      "ndvi_rolling30",
+      "lst_day_c_rolling7",
+      "lst_day_c_rolling14",
+      "lst_day_c_rolling30",
+      "rainfall_mm_rolling7",
+      "rainfall_mm_rolling14",
+      "rainfall_mm_rolling30",
+      "ndvi_anomaly",
+      "lst_anomaly",
+      "spi_3month",
+      "lst_clim_anomaly",
+      "drought_score",
+      "drought_class",
+      "drought_score_delta7",
+      "spi_3month_delta7",
+      "drought_score_delta14",
+      "spi_3month_delta14",
+      "score_clim_now",
+      "score_clim_ahead",
+      "score_clim_change",
+      "score_vs_clim",
+      "rain_clim_next",
+      "rain_carryover"
+    ],
+    "excluded": [
+      "backscatter_vh",
+      "backscatter_vv",
+      "s2_evi",
+      "s2_ndvi",
+      "water_fraction",
+      "year"
+    ]
+  }
+}

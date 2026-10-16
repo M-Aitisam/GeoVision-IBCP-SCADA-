@@ -39,11 +39,8 @@ aiofiles==24.1.0
 earthengine-api==1.4.3
 google-auth==2.37.0
 
-# Tests
-pytest==8.3.4
-# 1.x: 0.25 replaced the event loop after every async test without closing
-# the old one (ResourceWarning: unclosed event loop).
-pytest-asyncio==1.4.0
+# Test tools are in requirements-dev.txt. This file is what Vercel installs
+# for the deployed API, which never runs pytest.
 
 
 #9.2 module

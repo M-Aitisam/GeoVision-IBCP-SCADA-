@@ -115,7 +115,9 @@ def get_predictor(version: str = DEFAULT_VERSION) -> DroughtPredictor:
     metadata_path = MODEL_DIR / f"drought_xgboost_{version}.json"
     if not model_path.exists() or not metadata_path.exists():
         raise ModelNotAvailable(
-            f"no trained model at {model_path} — run the ml-pipeline training "
+            # File name only: this message reaches the browser, and an absolute
+            # server path is an implementation detail it must not expose.
+            f"no trained model artifact ({model_path.name}) — run the ml-pipeline training "
             "scripts (extract_training_data.py -> feature_engineering.py -> "
             "train_xgboost.py) and commit the resulting artifact"
         )
@@ -123,4 +125,4 @@ def get_predictor(version: str = DEFAULT_VERSION) -> DroughtPredictor:
         return _cached_predictor(str(model_path), str(metadata_path))
     except Exception as exc:  # noqa: BLE001 - surfaced as ModelNotAvailable to the caller
         logger.exception("failed to load drought model from %s", model_path)
-        raise ModelNotAvailable(f"model artifact at {model_path} failed to load: {exc}") from exc
+        raise ModelNotAvailable(f"model artifact {model_path.name} failed to load") from exc

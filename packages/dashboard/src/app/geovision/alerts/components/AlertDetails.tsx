@@ -9,7 +9,7 @@
 // is rendered as a generic key/value list. No "threshold" or "previous value"
 // field is invented when the rule did not record one.
 import Link from 'next/link'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, PanelRightOpen, Siren } from 'lucide-react'
 import { useState } from 'react'
 
 import Button from '@/components/ui/Button'
@@ -21,6 +21,8 @@ import { useToast } from '@/components/ui/Toast'
 import { useRegionHazards } from '@/hooks/useGeovision'
 import { useAlertHistory, useTransitionAlert } from '@/hooks/useOperations'
 import { formatDateTime, formatDay } from '@/lib/dateRange'
+import { layerForHazard, links, reportTypeForHazard } from '@/lib/intelligence'
+import { openEvent, openRegion } from '@/store/intelligenceDrawer'
 import { hazardLabel, severityLabel } from '@/lib/severity'
 import { ALERT_TRANSITIONS, type AlertRecord } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
@@ -108,24 +110,62 @@ export default function AlertDetails({
           </dl>
           {/* The operator's next question is almost always "what has this
               district been doing", so the answer is one click away. */}
+          {/* Actionable alert (Phase 15): every step of the investigation is
+              one click away, and only steps backed by data are offered — "View
+              event" appears only when the engine linked one. */}
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {alert.event_id && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  onClose()
+                  openEvent(alert.event_id!)
+                }}
+              >
+                <Siren className="h-3.5 w-3.5" aria-hidden="true" /> View event
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                onClose()
+                openRegion(alert.region_id)
+              }}
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" /> District intelligence
+            </Button>
+          </div>
           <nav aria-label="This district in other modules" className="mt-3 flex flex-wrap gap-3 text-caption">
             <Link
-              href={`/geovision/trends/?region=${encodeURIComponent(alert.region_id)}`}
+              href={links.map(alert.region_id, layerForHazard(alert.hazard))}
+              className="inline-flex items-center gap-1 text-brand hover:underline"
+            >
+              View map <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+            <Link
+              href={links.map(alert.region_id, 'damage')}
+              className="inline-flex items-center gap-1 text-brand hover:underline"
+            >
+              View damage <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+            <Link
+              href={links.risk(alert.region_id, alert.hazard)}
+              className="inline-flex items-center gap-1 text-brand hover:underline"
+            >
+              View risk <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
+            <Link
+              href={links.trends(alert.region_id)}
               className="inline-flex items-center gap-1 text-brand hover:underline"
             >
               Trends <ArrowRight className="h-3 w-3" aria-hidden="true" />
             </Link>
             <Link
-              href={`/geovision/risk-index/?region=${encodeURIComponent(alert.region_id)}`}
+              href={links.report(alert.region_id, reportTypeForHazard(alert.hazard))}
               className="inline-flex items-center gap-1 text-brand hover:underline"
             >
-              Risk index <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
-            <Link
-              href={`/geovision/reports/?region=${encodeURIComponent(alert.region_id)}&type=district`}
-              className="inline-flex items-center gap-1 text-brand hover:underline"
-            >
-              Report <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              Generate report <ArrowRight className="h-3 w-3" aria-hidden="true" />
             </Link>
           </nav>
         </section>
