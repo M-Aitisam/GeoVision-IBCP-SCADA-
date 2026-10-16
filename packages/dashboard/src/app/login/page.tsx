@@ -8,7 +8,6 @@
 // backend Google OAuth redirect, both carrying the security code the backend
 // verifies for every role.
 import { useRef, useState } from 'react'
-import Link from 'next/link'
 import { ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import Button from '@/components/ui/Button'
@@ -58,6 +57,10 @@ export default function LoginPage() {
     window.location.href = `${API_URL}/auth/google?${query}`
   }
 
+  // There is no self-signup: POST /auth/register is closed
+  // (ALLOW_SELF_REGISTRATION=False) and Google sign-in refuses any address an
+  // administrator has not provisioned. The old "Register now" link in the
+  // footer led to a form whose submit always ended in a 403.
   return (
     <AuthShell
       eyebrow="Console access"
@@ -65,10 +68,8 @@ export default function LoginPage() {
       subtitle="Welcome back. Sign in to the GeoVision operational console."
       footer={
         <>
-          Don&apos;t have an account?{' '}
-          <Link href="/register" className="font-medium text-brand hover:underline">
-            Register now
-          </Link>
+          Accounts are issued by an administrator. Contact your system
+          administrator to request access.
         </>
       }
     >

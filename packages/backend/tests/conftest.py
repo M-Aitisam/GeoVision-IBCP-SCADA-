@@ -7,12 +7,19 @@ isolation — is exercised deterministically and offline.
 """
 from __future__ import annotations
 
+import os
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
 import pytest
+
+# The throttle has to be off before app.core.config is imported anywhere: the
+# suite drives /auth/token dozens of times a second and would otherwise spend
+# its time collecting 429s instead of testing the endpoint. The limit itself
+# is covered on its own in test_rate_limit.py, which re-enables it.
+os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 
 # Make `app` importable exactly the way index.py does for Vercel.
 BACKEND_ROOT = Path(__file__).resolve().parents[1]

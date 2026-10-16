@@ -23,6 +23,10 @@ alembic==1.14.0
 # cannot both be current.
 pyjwt==2.10.1
 bcrypt==4.2.1
+# Brute-force throttle on the auth endpoints (app/core/deps.py). In-memory, so
+# the counter resets when a serverless instance recycles; the CAPTCHA remains
+# the control that does not depend on process lifetime.
+slowapi==0.1.10
 
 # Services
 redis==5.2.1
