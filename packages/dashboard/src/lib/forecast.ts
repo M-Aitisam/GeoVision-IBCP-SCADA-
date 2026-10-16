@@ -1,0 +1,61 @@
+// packages/dashboard/src/lib/forecast.ts
+//
+// Pure helpers for the forecast page: ordering, change direction and labels.
+// Nothing here estimates a value; it only arranges what the backend returned.
+import { DROUGHT_CLASSES, type DroughtClass, type ForecastSummary } from '@/services/api/forecastApi'
+
+export type Outlook = 'worsening' | 'stable' | 'improving' | 'unknown'
+
+/** Class index on the 0 (Normal) .. 4 (Extreme) scale, or null. */
+export function classIndex(name: string | null | undefined): number | null {
+  if (!name) return null
+  const i = DROUGHT_CLASSES.indexOf(name as DroughtClass)
+  return i < 0 ? null : i
+}
+
+/** Direction from today's class to the forecast class. Higher index = drier. */
+export function outlook(f: Pick<ForecastSummary, 'current_class_name' | 'class_name'>): Outlook {
+  const now = classIndex(f.current_class_name)
+  const next = classIndex(f.class_name)
+  if (now === null || next === null) return 'unknown'
+  if (next > now) return 'worsening'
+  if (next < now) return 'improving'
+  return 'stable'
+}
+
+export const OUTLOOK_LABEL: Record<Outlook, string> = {
+  worsening: 'Worsening',
+  stable: 'No change',
+  improving: 'Improving',
+  unknown: 'Unknown',
+}
+
+/** Worst forecast first, then lower confidence first within a class (needs a look). */
+export function priorityOrder(rows: ForecastSummary[]): ForecastSummary[] {
+  return [...rows].sort((a, b) => {
+    const d = (classIndex(b.class_name) ?? -1) - (classIndex(a.class_name) ?? -1)
+    if (d !== 0) return d
+    return (a.confidence ?? 1) - (b.confidence ?? 1)
+  })
+}
+
+/** Probabilities in scale order, with a label; missing classes count as 0. */
+export function probabilityRows(p: Partial<Record<DroughtClass, number>> | null | undefined) {
+  return DROUGHT_CLASSES.map((c) => ({ label: c, value: p?.[c] ?? 0 }))
+}
+
+/** Changes whenever any district's forecast class or date changes (map restyle key). */
+export function forecastStyleKey(forecasts: Map<string, Pick<ForecastSummary, 'class_name' | 'prediction_date'>>): string {
+  const parts = Array.from(forecasts.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, f]) => `${id}:${f.class_name}:${f.prediction_date}`)
+  return `forecast:${parts.join('|')}`
+}
+
+export function districtName(f: Pick<ForecastSummary, 'district' | 'region_id'>): string {
+  return (f.district ?? f.region_id).replace(/ District$/, '')
+}
+
+export function pct(v: number | null | undefined, digits = 0): string {
+  return v === null || v === undefined ? '–' : `${(v * 100).toFixed(digits)}%`
+}

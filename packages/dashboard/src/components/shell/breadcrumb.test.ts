@@ -53,3 +53,17 @@ describe('crumbsFor', () => {
     expect(labels(null)).toEqual([ROOT_LABEL])
   })
 })
+
+describe('crumbsFor with query-variant entries', () => {
+  it('names a shared page after its plain entry, not a ?view= variant', () => {
+    expect(labels('/geovision/')).toEqual([ROOT_LABEL, 'GIS Command'])
+    expect(labels('/geovision/risk-index/')).toEqual([ROOT_LABEL, 'Risk Index'])
+  })
+})
+
+describe('crumbsFor ML pages', () => {
+  it('nests ML pages under Administration / ML Intelligence', () => {
+    expect(labels('/admin/model-performance/training/')).toEqual([ROOT_LABEL, 'Administration', 'ML Intelligence', 'Training'])
+    expect(labels('/admin/model-performance/')).toEqual([ROOT_LABEL, 'Administration', 'ML Intelligence'])
+  })
+})

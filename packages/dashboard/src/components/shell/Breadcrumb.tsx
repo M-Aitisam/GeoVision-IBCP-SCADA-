@@ -14,7 +14,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
 
-import { ADMIN_ITEMS, NAV_SECTIONS } from './navigation'
+import { ADMIN_ITEMS, ML_ITEMS, NAV_SECTIONS, navPath } from './navigation'
 
 export const ROOT_LABEL = 'GeoVision AI'
 
@@ -48,6 +48,16 @@ export function crumbsFor(pathname: string | null): Crumb[] {
   if (path.startsWith('/admin')) {
     const isRoot = path === '/admin'
     trail.push({ label: 'Administration', href: isRoot ? undefined : '/admin' })
+    // ML pages: Administration / ML Intelligence / <page>.
+    if (path.startsWith('/admin/model-performance')) {
+      const isMlRoot = path === '/admin/model-performance'
+      trail.push({ label: 'ML Intelligence', href: isMlRoot ? undefined : '/admin/model-performance' })
+      if (!isMlRoot) {
+        const ml = ML_ITEMS.find((i) => normalise(i.href) === path)
+        trail.push({ label: ml?.name ?? titleise(path) })
+      }
+      return trail
+    }
     if (!isRoot) {
       const item = ADMIN_ITEMS.find((i) => normalise(i.href) === path)
       trail.push({ label: item?.name ?? titleise(path) })
@@ -57,16 +67,17 @@ export function crumbsFor(pathname: string | null): Crumb[] {
 
   // Everything else is matched against the sidebar, so the label in the trail
   // is the same words as the link that got the user here.
-  for (const section of NAV_SECTIONS) {
-    for (const item of section.items) {
-      // Hash links (e.g. /geovision#map) point at the same page; compare paths.
-      if (normalise(item.href.split('#')[0]) === path) {
-        // /dashboard *is* the root crumb; a trail of "GeoVision AI / Overview"
-        // would be one step of nothing.
-        if (path === '/dashboard') return [{ label: ROOT_LABEL }]
-        return [...trail, { label: item.name }]
-      }
-    }
+  // Plain entries first: several entries open one page with a ?view= or #hash,
+  // and the trail should name the page, not whichever variant is listed first.
+  const items = NAV_SECTIONS.flatMap((s) => s.items)
+  const match =
+    items.find((i) => !/[?#]/.test(i.href) && navPath(i.href) === path) ??
+    items.find((i) => navPath(i.href) === path)
+  if (match) {
+    // /dashboard *is* the root crumb; a trail of "GeoVision AI / Overview"
+    // would be one step of nothing.
+    if (path === '/dashboard') return [{ label: ROOT_LABEL }]
+    return [...trail, { label: match.name }]
   }
 
   if (path === '/dashboard') return [{ label: ROOT_LABEL }]

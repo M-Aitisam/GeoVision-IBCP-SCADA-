@@ -1,0 +1,77 @@
+[
+  {
+    "strategy": "soft voting (equal weights)",
+    "val_oof_f1_macro": 0.4262288383954542,
+    "val_oof_f1_weighted": 0.6622636147747779,
+    "test_f1_macro": 0.42067796140325975,
+    "test_f1_weighted": 0.6713408345994666,
+    "test_accuracy": 0.6630179201254053,
+    "state": null
+  },
+  {
+    "strategy": "soft voting (weights searched on validation)",
+    "val_oof_f1_macro": 0.4313497395044675,
+    "val_oof_f1_weighted": 0.6693432489514591,
+    "test_f1_macro": 0.4266313284105605,
+    "test_f1_weighted": 0.675249644740548,
+    "test_accuracy": 0.6713010794827033,
+    "state": [
+      0.6,
+      0.4
+    ]
+  },
+  {
+    "strategy": "hard voting (majority)",
+    "val_oof_f1_macro": 0.42504150792598455,
+    "val_oof_f1_weighted": 0.6608191321280834,
+    "test_f1_macro": 0.419612417779939,
+    "test_f1_weighted": 0.6707269981483089,
+    "test_accuracy": 0.6621539776978161,
+    "state": null
+  },
+  {
+    "strategy": "stacking (logistic regression meta-learner)",
+    "val_oof_f1_macro": 0.4170539394543189,
+    "val_oof_f1_weighted": 0.6007938646411908,
+    "test_f1_macro": 0.397757705847326,
+    "test_f1_weighted": 0.6095465506511661,
+    "test_accuracy": 0.568866008764117,
+    "state": null
+  },
+  {
+    "strategy": "XGBoost 0.5 + LSTM 0.5",
+    "val_oof_f1_macro": 0.4262288383954542,
+    "val_oof_f1_weighted": 0.6622636147747779,
+    "test_f1_macro": 0.42067796140325975,
+    "test_f1_weighted": 0.6713408345994666,
+    "test_accuracy": 0.6630179201254053,
+    "state": null
+  },
+  {
+    "strategy": "XGBoost 0.6 + LSTM 0.4",
+    "val_oof_f1_macro": 0.4351075954930692,
+    "val_oof_f1_weighted": 0.6696296624901213,
+    "test_f1_macro": 0.4266313284105605,
+    "test_f1_weighted": 0.675249644740548,
+    "test_accuracy": 0.6713010794827033,
+    "state": null
+  },
+  {
+    "strategy": "XGBoost 0.7 + LSTM 0.3",
+    "val_oof_f1_macro": 0.4336997802994059,
+    "val_oof_f1_weighted": 0.6716211078586519,
+    "test_f1_macro": 0.4250185498253149,
+    "test_f1_weighted": 0.674172410263064,
+    "test_accuracy": 0.6715237450568242,
+    "state": null
+  },
+  {
+    "strategy": "XGBoost 0.8 + LSTM 0.2",
+    "val_oof_f1_macro": 0.43499008810922507,
+    "val_oof_f1_weighted": 0.6707872559503749,
+    "test_f1_macro": 0.41887386316138125,
+    "test_f1_weighted": 0.6720975318596188,
+    "test_accuracy": 0.669956179415013,
+    "state": null
+  }
+]
