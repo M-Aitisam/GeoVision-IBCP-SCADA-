@@ -204,7 +204,7 @@ def test_registration_is_closed_by_default(client, session, monkeypatch):
         json={
             "username": "selfserve",
             "email": "selfserve@example.com",
-            "password": "correct horse battery",
+            "password": "Correct Horse Battery 9",
         },
     )
     assert response.status_code == 403
@@ -222,7 +222,7 @@ def test_registration_ignores_a_supplied_admin_role(
         json={
             "username": "attacker",
             "email": "attacker@example.com",
-            "password": "correct horse battery",
+            "password": "Correct Horse Battery 9",
             "role": "admin",
             "team": "flood",
             "captcha_id": "c1", "captcha_answer": "solved",
@@ -249,7 +249,9 @@ def test_registration_rejects_password_over_bcrypt_byte_limit(client):
         json={
             "username": "emoji",
             "email": "emoji@example.com",
-            "password": "🔥" * 30,
+            # Prefixed so it satisfies the complexity rule and the 422 can
+            # only be the byte ceiling under test.
+            "password": "Aa1" + "🔥" * 30,
         },
     )
     assert response.status_code == 422
@@ -261,7 +263,7 @@ def test_registration_rejects_invalid_username_characters(client):
         json={
             "username": "bad name!",
             "email": "x@example.com",
-            "password": "a-good-password",
+            "password": "A-Good-Password1",
         },
     )
     assert response.status_code == 422
@@ -419,7 +421,7 @@ from app.db.models import LoginEvent  # noqa: E402
 from app.databases.timestampdb.intelligence import AuditLog  # noqa: E402
 
 ALL_ROLES = ["admin", "operator", "user", "viewer"]
-PASSWORD = "correct horse battery"
+PASSWORD = "Correct Horse Battery 9"
 
 
 def _password_user(session: FakeSession, role: str, active: bool = True) -> User:
@@ -569,14 +571,14 @@ def test_no_activity_row_contains_the_password(client, session, captcha_ok, open
     client.post(
         "/api/v1/auth/register",
         json={"username": "fresh", "email": "fresh@example.com",
-              "password": "a-unique-pass-123", "captcha_id": "c1", "captcha_answer": "solved"},
+              "password": "A-Unique-Pass-123", "captcha_id": "c1", "captcha_answer": "solved"},
     )
     dumped = repr([vars(w) for w in session.written])
-    for secret in (PASSWORD, "wrong-password-xyz", "a-unique-pass-123"):
+    for secret in (PASSWORD, "wrong-password-xyz", "A-Unique-Pass-123"):
         assert secret not in dumped
     fresh = next(u for u in session.users if u.username == "fresh")
     assert fresh.hashed_password.startswith("$2")
-    assert "a-unique-pass-123" not in fresh.hashed_password
+    assert "A-Unique-Pass-123" not in fresh.hashed_password
 
 
 # --------------------------------------------------------------------------

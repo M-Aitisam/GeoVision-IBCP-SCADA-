@@ -22,7 +22,7 @@ from app.db.database import get_db
 from app.db.models import User
 from app.main import app
 
-PASSWORD = "a-strong-enough-password"
+PASSWORD = "A-Strong-Enough-Password1"
 
 
 def _user(role: str, name: str = "someone", *, active: bool = True) -> User:
@@ -252,7 +252,7 @@ def test_the_last_active_admin_cannot_be_disabled(client):
     other_admin = _user("admin", "deputy")
     # No other active administrator survives the change.
     session = _Session(get_result=other_admin, scalars=[0])
-    _as(_user("admin", "boss"), session)
+    _as(_user("super_admin", "boss"), session)
 
     response = _status(client, other_admin.id, False)
 
@@ -264,7 +264,114 @@ def test_the_last_active_admin_cannot_be_disabled(client):
 def test_an_admin_can_be_disabled_while_another_remains(client):
     other_admin = _user("admin", "deputy")
     session = _Session(get_result=other_admin, scalars=[1])
-    _as(_user("admin", "boss"), session)
+    _as(_user("super_admin", "boss"), session)
 
     assert _status(client, other_admin.id, False).status_code == 200
     assert other_admin.is_active is False
+
+
+# --- role hierarchy ---------------------------------------------------------
+#
+# A flat "admin" role is not a hierarchy. Every admin could mint, demote and
+# disable every other admin, and demoting the last one locked the whole team
+# out of the admin API with no way back that did not involve a shell.
+
+
+def _role(client, user_id: str, role: str, team=None):
+    return client.put(
+        f"/api/v1/auth/users/{user_id}/role", json={"role": role, "team": team}
+    )
+
+
+def test_a_plain_admin_cannot_grant_the_admin_role(client):
+    target = _user("operator", "colleague")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    response = _role(client, target.id, "admin")
+
+    assert response.status_code == 403
+    assert "super administrator" in response.json()["detail"]
+    assert target.role == "operator"
+
+
+def test_a_plain_admin_cannot_change_another_admins_role(client):
+    target = _user("admin", "peer")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    response = _role(client, target.id, "viewer")
+
+    assert response.status_code == 403
+    assert target.role == "admin"
+
+
+def test_a_super_admin_may_grant_the_admin_role(client):
+    target = _user("operator", "colleague")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    assert _role(client, target.id, "admin").status_code == 200
+    assert target.role == "admin"
+
+
+def test_super_admin_cannot_be_assigned_over_the_api(client):
+    target = _user("operator", "colleague")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    # Rejected by the schema: the tier is seeded, never granted.
+    assert _role(client, target.id, "super_admin").status_code == 422
+    assert target.role == "operator"
+
+
+def test_an_admin_cannot_demote_themselves(client):
+    boss = _user("admin", "boss")
+    _as(boss, _Session(get_result=boss))
+
+    response = _role(client, boss.id, "viewer")
+
+    assert response.status_code == 400
+    assert "your own administrator role" in response.json()["detail"]
+    assert boss.role == "admin"
+
+
+def test_the_last_administrator_cannot_be_demoted(client):
+    """The lockout that set_user_status guarded against and assign_role did not.
+
+    Demoting the final administrator left every route back in behind
+    require_admin, recoverable only by re-running scripts/create_admin.py.
+    """
+    target = _user("admin", "deputy")
+    # No other active administrator survives the change.
+    _as(_user("super_admin", "root"), _Session(get_result=target, scalars=[0]))
+
+    response = _role(client, target.id, "viewer")
+
+    assert response.status_code == 400
+    assert "last administrator" in response.json()["detail"]
+    assert target.role == "admin"
+
+
+def test_an_admin_can_be_demoted_while_another_remains(client):
+    target = _user("admin", "deputy")
+    _as(_user("super_admin", "root"), _Session(get_result=target, scalars=[1]))
+
+    assert _role(client, target.id, "viewer").status_code == 200
+    assert target.role == "viewer"
+
+
+def test_a_plain_admin_cannot_create_an_administrator(client):
+    """Otherwise the assign_role guard is bypassable by creating a new account."""
+    _as(_user("admin", "boss"), _Session())
+
+    response = client.post("/api/v1/auth/users", json=_payload(role="admin"))
+
+    assert response.status_code == 403
+    assert "super administrator" in response.json()["detail"]
+
+
+def test_a_plain_admin_cannot_disable_an_administrator(client):
+    target = _user("admin", "peer")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    response = _status(client, target.id, False)
+
+    assert response.status_code == 403
+    assert target.is_active is True

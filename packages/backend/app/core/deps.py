@@ -9,16 +9,42 @@ geovision routers had no authentication at all.
 from typing import Callable
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from slowapi import Limiter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import decode_access_token
 from app.db.database import get_db
 from app.db.models import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
+
+
+def rate_limit_key(request: Request) -> str:
+    """Per-caller key for the throttle.
+
+    slowapi's get_remote_address returns the socket peer, which behind Vercel
+    is the proxy — every user in the world would share one bucket and lock each
+    other out. The forwarded headers the platform sets are used instead, same
+    precedence as the audit log's _client_ip.
+    """
+    for header in ("x-real-ip", "x-forwarded-for"):
+        value = request.headers.get(header)
+        if value:
+            first = value.split(",")[0].strip()
+            if first:
+                return first
+    return request.client.host if request.client else "unknown"
+
+
+# In-memory storage: the counter resets whenever a serverless instance is
+# recycled, so this is a real control locally and a best-effort one on Vercel.
+# Making it durable needs Redis, which is out of scope here; the CAPTCHA
+# remains the brute-force control that does not depend on process lifetime.
+limiter = Limiter(key_func=rate_limit_key, enabled=settings.RATE_LIMIT_ENABLED)
 
 CREDENTIALS_EXCEPTION = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -75,5 +101,9 @@ def require_roles(*roles: str) -> Callable:
     return _check
 
 
-require_operator = require_roles("admin", "operator")
-require_admin = require_roles("admin")
+# super_admin is the tier above admin and must reach everything an admin can,
+# otherwise the seeded recovery account would be locked out of the very routes
+# it exists to recover.
+require_operator = require_roles("super_admin", "admin", "operator")
+require_admin = require_roles("super_admin", "admin")
+require_super_admin = require_roles("super_admin")
