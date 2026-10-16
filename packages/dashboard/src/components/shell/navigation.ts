@@ -5,7 +5,13 @@
 // desktop and invisible on a phone.
 import {
   AlertTriangle,
+  BarChartHorizontal,
   BrainCircuit,
+  Building2,
+  Cpu,
+  Gauge,
+  GitBranch,
+  Target,
   Database,
   Droplets,
   FileText,
@@ -19,8 +25,12 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Siren,
   Sprout,
+  Sun,
+  TrendingUp,
   Users,
+  Waves,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -83,11 +93,13 @@ export const ADMIN_ITEMS: NavItem[] = [
     description: 'Per-dataset coverage, freshness and ingestion failures',
   },
   {
-    name: 'Model performance',
+    // One tab in the admin strip; the six ML pages have their own strip and
+    // their own sidebar group (ML_ITEMS below).
+    name: 'ML Intelligence',
     href: '/admin/model-performance',
     icon: BrainCircuit,
     roles: ['admin', 'operator'],
-    description: 'Trained drought model metrics and features',
+    description: 'Drought forecast model: training, evaluation, predictions and versions',
   },
   {
     name: 'Audit logs',
@@ -95,6 +107,67 @@ export const ADMIN_ITEMS: NavItem[] = [
     icon: ScrollText,
     roles: ['admin'],
     description: 'Recorded operator and system actions',
+  },
+]
+
+/** The admin entries that belong in the sidebar's Data section instead. */
+const DATA_QUALITY = ADMIN_ITEMS.find((i) => i.href === '/admin/data-quality')!
+
+/**
+ * The sidebar follows the operational workflow — what is happening, why, what
+ * to do about it, what the data behind it is, and who runs the platform — and
+ * every entry points at an existing page. Entries that share a page carry a
+ * query (?view=, ?hazard=, ?layer=) that opens it on the right view; nothing
+ * here is a second copy of a route.
+ */
+/**
+ * ML Intelligence pages. Admin and operator, matching the backend
+ * (`require_operator` on /ml/admin/*); the training action itself is further
+ * limited to administrators on the page.
+ */
+const ML_ROLES = ['admin', 'operator']
+export const ML_ITEMS: NavItem[] = [
+  {
+    name: 'Model Overview',
+    href: '/admin/model-performance',
+    icon: BrainCircuit,
+    roles: ML_ROLES,
+    description: 'Model status, data flow, target vs actual',
+  },
+  {
+    name: 'Training',
+    href: '/admin/model-performance/training',
+    icon: Cpu,
+    roles: ML_ROLES,
+    description: 'Training configuration, dataset, status and run history',
+  },
+  {
+    name: 'Evaluation',
+    href: '/admin/model-performance/evaluation',
+    icon: Gauge,
+    roles: ML_ROLES,
+    description: 'Measured metrics, confusion matrix, learning curve, validation',
+  },
+  {
+    name: 'Predictions',
+    href: '/admin/model-performance/predictions',
+    icon: Target,
+    roles: ML_ROLES,
+    description: 'Stored 14-day forecasts with actual outcomes where observed',
+  },
+  {
+    name: 'Feature Analysis',
+    href: '/admin/model-performance/features',
+    icon: BarChartHorizontal,
+    roles: ML_ROLES,
+    description: 'Feature usage by the trained model and input availability',
+  },
+  {
+    name: 'Model Versions',
+    href: '/admin/model-performance/versions',
+    icon: GitBranch,
+    roles: ML_ROLES,
+    description: 'Deployed and previous model versions',
   },
 ]
 
@@ -106,19 +179,13 @@ export const NAV_SECTIONS: NavSection[] = [
         name: 'Overview',
         href: '/dashboard',
         icon: LayoutDashboard,
-        description: 'Cross-domain summary of current conditions',
+        description: 'National situation: critical areas, active events, alerts and data freshness',
       },
       {
         name: 'GIS Command',
         href: '/geovision',
         icon: Globe2,
-        description: 'District-level map of hazard and vegetation conditions',
-      },
-      {
-        name: 'District Map',
-        href: '/geovision#map',
-        icon: MapIcon,
-        description: 'Drought, SPI, NDVI, LST, flood and risk layers by district',
+        description: 'Command centre: district hazard map, conditions and monitoring',
       },
       {
         name: 'Alerts',
@@ -126,17 +193,35 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: AlertTriangle,
         description: 'Alert feed, acknowledgement and lifecycle',
       },
-      {
-        name: 'Risk Index',
-        href: '/geovision/risk-index',
-        icon: ShieldAlert,
-        description: 'Multi-hazard risk by district with recommended actions',
-      },
     ],
   },
   {
     label: 'Analysis',
     items: [
+      {
+        name: 'Drought',
+        href: '/geovision/risk-index?hazard=drought',
+        icon: Sun,
+        description: 'Drought hazard scores by district (Module 9.2 inputs)',
+      },
+      {
+        name: 'Flood',
+        href: '/geovision/risk-index?hazard=flood',
+        icon: Waves,
+        description: 'Flood hazard scores and Sentinel-1 flood extent (Module 9.3)',
+      },
+      {
+        name: 'Building Damage',
+        href: '/geovision?view=map&layer=damage',
+        icon: Building2,
+        description: 'Building-level SAR damage on the district map (Module 9.5)',
+      },
+      {
+        name: 'Risk Index',
+        href: '/geovision/risk-index',
+        icon: ShieldAlert,
+        description: 'Multi-hazard risk by district with drivers and recommended actions (Module 9.6)',
+      },
       {
         name: 'Trends',
         href: '/geovision/trends',
@@ -144,21 +229,39 @@ export const NAV_SECTIONS: NavSection[] = [
         description: 'Drought score, NDVI, SPI and LST over time',
       },
       {
+        name: 'Forecast',
+        href: '/predictions',
+        icon: TrendingUp,
+        description: '14-day drought forecast by district (CatBoost model)',
+      },
+    ],
+  },
+  {
+    label: 'Operations',
+    items: [
+      {
+        name: 'Events',
+        href: '/geovision?view=situation',
+        icon: Siren,
+        description: 'Hazard events, hotspots, regional ranking and what changed',
+      },
+      {
+        name: 'District Map',
+        href: '/geovision?view=map',
+        icon: MapIcon,
+        description: 'Drought, SPI, NDVI, LST, flood, damage and risk layers by district',
+      },
+      {
         name: 'Reports',
         href: '/geovision/reports',
         icon: FileText,
         description: 'Configurable PDF reports',
       },
-    ],
-  },
-  {
-    label: 'Domains',
-    items: [
       {
         name: 'Flood SCADA',
         href: '/flood',
         icon: Droplets,
-        description: 'Water level and flood telemetry',
+        description: 'Barrage gate and water level telemetry',
       },
       {
         name: 'Soil & Crop',
@@ -169,7 +272,7 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    label: 'Sources',
+    label: 'Data',
     items: [
       {
         name: 'Satellite',
@@ -185,6 +288,7 @@ export const NAV_SECTIONS: NavSection[] = [
         roles: ['admin', 'operator'],
         description: 'Ingestion runs, quality scores and lineage',
       },
+      DATA_QUALITY,
       {
         name: 'System Status',
         href: '/geovision#status',
@@ -196,9 +300,31 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     label: 'Administration',
-    items: ADMIN_ITEMS,
+    // The ML entry is replaced by its own group below; listing both would put
+    // /admin/model-performance in the sidebar twice.
+    items: ADMIN_ITEMS.filter((i) => i !== DATA_QUALITY && i.href !== '/admin/model-performance'),
+  },
+  {
+    label: 'ML Intelligence',
+    items: ML_ITEMS,
   },
 ]
+
+/** The path part of a nav href, without query, hash or trailing slash. */
+export function navPath(href: string): string {
+  const path = href.split(/[?#]/)[0]
+  return path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path
+}
+
+/**
+ * Active-state for a sidebar link. Only the plain entry for a path lights up:
+ * the router exposes no query or hash here, so four entries that all open
+ * /geovision would otherwise all be highlighted at once.
+ */
+export function isNavItemActive(href: string, pathname: string | null): boolean {
+  if (!pathname || /[?#]/.test(href)) return false
+  return navPath(href) === navPath(pathname)
+}
 
 /**
  * Filter the navigation for a role.

@@ -6,7 +6,7 @@
 //
 // Every field is read from an API response. When a source has nothing for
 // this district, the row says so in words. It never shows a zero.
-import { ArrowDownRight, ArrowUpRight, FileText, LineChart, Minus, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, FileText, LineChart, Minus, PanelRightOpen, ShieldAlert, X } from 'lucide-react'
 import Link from 'next/link'
 
 import Button from '@/components/ui/Button'
@@ -15,6 +15,8 @@ import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useFloodProgression } from '@/hooks/useGeovision'
 import { useDistrictObservations, useDroughtDetail } from '@/hooks/useOperations'
 import { formatDay } from '@/lib/dateRange'
+import { links } from '@/lib/intelligence'
+import { openRegion } from '@/store/intelligenceDrawer'
 import type { FloodPhase, HazardRegion, TrendResult } from '@/services/api/geovisionApi'
 import { apiErrorMessage } from '@/utils/axios'
 import type { DistrictIdentity } from './TehsilPopup'
@@ -284,6 +286,17 @@ export default function TehsilDetailsPanel({
       </div>
 
       <footer className="grid grid-cols-2 gap-2 border-t border-line-subtle px-4 py-3">
+        {/* The full picture — risk explanation, alerts, damage, confidence,
+            field verification — without leaving the map. */}
+        <Button size="sm" className="col-span-2 h-9" onClick={() => openRegion(identity.regionId)}>
+          <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" /> District intelligence
+        </Button>
+        <Link
+          href={links.risk(identity.regionId)}
+          className="col-span-2 inline-flex h-9 items-center justify-center gap-1.5 rounded border border-line bg-surface-raised text-label font-medium text-content hover:bg-surface-sunken"
+        >
+          <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" /> Why at risk? (Risk index)
+        </Link>
         <Link
           href={`/geovision/trends/?region=${encodeURIComponent(identity.regionId)}`}
           className="inline-flex h-9 items-center justify-center gap-1.5 rounded border border-line bg-surface-raised text-label font-medium text-content hover:bg-surface-sunken"

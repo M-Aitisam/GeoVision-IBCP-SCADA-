@@ -30,7 +30,7 @@ from app.databases.timestampdb.intelligence import (
     MetricBaseline,
     PipelineStageRun,
 )
-from app.databases.timestampdb.models import SatelliteObservation, utcnow
+from app.databases.timestampdb.models import IngestionRun, SatelliteObservation, utcnow
 from app.db.database import get_db
 from app.db.models import User
 from app.intelligence import alerts as alert_rules
@@ -269,6 +269,123 @@ def _risk_classification() -> dict[str, Any]:
     }
 
 
+# Inputs each hazard is built from, for the coverage view. Order matters only
+# for display.
+_HAZARD_INPUTS: dict[str, list[tuple[str, str]]] = {
+    "drought": [("chirps", "rainfall_mm"), ("mod13q1", "ndvi"), ("mod11a2", "lst_day_c")],
+    "crop_stress": [("mod13q1", "ndvi"), ("mod13q1", "evi"), ("chirps", "rainfall_mm"), ("mod11a2", "lst_day_c")],
+    "heat_stress": [("mod11a2", "lst_day_c"), ("mod11a2", "lst_night_c")],
+    "flood": [("sentinel1", "water_fraction"), ("chirps", "rainfall_mm")],
+    "multi_hazard": [],
+}
+
+
+@router.get("/hazard-coverage")
+async def hazard_coverage(
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Which hazards can be scored now, which last could, and why not.
+
+    Answers "why are all the alerts heat stress?" from stored facts only: the
+    latest cycle, each hazard's latest SCORED cycle, the most common reason a
+    district was not scored, the newest observation of every input, and when
+    the daily ingestion last succeeded. Nothing is estimated.
+    """
+    latest_cycle = await db.scalar(select(func.max(HazardScore.reference_date)))
+
+    per_cycle = (
+        await db.execute(
+            select(
+                HazardScore.hazard,
+                HazardScore.reference_date,
+                func.count(),
+                func.count(HazardScore.score),
+            )
+            .group_by(HazardScore.hazard, HazardScore.reference_date)
+        )
+    ).all()
+    latest_scored: dict[str, tuple[date, int]] = {}
+    in_latest: dict[str, tuple[int, int]] = {}
+    for hazard, ref, total, scored in per_cycle:
+        if scored and (hazard not in latest_scored or ref > latest_scored[hazard][0]):
+            latest_scored[hazard] = (ref, scored)
+        if ref == latest_cycle:
+            in_latest[hazard] = (total, scored)
+
+    reasons: dict[str, list[dict[str, Any]]] = {}
+    if latest_cycle is not None:
+        rows = (
+            await db.execute(
+                select(HazardScore.hazard, HazardScore.reason, func.count())
+                .where(HazardScore.reference_date == latest_cycle, HazardScore.score.is_(None))
+                .group_by(HazardScore.hazard, HazardScore.reason)
+                .order_by(func.count().desc())
+            )
+        ).all()
+        for hazard, reason, n in rows:
+            reasons.setdefault(hazard, []).append({"reason": reason, "districts": n})
+
+    newest = {
+        (d, m): obs
+        for d, m, obs in (
+            await db.execute(
+                select(
+                    SatelliteObservation.dataset,
+                    SatelliteObservation.metric,
+                    func.max(SatelliteObservation.observation_date),
+                ).group_by(SatelliteObservation.dataset, SatelliteObservation.metric)
+            )
+        ).all()
+    }
+    today = datetime.now(timezone.utc).date()
+
+    def input_state(dataset: str, metric: str) -> dict[str, Any]:
+        obs = newest.get((dataset, metric))
+        return {
+            "dataset": dataset,
+            "metric": metric,
+            "latest_observation": obs.isoformat() if obs else None,
+            "age_days": (today - obs).days if obs else None,
+        }
+
+    hazards = []
+    for hazard in ("multi_hazard", "drought", "crop_stress", "heat_stress", "flood"):
+        last = latest_scored.get(hazard)
+        cur = in_latest.get(hazard)
+        hazards.append(
+            {
+                "hazard": hazard,
+                "scored_in_latest_cycle": cur[1] if cur else 0,
+                "assessed_in_latest_cycle": cur[0] if cur else 0,
+                "latest_scored_cycle": last[0].isoformat() if last else None,
+                "scored_in_that_cycle": last[1] if last else 0,
+                "unscored_reasons": reasons.get(hazard, [])[:3],
+                "inputs": [input_state(d, m) for d, m in _HAZARD_INPUTS.get(hazard, [])],
+            }
+        )
+
+    last_daily_success = await db.scalar(
+        select(func.max(IngestionRun.finished_at)).where(
+            IngestionRun.mode == "daily", IngestionRun.status == "success"
+        )
+    )
+    last_daily_attempt = await db.scalar(
+        select(func.max(IngestionRun.started_at)).where(IngestionRun.mode == "daily")
+    )
+    return {
+        "status": "success",
+        "as_of": today.isoformat(),
+        "latest_cycle": latest_cycle.isoformat() if latest_cycle else None,
+        "hazards": hazards,
+        "ingestion": {
+            "last_daily_success": last_daily_success.isoformat() if last_daily_success else None,
+            "last_daily_attempt": last_daily_attempt.isoformat() if last_daily_attempt else None,
+        },
+        "freshness_window_days": 32,
+    }
+
+
 @router.get("/hazards/{region_id}")
 async def region_hazards(
     region_id: str,
@@ -281,7 +398,14 @@ async def region_hazards(
     This is the "why is this region at risk?" answer: each score's inputs,
     their weights and their signed contributions, ranked by influence.
     """
-    target = reference_date or await _latest_scored_date(db, hazard_engine.HAZARD_MULTI)
+    # The newest cycle that scored ANY hazard for this region. Using the newest
+    # multi-hazard cycle instead showed an all-unscored cycle for a district
+    # whose heat-stress alert came from an earlier, scored one.
+    target = reference_date or await db.scalar(
+        select(func.max(HazardScore.reference_date)).where(
+            HazardScore.region_id == region_id, HazardScore.score.isnot(None)
+        )
+    ) or await _latest_scored_date(db, hazard_engine.HAZARD_MULTI)
     if target is None:
         return {"status": "success", "data_source": "no_data", "region_id": region_id, "hazards": []}
 
@@ -336,6 +460,65 @@ async def region_hazards(
         "classification": "satellite-derived analytical indicator",
         "is_official_warning": False,
         "disclaimer": DISCLAIMER,
+    }
+
+
+@router.get("/hazards/{region_id}/history")
+async def region_hazard_history(
+    region_id: str,
+    hazard: str = Query(hazard_engine.HAZARD_MULTI),
+    limit: int = Query(24, ge=1, le=120),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Stored scores for one region and hazard across past cycles, oldest first.
+
+    Read straight from the rows each analytics cycle wrote — nothing is
+    interpolated, and a cycle that could not score the region keeps its null
+    score and INSUFFICIENT_DATA level. ``direction`` compares the two most
+    recent *scored* cycles and is null when fewer than two exist.
+    """
+    rows = (
+        await db.execute(
+            select(
+                HazardScore.reference_date,
+                HazardScore.score,
+                HazardScore.level,
+                HazardScore.confidence,
+            )
+            .where(HazardScore.region_id == region_id, HazardScore.hazard == hazard)
+            .order_by(desc(HazardScore.reference_date))
+            .limit(limit)
+        )
+    ).all()
+    points = [
+        {
+            "reference_date": r.reference_date.isoformat(),
+            "score": r.score,
+            "level": r.level,
+            "confidence": r.confidence,
+        }
+        for r in reversed(rows)
+    ]
+    scored = [p for p in points if p["score"] is not None]
+    direction = None
+    delta = None
+    if len(scored) >= 2:
+        delta = round(scored[-1]["score"] - scored[-2]["score"], 1)
+        # Same 5-point noise floor the "what changed" comparison uses
+        # (analytics_service: |delta| >= 5 is reported as movement).
+        direction = "increasing" if delta >= 5 else "decreasing" if delta <= -5 else "stable"
+    return {
+        "status": "success",
+        "data_source": "timestampdb" if points else "no_data",
+        "region_id": region_id,
+        "hazard": hazard,
+        "count": len(points),
+        "scored_count": len(scored),
+        "direction": direction,
+        "delta": delta,
+        "points": points,
+        "detail": None if scored else "no scored cycle for this region and hazard",
     }
 
 
@@ -1318,6 +1501,9 @@ def _alert_json(a: Alert) -> dict[str, Any]:
         "expires_at": _iso(a.expires_at),
         "acknowledged_at": _iso(a.acknowledged_at),
         "acknowledged_by": a.acknowledged_by,
+        # The hazard event this alert was raised for, when the event engine
+        # linked one; lets the client go alert → event without a second lookup.
+        "event_id": a.event_id,
         "classification": "satellite-derived analytical indicator",
         "is_official_warning": False,
     }

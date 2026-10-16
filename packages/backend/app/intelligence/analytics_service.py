@@ -338,13 +338,21 @@ async def compute_features(
             ),
         )
 
-        baselines = await baseline_engine.load_baselines_bulk(
-            db, metric=metric, period_key=reference_date.month
-        )
+        # The value is compared with the climatology of the month it was
+        # OBSERVED in, not the month of the run: a composite from 13 August
+        # scored on 5 September belongs to August's normal. One bulk query per
+        # month that actually occurs, not one per region.
+        baselines_by_month: dict[int, dict[str, Any]] = {}
 
         for region_id, entry in current.items():
             value = entry["value"]
-            baseline = baselines.get(region_id)
+            observed = entry["observation_date"] or reference_date
+            month_key = observed.month
+            if month_key not in baselines_by_month:
+                baselines_by_month[month_key] = await baseline_engine.load_baselines_bulk(
+                    db, metric=metric, period_key=month_key
+                )
+            baseline = baselines_by_month[month_key].get(region_id)
 
             change_7d = _delta(recent_7.get(region_id, {}).get("value"), prev_7.get(region_id, {}).get("value"))
             change_30d = _delta(value, prev_30.get(region_id, {}).get("value"))

@@ -109,6 +109,11 @@ class ROIResolver:
             collection = collection.filter(
                 ee.Filter.inList(s.GEE_ROI_PROVINCE_PROPERTY, provinces)
             )
+        excluded = s.roi_excluded_provinces
+        if excluded and s.GEE_ROI_PROVINCE_PROPERTY:
+            collection = collection.filter(
+                ee.Filter.inList(s.GEE_ROI_PROVINCE_PROPERTY, excluded).Not()
+            )
 
         if s.GEE_ROI_LIMIT:
             collection = collection.limit(s.GEE_ROI_LIMIT)
