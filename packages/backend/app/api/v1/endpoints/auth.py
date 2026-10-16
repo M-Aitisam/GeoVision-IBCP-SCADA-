@@ -1,7 +1,9 @@
 # packages/backend/app/api/v1/endpoints/auth.py
 import html
 import logging
+import re
 import secrets
+import string
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import unquote, urlencode
@@ -17,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import captcha
 from app.core.config import settings
-from app.core.deps import get_current_user, require_admin
+from app.core.deps import get_current_user, limiter, require_admin
 from app.core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     BCRYPT_MAX_BYTES,
@@ -35,9 +37,91 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Roles a user may hold. Assigned by an administrator, never self-selected.
-VALID_ROLES = {"admin", "operator", "user", "viewer"}
+#
+# `super_admin` is the top tier and is seeded, not created through the API
+# (scripts/create_admin.py --role super_admin). It exists because every admin
+# being able to mint another admin is not a hierarchy: there was no account
+# that could not be created, demoted or disabled by its own peers.
+VALID_ROLES = {"super_admin", "admin", "operator", "user", "viewer"}
+# The tiers that may reach administrative routes at all.
+ADMIN_ROLES = frozenset({"super_admin", "admin"})
+# What a plain `admin` may hand out. Deliberately excludes both admin tiers:
+# promoting someone to your own level is a super_admin decision.
+ADMIN_GRANTABLE_ROLES = frozenset({"operator", "user", "viewer"})
 VALID_TEAMS = {"geovision", "flood", "soil"}
 DEFAULT_ROLE = "user"
+
+# ---------------------------------------------------------------------------
+# Email plausibility, beyond RFC syntax.
+#
+# EmailStr only proves the address is *well formed*. "abc@g.com" is well formed
+# — and g.com is a real registered domain — so no syntax check will ever reject
+# it. These rules are therefore a deliberate plausibility heuristic, not a
+# correctness check, aimed at the two things actually seen in practice: typo
+# domains with a one-character label, and the reserved test TLDs.
+#
+# This WILL reject a legitimate address at a one-letter domain (x.com exists).
+# That trade is accepted here because this platform provisions accounts for a
+# known set of government and university users, none of whom hold one.
+# ---------------------------------------------------------------------------
+
+# RFC 2606 / RFC 6761 reserved names, plus the ones people type when guessing.
+RESERVED_TLDS = frozenset(
+    {"test", "invalid", "example", "local", "localhost", "internal", "lan", "home"}
+)
+# Label rules: 2+ characters, alphanumeric with internal hyphens.
+_DOMAIN_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
+
+
+def validate_email_domain(email: str) -> str:
+    """Reject implausible domains that EmailStr accepts. Returns the address.
+
+    Raises ValueError with a message the UI can show verbatim.
+    """
+    _, _, domain = email.rpartition("@")
+    domain = domain.strip().lower()
+
+    labels = domain.split(".")
+    if len(labels) < 2:
+        raise ValueError("email domain must include a dot (for example: name@org.pk)")
+
+    tld = labels[-1]
+    if tld in RESERVED_TLDS:
+        raise ValueError(f"'.{tld}' is a reserved test domain and cannot receive mail")
+    if len(tld) < 2 or not tld.isalpha():
+        raise ValueError("email domain ends in an invalid top-level domain")
+
+    for label in labels:
+        if not _DOMAIN_LABEL.match(label):
+            raise ValueError("email domain contains an invalid part")
+
+    # The check that catches abc@g.com: a one-character second-level label is a
+    # typo far more often than it is a real organisation.
+    if len(labels[-2]) < 2:
+        raise ValueError(
+            f"'{domain}' does not look like a real mail domain — "
+            "check for a typo (for example: gmail.com, not g.com)"
+        )
+
+    return email
+
+
+def validate_password_strength(password: str) -> str:
+    """Require a mix of character classes. Returns the password.
+
+    Length alone let through 'password' and '12345678'. Three classes rather
+    than four (no symbol requirement) because forcing symbols pushes people
+    towards 'Password1!' patterns without adding real entropy.
+    """
+    classes = sum(
+        any(c in group for c in password)
+        for group in (string.ascii_lowercase, string.ascii_uppercase, string.digits)
+    )
+    if classes < 3:
+        raise ValueError(
+            "password must contain lower case letters, upper case letters and digits"
+        )
+    return password
 
 # ============================================
 # Email/Password Authentication
@@ -57,6 +141,20 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     full_name: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def _plausible_email_domain(cls, v: str) -> str:
+        return validate_email_domain(v)
+
+    @field_validator("password")
+    @classmethod
+    def _strong_enough(cls, v: Optional[str]) -> Optional[str]:
+        # Optional-tolerant for the same reason as the bcrypt check below:
+        # CreateUserRequest allows a password-less (Google) account.
+        if v is None:
+            return v
+        return validate_password_strength(v)
 
     @field_validator("password")
     @classmethod
@@ -112,8 +210,14 @@ class CreateUserRequest(RegisterRequest):
     @field_validator("role")
     @classmethod
     def _known_role(cls, v: str) -> str:
+        # super_admin is seeded, never granted over HTTP, so it is not an
+        # accepted value on any request body. Whether the caller may grant the
+        # remaining roles depends on the caller, which a schema cannot see; that
+        # check lives in the endpoint.
+        if v == "super_admin":
+            raise ValueError("super_admin is seeded and cannot be assigned over the API")
         if v not in VALID_ROLES:
-            raise ValueError(f"role must be one of: {', '.join(sorted(VALID_ROLES))}")
+            raise ValueError(f"role must be one of: {', '.join(sorted(VALID_ROLES - {'super_admin'}))}")
         return v
 
     @field_validator("team")
@@ -135,8 +239,14 @@ class RoleAssignmentRequest(BaseModel):
     @field_validator("role")
     @classmethod
     def _known_role(cls, v: str) -> str:
+        # super_admin is seeded, never granted over HTTP, so it is not an
+        # accepted value on any request body. Whether the caller may grant the
+        # remaining roles depends on the caller, which a schema cannot see; that
+        # check lives in the endpoint.
+        if v == "super_admin":
+            raise ValueError("super_admin is seeded and cannot be assigned over the API")
         if v not in VALID_ROLES:
-            raise ValueError(f"role must be one of: {', '.join(sorted(VALID_ROLES))}")
+            raise ValueError(f"role must be one of: {', '.join(sorted(VALID_ROLES - {'super_admin'}))}")
         return v
 
     @field_validator("team")
@@ -271,7 +381,8 @@ def _welcome_email(user: User) -> tuple[str, str, str]:
 
 
 @router.get("/captcha")
-async def new_captcha(response: Response, db: AsyncSession = Depends(get_db)):
+@limiter.limit(settings.RATE_LIMIT_CAPTCHA)
+async def new_captcha(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     """Issue a fresh alphanumeric CAPTCHA for the sign-in / register forms.
 
     Returns the challenge id and the distorted image; the answer itself is
@@ -282,6 +393,7 @@ async def new_captcha(response: Response, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
+@limiter.limit(settings.RATE_LIMIT_REGISTER)
 async def register(
     payload: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)
 ):
@@ -374,6 +486,7 @@ async def register(
 
 
 @router.post("/token")
+@limiter.limit(settings.RATE_LIMIT_LOGIN)
 async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
@@ -457,9 +570,18 @@ async def list_users(
     Google subject id.
     """
     users = (await db.execute(select(User).order_by(User.created_at))).scalars().all()
+    # Only what THIS caller may actually grant, so the role dropdown cannot
+    # offer a choice the server will refuse. super_admin is never offered: it
+    # is seeded, not granted.
+    grantable = (
+        sorted(VALID_ROLES - {"super_admin"})
+        if _admin.role == "super_admin"
+        else sorted(ADMIN_GRANTABLE_ROLES)
+    )
     return {
         "count": len(users),
-        "roles": sorted(VALID_ROLES),
+        "roles": grantable,
+        "actor_role": _admin.role,
         "users": [
             {
                 **_public_user(u),
@@ -488,7 +610,18 @@ async def create_user(
     account. This is the provisioning path: the only way to create an account
     that already holds a role, without the two-step register-then-promote that
     requires the colleague to sign up first.
+
+    A plain admin may only provision operators, users and viewers: creating a
+    peer administrator is a super_admin decision, the same rule assign_role
+    enforces. Without this, "admin cannot promote to admin" would be bypassable
+    by simply creating a new admin account instead.
     """
+    if _admin.role != "super_admin" and payload.role in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a super administrator may create an administrator account",
+        )
+
     if await db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(status_code=400, detail="Username already exists")
     if await db.scalar(select(User).where(User.email == payload.email)):
@@ -563,11 +696,21 @@ async def set_user_status(
             status_code=400, detail="You cannot disable your own account"
         )
 
-    if user.role == "admin" and not payload.is_active:
+    if user.role in ADMIN_ROLES and not _admin.role == "super_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a super administrator may disable an administrator",
+        )
+
+    if user.role in ADMIN_ROLES and not payload.is_active:
         remaining = await db.scalar(
             select(func.count())
             .select_from(User)
-            .where(User.role == "admin", User.is_active.is_(True), User.id != user_id)
+            .where(
+                User.role.in_(tuple(ADMIN_ROLES)),
+                User.is_active.is_(True),
+                User.id != user_id,
+            )
         )
         if not remaining:
             raise HTTPException(
@@ -603,10 +746,55 @@ async def assign_role(
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    """Set a user's role and team. Administrators only. Audited."""
+    """Set a user's role and team. Administrators only. Audited.
+
+    Enforces the role hierarchy. A plain admin manages operators, users and
+    viewers; only a super_admin touches another administrator. The last
+    administrator cannot be demoted at all — that mirrors the guard
+    set_user_status already had, whose absence here meant the final admin could
+    be demoted to viewer and lock every account out of the admin API
+    permanently, recoverable only by re-running scripts/create_admin.py.
+    """
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+
+    # Checked before the peer-administrator rule below, so demoting yourself
+    # gets the reason that actually applies rather than the generic "only a
+    # super administrator may change an administrator's role".
+    if user.id == _admin.id and payload.role not in ADMIN_ROLES:
+        # The frontend warned about this; the server did not enforce it.
+        raise HTTPException(
+            status_code=400, detail="You cannot remove your own administrator role"
+        )
+
+    if _admin.role != "super_admin":
+        if payload.role in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a super administrator may grant the admin role",
+            )
+        if user.role in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a super administrator may change an administrator's role",
+            )
+
+    if user.role in ADMIN_ROLES and payload.role not in ADMIN_ROLES:
+        remaining = await db.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(
+                User.role.in_(tuple(ADMIN_ROLES)),
+                User.is_active.is_(True),
+                User.id != user_id,
+            )
+        )
+        if not remaining:
+            raise HTTPException(
+                status_code=400,
+                detail="This is the last administrator; promote another first",
+            )
 
     previous_role, previous_team = user.role, user.team
     user.role = payload.role

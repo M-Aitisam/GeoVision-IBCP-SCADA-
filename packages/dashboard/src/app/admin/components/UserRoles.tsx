@@ -20,6 +20,7 @@ import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import { useAdminUsers, useSetRole, useSetUserStatus } from '@/hooks/useOperations'
 import { formatDateTime, formatDay } from '@/lib/dateRange'
+import { canManageRoleOf, isAdmin, isSuperAdmin } from '@/lib/roles'
 import type { AdminUser } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -70,13 +71,17 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
     }
   }
 
-  const demotingSelf = editing?.id === me?.id && role !== 'admin'
+  // Mirrors the server's guards in assign_role / set_user_status. Every one of
+  // these is enforced again on the API; this only avoids offering a control
+  // whose single outcome is a 403.
+  const manageable = (u: AdminUser) => canManageRoleOf(me?.role, u.role)
+  const editingIsSelf = editing?.id === me?.id
 
   return (
     <Panel flush>
       <PanelHeader
         title="Users and roles"
-        subtitle="A role change takes effect at the user's next sign-in (it is carried in the token). Disabling takes effect immediately."
+        subtitle="Role changes and disabling both take effect immediately — every request re-reads the account from the database."
       />
       {users.isLoading ? (
         <PanelLoading rows={4} />
@@ -143,19 +148,35 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
               header: '',
               render: (u) => (
                 <div className="flex justify-end gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={() => open(u)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!manageable(u)}
+                    title={
+                      manageable(u)
+                        ? undefined
+                        : 'Only a super administrator may change an administrator’s role'
+                    }
+                    onClick={() => open(u)}
+                  >
                     Change role
                   </Button>
                   <Button
                     size="sm"
                     variant={u.is_active ? 'danger' : 'secondary'}
-                    // Disabling yourself is refused by the server too; the
-                    // disabled button explains it before the round trip.
-                    disabled={u.id === me?.id && u.is_active}
+                    // Refused by the server too; the disabled button explains
+                    // it before the round trip. Disabling an administrator is
+                    // a super_admin action, and nobody disables themselves.
+                    disabled={
+                      (u.id === me?.id && u.is_active) ||
+                      (isAdmin(u.role) && !isSuperAdmin(me?.role))
+                    }
                     title={
                       u.id === me?.id && u.is_active
                         ? 'You cannot disable your own account'
-                        : undefined
+                        : isAdmin(u.role) && !isSuperAdmin(me?.role)
+                          ? 'Only a super administrator may disable an administrator'
+                          : undefined
                     }
                     onClick={() => setToggling(u)}
                   >
@@ -195,7 +216,7 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
               <Button variant="secondary" onClick={() => setEditing(null)} disabled={setRole.isPending}>
                 Cancel
               </Button>
-              <Button variant={demotingSelf ? 'danger' : 'primary'} onClick={save} loading={setRole.isPending}>
+              <Button variant="primary" onClick={save} loading={setRole.isPending}>
                 Save
               </Button>
             </>
@@ -205,7 +226,9 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
             <Field label="Role">
               {({ id }) => (
                 <Select id={id} value={role} onChange={(e) => setRoleValue(e.target.value)}>
-                  {(users.data?.roles ?? ['admin', 'operator', 'user', 'viewer']).map((r) => (
+                  {/* The server returns only what THIS administrator may
+                      grant, so a plain admin never sees 'admin' here. */}
+                  {(users.data?.roles ?? ['operator', 'user', 'viewer']).map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -216,9 +239,10 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
             <Field label="Team (optional)">
               {({ id }) => <Input id={id} value={team} maxLength={50} onChange={(e) => setTeam(e.target.value)} />}
             </Field>
-            {demotingSelf && (
-              <p role="alert" className="text-caption text-sev-critical">
-                You are removing your own admin role. After your next sign-in you will lose access to this page.
+            {editingIsSelf && (
+              <p role="alert" className="text-caption text-sev-watch">
+                This is your own account. The server refuses to remove your last
+                administrator role, so you cannot lock yourself out here.
               </p>
             )}
           </div>
