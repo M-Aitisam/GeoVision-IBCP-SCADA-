@@ -49,6 +49,17 @@ class User(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    __table_args__ = (
+        # Validation was Pydantic-only, so any direct SQL write or Supabase
+        # console edit could set a role no require_roles() set matches —
+        # silently locking that account out of everything. The same pattern
+        # DroughtScore.severity already uses.
+        CheckConstraint(
+            "role IN ('super_admin','admin','operator','user','viewer')",
+            name="ck_user_role",
+        ),
+    )
+
 
 class OAuthState(Base):
     """Short-lived CSRF state for the Google OAuth handshake."""
