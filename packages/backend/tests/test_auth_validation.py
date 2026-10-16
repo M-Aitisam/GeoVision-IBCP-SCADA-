@@ -1,0 +1,141 @@
+# packages/backend/tests/test_auth_validation.py
+"""The throttle, and the two input rules added after the live demo.
+
+conftest.py turns the limiter off for the rest of the suite (the other tests
+drive /auth/token dozens of times a second and would spend their time
+collecting 429s). The throttle test here builds its own limiter rather than
+re-enabling the shared one, so it cannot leak a consumed quota into whatever
+runs next.
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+
+from app.api.v1.endpoints.auth import (
+    validate_email_domain,
+    validate_password_strength,
+)
+from app.core.deps import rate_limit_key
+
+
+# --- email plausibility -----------------------------------------------------
+#
+# EmailStr only proves an address is well formed. "abc@g.com" is well formed,
+# and g.com is a real registered domain, so no syntax check will ever reject
+# it — which is exactly what was typed during the demo. These rules are a
+# deliberate plausibility heuristic layered on top.
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "ali@gmail.com",
+        "ali@yahoo.com",
+        "student@uni.edu.pk",
+        "officer@ndma.gov.pk",
+        "a.b-c@sub.domain.co.uk",
+    ],
+)
+def test_real_looking_addresses_are_accepted(address):
+    assert validate_email_domain(address) == address
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "abc@g.com",  # the one from the demo: one-character domain label
+        "x@a.com",
+        "someone@test",  # no dot at all
+        "someone@thing.test",  # RFC 2606 reserved
+        "someone@thing.invalid",
+        "someone@thing.localhost",
+        "someone@thing.c",  # single-character TLD
+        "someone@thing.123",  # numeric TLD
+        "someone@-bad.com",  # label cannot start with a hyphen
+    ],
+)
+def test_implausible_domains_are_rejected(address):
+    with pytest.raises(ValueError):
+        validate_email_domain(address)
+
+
+def test_the_rejection_message_names_the_domain():
+    """The message is shown to the user verbatim, so it has to be actionable."""
+    with pytest.raises(ValueError, match="g.com"):
+        validate_email_domain("abc@g.com")
+
+
+# --- password strength ------------------------------------------------------
+
+
+@pytest.mark.parametrize("password", ["Abc12345", "Correct Horse Battery 9", "P4ssword"])
+def test_mixed_case_and_digits_is_accepted(password):
+    assert validate_password_strength(password) == password
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "password",  # letters only
+        "12345678",  # digits only
+        "PASSWORD1",  # no lower case
+        "password1",  # no upper case
+        "PasswordOnly",  # no digit
+    ],
+)
+def test_single_class_passwords_are_rejected(password):
+    with pytest.raises(ValueError):
+        validate_password_strength(password)
+
+
+# --- throttle ---------------------------------------------------------------
+
+
+def _throttled_app(limit: str) -> TestClient:
+    app = FastAPI()
+    limiter = Limiter(key_func=rate_limit_key)
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    @app.post("/token")
+    @limiter.limit(limit)
+    async def token(request: Request):  # noqa: ARG001 - required by slowapi
+        return {"ok": True}
+
+    return TestClient(app)
+
+
+def test_the_eleventh_attempt_in_a_minute_is_refused():
+    client = _throttled_app("10/minute")
+    codes = [client.post("/token").status_code for _ in range(11)]
+    assert codes[:10] == [200] * 10
+    assert codes[10] == 429
+
+
+def test_callers_are_throttled_separately():
+    """Behind Vercel the socket peer is the proxy.
+
+    slowapi's default get_remote_address would therefore put every user in the
+    world in one bucket, so the first ten sign-ins anywhere would lock out
+    everyone else. rate_limit_key reads the forwarded header instead.
+    """
+    client = _throttled_app("2/minute")
+    for _ in range(2):
+        assert client.post("/token", headers={"x-real-ip": "1.1.1.1"}).status_code == 200
+    assert client.post("/token", headers={"x-real-ip": "1.1.1.1"}).status_code == 429
+    # A different caller still has their full quota.
+    assert client.post("/token", headers={"x-real-ip": "2.2.2.2"}).status_code == 200
+
+
+def test_the_forwarded_header_is_preferred_over_the_socket_peer():
+    request = type(
+        "R",
+        (),
+        {"headers": {"x-forwarded-for": "9.9.9.9, 10.0.0.1"}, "client": None},
+    )()
+    # The left-most entry is the original caller; the rest are proxies.
+    assert rate_limit_key(request) == "9.9.9.9"

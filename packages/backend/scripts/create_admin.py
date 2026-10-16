@@ -42,7 +42,11 @@ from typing import Optional
 
 from sqlalchemy import select
 
-from app.api.v1.endpoints.auth import VALID_ROLES, VALID_TEAMS
+from app.api.v1.endpoints.auth import (
+    VALID_ROLES,
+    VALID_TEAMS,
+    validate_password_strength,
+)
 from app.core.security import BCRYPT_MAX_BYTES, get_password_hash
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import AsyncSessionLocal, engine
@@ -118,6 +122,12 @@ def _read_password(*, confirm: bool) -> str:
             f"Password from {source} exceeds bcrypt's {BCRYPT_MAX_BYTES}-byte "
             "limit; characters past it would be ignored."
         )
+    # Same complexity rule the API enforces, imported rather than restated so
+    # the two cannot drift apart.
+    try:
+        validate_password_strength(password)
+    except ValueError as exc:
+        raise SystemExit(f"Password from {source} is too weak: {exc}") from None
     return password
 
 

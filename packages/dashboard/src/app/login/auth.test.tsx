@@ -1,18 +1,21 @@
 // packages/dashboard/src/app/login/auth.test.tsx
 //
-// Sign-in and register pages: wording, and that neither form (nor the Google
-// button) can be submitted before the security code has been entered. The
-// backend re-verifies every token, so these are UX contracts; the security
-// contract is covered by packages/backend/tests/test_api_auth.py.
+// Sign-in page: wording, and that neither the form nor the Google button can
+// be submitted before the security code has been entered. The backend
+// re-verifies every token, so these are UX contracts; the security contract is
+// covered by packages/backend/tests/test_api_auth.py.
+//
+// The register-page suite was removed with the page itself: self-signup is
+// closed (ALLOW_SELF_REGISTRATION=False), so the form it covered could only
+// ever end in a 403.
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { forwardRef, useImperativeHandle } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const login = vi.fn()
-const register = vi.fn()
 vi.mock('@/context/AuthContext', () => ({
-  useAuth: () => ({ login, register }),
+  useAuth: () => ({ login }),
 }))
 
 // Stand-in widget: a button that "types" a full code, plus a reset that clears
@@ -38,7 +41,6 @@ vi.mock('@/components/auth/Captcha', () => ({
 }))
 
 import LoginPage from './page'
-import RegisterPage from '../register/page'
 
 afterEach(() => {
   vi.clearAllMocks()
@@ -46,11 +48,11 @@ afterEach(() => {
 })
 
 describe('login page', () => {
-  it('offers "Register now", not "Request access"', () => {
+  it('points at the administrator instead of offering self-signup', () => {
     render(<LoginPage />)
-    const link = screen.getByRole('link', { name: 'Register now' })
-    expect(link).toHaveAttribute('href', '/register')
-    expect(screen.queryByText(/request access/i)).not.toBeInTheDocument()
+    // The old "Register now" link led to a form whose submit always 403'd.
+    expect(screen.queryByRole('link', { name: /register/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/issued by an administrator/i)).toBeInTheDocument()
   })
 
   it('keeps Sign in disabled until the CAPTCHA is solved', async () => {
@@ -99,52 +101,5 @@ describe('login page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
     await userEvent.click(screen.getByRole('button', { name: /continue with google/i }))
     expect(window.location.href).toMatch(/\/auth\/google\?captcha_id=c1&captcha_answer=K7QW3N$/)
-  })
-})
-
-describe('register page', () => {
-  async function fill() {
-    await userEvent.type(screen.getByPlaceholderText(/full name/i), 'New Person')
-    await userEvent.type(screen.getByPlaceholderText(/choose a username/i), 'newperson')
-    await userEvent.type(screen.getByPlaceholderText(/enter your email/i), 'new@example.com')
-    await userEvent.type(screen.getByPlaceholderText(/create a password/i), 'a-good-password')
-  }
-
-  it('cannot be submitted before the CAPTCHA is solved', async () => {
-    render(<RegisterPage />)
-    await fill()
-    expect(screen.getByRole('button', { name: 'Create Account' })).toBeDisabled()
-    expect(register).not.toHaveBeenCalled()
-  })
-
-  it('registers with the security code and reports a sent email', async () => {
-    register.mockResolvedValue({ welcomeEmail: 'sent' })
-    render(<RegisterPage />)
-    await fill()
-    await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Create Account' }))
-
-    expect(register).toHaveBeenCalledWith({
-      full_name: 'New Person',
-      username: 'newperson',
-      email: 'new@example.com',
-      password: 'a-good-password',
-      captcha_id: 'c1',
-      captcha_answer: 'K7QW3N',
-    })
-    expect(
-      await screen.findByText(/confirmation email has been sent to new@example.com/i)
-    ).toBeInTheDocument()
-  })
-
-  it('does not claim an email that was not sent', async () => {
-    register.mockResolvedValue({ welcomeEmail: 'skipped' })
-    render(<RegisterPage />)
-    await fill()
-    await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Create Account' }))
-
-    await waitFor(() => expect(screen.getByText(/registration successful/i)).toBeInTheDocument())
-    expect(screen.queryByText(/email has been sent/i)).not.toBeInTheDocument()
   })
 })

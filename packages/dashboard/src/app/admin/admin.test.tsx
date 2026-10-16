@@ -341,12 +341,47 @@ describe('validateNewUser', () => {
     // cases are explicit about the sign-in method rather than relying on the
     // form's default.
     signIn: 'password' as const,
-    password: 'a-strong-enough-password',
+    password: 'A-Strong-Enough-Password1',
   }
 
   it('accepts a complete form', () => {
     expect(validateNewUser(valid)).toEqual({})
   })
+
+  // The two rules added after the live demo, where an examiner typed a
+  // username with '#' and the email 'abc@g.com' and neither was refused in
+  // the UI. Both mirror the server, which stays authoritative.
+
+  it.each(['bad#name', 'bad name', 'user@name', 'emoji\u{1F525}'])(
+    'rejects the username %s inline rather than on the server',
+    (username) => {
+      expect(validateNewUser({ ...valid, username })).toHaveProperty('username')
+    }
+  )
+
+  it.each([
+    'abc@g.com', // the address from the demo: one-character domain label
+    'abc@test',
+    'abc@thing.test',
+    'abc@thing.invalid',
+    'abc@thing.c',
+  ])('rejects the implausible address %s', (email) => {
+    expect(validateNewUser({ ...valid, email })).toHaveProperty('email')
+  })
+
+  it.each(['ali@gmail.com', 'student@uni.edu.pk', 'officer@ndma.gov.pk'])(
+    'still accepts the real address %s',
+    (email) => {
+      expect(validateNewUser({ ...valid, email })).not.toHaveProperty('email')
+    }
+  )
+
+  it.each(['password', '12345678', 'password1', 'PASSWORD1', 'PasswordOnly'])(
+    'rejects the single-class password %s',
+    (password) => {
+      expect(validateNewUser({ ...valid, password })).toHaveProperty('password')
+    }
+  )
 
   it('requires a username the server would also accept', () => {
     expect(validateNewUser({ ...valid, username: 'ab' })).toHaveProperty('username')
@@ -366,8 +401,10 @@ describe('validateNewUser', () => {
   it('measures the password limit in bytes, as bcrypt does', () => {
     // 72 accented characters are 144 bytes: within any character count, past
     // the byte limit the server rejects.
-    expect(validateNewUser({ ...valid, password: 'é'.repeat(72) })).toHaveProperty('password')
-    expect(validateNewUser({ ...valid, password: 'a'.repeat(72) })).not.toHaveProperty('password')
+    expect(validateNewUser({ ...valid, password: 'Aa1' + 'é'.repeat(72) })).toHaveProperty('password')
+    expect(
+      validateNewUser({ ...valid, password: 'Aa1' + 'b'.repeat(69) })
+    ).not.toHaveProperty('password')
   })
 
   it('does not demand a password for a Google account', () => {
@@ -404,9 +441,9 @@ describe('toCreatePayload sign-in method', () => {
     const payload = toCreatePayload({
       ...base,
       signIn: 'password',
-      password: 'a-strong-enough-password',
+      password: 'A-Strong-Enough-Password1',
     })
-    expect(payload.password).toBe('a-strong-enough-password')
+    expect(payload.password).toBe('A-Strong-Enough-Password1')
   })
 })
 
@@ -416,7 +453,7 @@ describe('toCreatePayload', () => {
       ...EMPTY_NEW_USER,
       username: ' newcomer ',
       email: ' newcomer@example.org ',
-      password: 'a-strong-enough-password',
+      password: 'A-Strong-Enough-Password1',
     })
     expect(payload.full_name).toBeNull()
     expect(payload.team).toBeNull()
@@ -452,7 +489,7 @@ describe('users page', () => {
     await userEvent.type(dialog.getByLabelText(/Username/), 'newcomer')
     await userEvent.type(dialog.getByLabelText(/Email/), 'newcomer@example.org')
     await userEvent.selectOptions(dialog.getByLabelText(/Sign-in method/), 'password')
-    await userEvent.type(dialog.getByLabelText(/Temporary password/), 'a-strong-enough-password')
+    await userEvent.type(dialog.getByLabelText(/Temporary password/), 'A-Strong-Enough-Password1')
     await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'operator')
     await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
 
@@ -461,7 +498,7 @@ describe('users page', () => {
         expect.objectContaining({
           username: 'newcomer',
           role: 'operator',
-          password: 'a-strong-enough-password',
+          password: 'A-Strong-Enough-Password1',
         })
       )
     )

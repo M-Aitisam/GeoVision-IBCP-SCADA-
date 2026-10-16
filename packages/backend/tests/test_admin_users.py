@@ -76,7 +76,11 @@ def test_admin_gets_public_projection_only(client):
     assert response.status_code == 200
     body = response.json()
     assert body["count"] == 2
-    assert {"admin", "operator", "user", "viewer"} == set(body["roles"])
+    # Only what this caller may actually grant. rows[0] is a plain admin, so
+    # "admin" is absent: promoting someone to your own tier is a super_admin
+    # decision, and offering it here would only produce a 403.
+    assert {"operator", "user", "viewer"} == set(body["roles"])
+    assert body["actor_role"] == rows[0].role
     assert "hashed_password" not in response.text
     assert "secret-hash" not in response.text
     assert body["users"][1]["username"] == "bob"

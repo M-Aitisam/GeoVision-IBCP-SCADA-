@@ -47,9 +47,12 @@ Thumbs.db
 *.h5
 *.pt
 *.pth
+*.cbm
+*.keras
+*.npz
+*.parquet
 
 # Data files
-*.csv
 *.tif
 *.tiff
 *.nc
@@ -88,10 +91,15 @@ export_supabase.py
 exports/
 exports_backup_*/
 combined_exports/
+combined_exports_v5/
+
+# ML pipeline artifacts — regenerable from source + data
+packages/ml-pipeline/Data/
+packages/ml-pipeline/models/
+packages/ml-pipeline/results/
+packages/ml-pipeline/catboost_info/
 
 # Backup zips
 ibcp_*.zip
 ibcp_export_*.zip
 ibcp_final_*.zip
-
-##
