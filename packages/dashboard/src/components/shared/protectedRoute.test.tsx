@@ -6,12 +6,14 @@
 // — but it was doing literal `roles.includes(user.role)`, so a super_admin
 // typing /admin/users directly got the "Access restricted" panel on the one
 // account that outranks everybody.
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const replace = vi.fn()
+let pathname = '/admin/users/'
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace, push: vi.fn() }),
+  usePathname: () => pathname,
 }))
 
 let currentUser: { role: string } | null = { role: 'admin' }
@@ -21,6 +23,13 @@ vi.mock('@/context/AuthContext', () => ({
     isAuthenticated: currentUser !== null,
     loading: false,
   }),
+}))
+
+// The configured page policy, as /admin/settings/my-pages reports it. null is
+// "not yet known", which permits.
+let allowedPages: string[] | null = null
+vi.mock('@/hooks/usePagePermissions', () => ({
+  useMyPages: () => ({ keys: allowedPages, loading: false }),
 }))
 
 import ProtectedRoute from './ProtectedRoute'
@@ -35,6 +44,12 @@ function renderAs(role: string, roles?: string[]) {
 }
 
 const allowed = () => screen.queryByText('protected content') !== null
+
+afterEach(() => {
+  vi.clearAllMocks()
+  pathname = '/admin/users/'
+  allowedPages = null
+})
 
 describe('ProtectedRoute role gate', () => {
   it('admits a super_admin to a page marked admin-only', () => {
@@ -71,5 +86,83 @@ describe('ProtectedRoute role gate', () => {
   it('names the role the visitor actually holds, so the message is actionable', () => {
     renderAs('operator', ['admin'])
     expect(screen.getByText('operator')).toBeInTheDocument()
+  })
+})
+
+// The second gate, independent of the role ladder: what a super_admin
+// configured on /admin/settings. The role ladder says what a tier may reach in
+// principle; this says what this deployment permits. Both must pass.
+describe('ProtectedRoute page policy', () => {
+  it('sends an operator to the dashboard when the page is withheld from them', async () => {
+    pathname = '/flood/'
+    // Every key the operator holds except 'flood'.
+    allowedPages = ['dashboard', 'geovision', 'soil']
+    renderAs('operator')
+
+    // A redirect rather than the "Access restricted" panel: the page is not
+    // part of this role's console, and naming the roles that may see it would
+    // disclose the policy to the one account it was applied to.
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'))
+    expect(allowed()).toBe(false)
+  })
+
+  it('still admits a super_admin to a page withheld from everyone', async () => {
+    pathname = '/flood/'
+    allowedPages = []
+    renderAs('super_admin')
+
+    expect(allowed()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('admits the role once the page is permitted again', () => {
+    pathname = '/flood/'
+    allowedPages = ['flood']
+    renderAs('operator')
+
+    expect(allowed()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('permits everything while the policy is still being fetched', () => {
+    // Hiding a page the account is entitled to on every slow load would be a
+    // worse failure than showing one for a moment that the API refuses anyway.
+    pathname = '/flood/'
+    allowedPages = null
+    renderAs('operator')
+
+    expect(allowed()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('does not govern /admin/settings, so a save cannot hide the way back', () => {
+    pathname = '/admin/settings/'
+    allowedPages = []
+    renderAs('super_admin', ['super_admin'])
+
+    expect(allowed()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('governs all six ML pages through the one shared key', async () => {
+    pathname = '/admin/model-performance/training/'
+    allowedPages = ['dashboard']
+    renderAs('operator', ['admin', 'operator'])
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'))
+  })
+
+  it('refuses to redirect away from a withheld /dashboard, which would loop', () => {
+    pathname = '/dashboard/'
+    allowedPages = []
+    renderAs('operator')
+
+    // /dashboard is the redirect target, so hiding it has to be a legible
+    // dead end rather than an endless bounce between it and itself.
+    expect(replace).not.toHaveBeenCalled()
+    expect(allowed()).toBe(false)
+    expect(screen.getByText('Access restricted')).toBeInTheDocument()
+    expect(screen.getByText(/withheld this page/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /back to dashboard/i })).not.toBeInTheDocument()
   })
 })

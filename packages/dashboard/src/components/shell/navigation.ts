@@ -24,6 +24,7 @@ import {
   ScrollText,
   Settings,
   ShieldAlert,
+  SlidersHorizontal,
   ShieldCheck,
   Siren,
   Sprout,
@@ -35,6 +36,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 
 import { roleSatisfies } from '@/lib/roles'
+import { pageAllowed, pageKeyForHref } from '@/lib/pagePermissions'
 
 export interface NavItem {
   name: string
@@ -109,6 +111,16 @@ export const ADMIN_ITEMS: NavItem[] = [
     icon: ScrollText,
     roles: ['admin'],
     description: 'Recorded operator and system actions',
+  },
+  {
+    // super_admin only, and deliberately not governed by the page policy it
+    // edits: a key for this page would let one save remove the only route
+    // back. See pageKeyForPath.
+    name: 'Settings',
+    href: '/admin/settings',
+    icon: SlidersHorizontal,
+    roles: ['super_admin'],
+    description: 'Which pages each role can see',
   },
 ]
 
@@ -339,9 +351,27 @@ export function isNavItemActive(href: string, pathname: string | null): boolean 
  * `['admin', 'operator']` entries above, so the entire Administration section
  * vanished from the sidebar for the one account that outranks everyone.
  */
-export function visibleSections(role: string | null | undefined): NavSection[] {
+export function visibleSections(
+  role: string | null | undefined,
+  /**
+   * The page keys this account may see, from /admin/settings/my-pages, or
+   * null/undefined while they are not yet known. Not-yet-known permits
+   * everything the role gate allows, so the sidebar keeps its default shape
+   * rather than flashing empty on each load; see pageAllowed.
+   */
+  allowedKeys?: readonly string[] | null
+): NavSection[] {
   return NAV_SECTIONS.map((section) => ({
     ...section,
-    items: section.items.filter((item) => roleSatisfies(role, item.roles)),
+    items: section.items.filter(
+      (item) =>
+        // Two independent gates, both of which must pass. The role ladder is
+        // the built-in rule; the page policy is what a super_admin configured
+        // on /admin/settings. Neither can widen the other: a page a role
+        // cannot reach does not become reachable by being permitted in the
+        // matrix, because the API still applies require_admin and friends.
+        roleSatisfies(role, item.roles) &&
+        pageAllowed(role, pageKeyForHref(item.href), allowedKeys)
+    ),
   })).filter((section) => section.items.length > 0)
 }

@@ -258,6 +258,15 @@ class RoleAssignmentRequest(BaseModel):
 
 
 def _public_user(user: User) -> dict:
+    """The account fields the owner of a session is allowed to see.
+
+    must_change_password is part of the projection rather than a separate
+    endpoint because the dashboard has to know about the gate on the very first
+    render. get_current_user answers 403 on every route but /auth/me,
+    /auth/change-password and /auth/logout while the flag is set, so a client
+    that cannot see the flag has no way to tell a reset password apart from a
+    broken deployment — every page it tries just fails.
+    """
     return {
         "id": user.id,
         "username": user.username,
@@ -265,6 +274,7 @@ def _public_user(user: User) -> dict:
         "full_name": user.full_name,
         "role": user.role,
         "team": user.team,
+        "must_change_password": user.must_change_password,
     }
 
 
@@ -607,7 +617,8 @@ async def list_users(
                 # no password to reset.
                 "auth_method": "google" if u.google_id else "password",
                 "deleted_at": u.deleted_at.isoformat() if u.deleted_at else None,
-                "must_change_password": u.must_change_password,
+                # must_change_password comes from _public_user above; it used to
+                # be repeated here, back when the projection omitted it.
             }
             for u in users
         ],

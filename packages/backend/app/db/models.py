@@ -146,6 +146,47 @@ class LoginEvent(Base):
     city: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
 
+class RolePagePermission(Base):
+    """One deliberate override of a role's default access to one page.
+
+    Only *overrides* are stored. A missing row means the built-in default
+    applies, which is the access the role had before this table existed (see
+    PAGE_KEYS in app/api/v1/endpoints/admin_settings.py). Storing the whole
+    matrix instead would freeze today's defaults into data: a page added later
+    would arrive with no row for anybody and be invisible to every role until
+    an administrator noticed. With only overrides stored, "reset to defaults"
+    is also just the absence of rows rather than a second notion of default
+    kept in sync with the first.
+
+    `role` is the granted role, not a user id: this is a policy about tiers,
+    and per-account exceptions are a different feature with different audit
+    requirements. super_admin is deliberately not storable here — it must
+    reach everything, including the page that edits this table, or a single
+    save could lock the recovery account out of its own recovery.
+    """
+
+    __tablename__ = "role_page_permissions"
+
+    # Composite primary key: one row per role per page is the whole point, and
+    # a surrogate id would permit two contradictory rows for the same cell.
+    role: Mapped[str] = mapped_column(String(20), primary_key=True)
+    page_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    allowed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    # Username rather than an FK: the record of who changed a policy must
+    # survive the account being deleted, exactly as the audit log does.
+    updated_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('admin','operator','user','viewer')",
+            name="ck_role_page_permission_role",
+        ),
+    )
+
+
 class DroughtScore(Base):
     """Module 9.2 — weekly composite Drought Score for one district.
 

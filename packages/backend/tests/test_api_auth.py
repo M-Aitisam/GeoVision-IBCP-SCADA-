@@ -670,6 +670,39 @@ def test_me_stays_reachable_so_the_dashboard_can_load(client, session):
     assert response.json()["username"] == "pending"
 
 
+def test_me_reports_the_gate_so_the_dashboard_can_redirect(client, session):
+    """The flag is in the projection, not behind a second endpoint.
+
+    /auth/me is one of the three routes a gated account may reach, so it is the
+    dashboard's only chance to learn why every other route is answering 403.
+    Without the flag here the UI cannot tell a reset password apart from a
+    broken deployment, and the person is stuck on an error page.
+    """
+    _, headers = _pending_user(session)
+
+    response = client.get("/api/v1/auth/me", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["must_change_password"] is True
+
+
+def test_me_reports_the_gate_lifted_once_the_password_is_changed(client, session):
+    user, headers = _pending_user(session)
+
+    changed = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": RESET_PASSWORD, "new_password": "A-New-Password1"},
+    )
+    assert changed.status_code == 200
+
+    response = client.get("/api/v1/auth/me", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["must_change_password"] is False
+    assert user.must_change_password is False
+
+
 def test_change_password_is_reachable(client, session):
     user, headers = _pending_user(session)
 

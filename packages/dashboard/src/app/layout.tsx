@@ -8,6 +8,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
 import QueryProvider from '@/components/providers/QueryProvider'
 import { ToastProvider } from '@/components/ui/Toast'
+import PasswordChangeGate from '@/components/shared/PasswordChangeGate'
 
 // Plus Jakarta Sans, self-hosted by next/font so there is no runtime request to
 // Google and no layout shift while a webfont loads.
@@ -40,7 +41,13 @@ export default function RootLayout({
         <ThemeProvider>
           <QueryProvider>
             <AuthProvider>
-              <ToastProvider>{children}</ToastProvider>
+              <ToastProvider>
+                {/* Inside AuthProvider because it reads the session, and above
+                    every page because a per-page gate is one forgotten wrapper
+                    away from letting a reset account walk into a wall of
+                    403s. */}
+                <PasswordChangeGate>{children}</PasswordChangeGate>
+              </ToastProvider>
             </AuthProvider>
           </QueryProvider>
         </ThemeProvider>

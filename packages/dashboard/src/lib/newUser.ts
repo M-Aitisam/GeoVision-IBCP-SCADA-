@@ -111,6 +111,25 @@ function byteLength(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
+/**
+ * Every rule a password must satisfy, in the order that gives the most useful
+ * message: too short, too long for bcrypt, then too simple. Returns null when
+ * the password is acceptable.
+ *
+ * Exported because the same three rules apply wherever a password is set, not
+ * only when an administrator provisions an account — /change-password uses it
+ * too. Restating them there would be two copies to keep in step with
+ * validate_password_strength on the server, which is the one that actually
+ * decides.
+ */
+export function passwordError(password: string): string | null {
+  if (password.length < PASSWORD_MIN) return `At least ${PASSWORD_MIN} characters.`
+  if (byteLength(password) > PASSWORD_MAX_BYTES) {
+    return `At most ${PASSWORD_MAX_BYTES} bytes (accented characters count as more than one).`
+  }
+  return passwordStrengthError(password)
+}
+
 /** Field name → message, for the fields that are wrong. Empty means valid. */
 export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUserForm, string>> {
   const errors: Partial<Record<keyof NewUserForm, string>> = {}
@@ -136,14 +155,8 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
   // provisioned without one, and demanding a password the server will discard
   // would be a field the administrator fills in for nothing.
   if (form.signIn === 'password') {
-    if (form.password.length < PASSWORD_MIN) {
-      errors.password = `At least ${PASSWORD_MIN} characters.`
-    } else if (byteLength(form.password) > PASSWORD_MAX_BYTES) {
-      errors.password = `At most ${PASSWORD_MAX_BYTES} bytes (accented characters count as more than one).`
-    } else {
-      const weak = passwordStrengthError(form.password)
-      if (weak) errors.password = weak
-    }
+    const bad = passwordError(form.password)
+    if (bad) errors.password = bad
   }
 
   if (form.full_name.length > 255) {

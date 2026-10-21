@@ -13,6 +13,7 @@ import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
 import { LogOut, Menu, PanelLeftClose, PanelLeft, Satellite, Search, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
+import { useMyPages } from '@/hooks/usePagePermissions'
 import { cn } from '@/lib/cn'
 import ThemeToggle from '@/components/shared/ThemeToggle'
 import Badge from '@/components/ui/Badge'
@@ -48,7 +49,11 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   const expanded = pinnedOpen || hovered
   const [mobileOpen, setMobileOpen] = useState(false)
 
-  const sections = visibleSections(user?.role)
+  // The sidebar is the first place a configured restriction shows: a page
+  // hidden from this role is simply not listed. The route guard is what
+  // handles someone typing the URL anyway.
+  const { keys: allowedPages } = useMyPages()
+  const sections = visibleSections(user?.role, allowedPages)
 
   // Close the mobile drawer on navigation; leaving it open over the destination
   // is the classic mobile-nav bug.

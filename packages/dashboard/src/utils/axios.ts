@@ -11,6 +11,18 @@ export const USER_KEY = 'user'
 // `trailingSlash: true` in next.config.js means /login without the slash
 // causes an extra redirect hop.
 export const LOGIN_PATH = '/login/'
+/** Where an account with an outstanding password reset is held. */
+export const CHANGE_PASSWORD_PATH = '/change-password/'
+
+/**
+ * True when `pathname` is the change-password page, whichever way the router
+ * spells it. `trailingSlash: true` means usePathname() may report either form
+ * depending on how the page was reached, and a comparison that misses one of
+ * them turns the gate's redirect into an infinite loop.
+ */
+export function isChangePasswordPath(pathname: string | null | undefined): boolean {
+  return (pathname ?? '').replace(/\/+$/, '') === CHANGE_PASSWORD_PATH.replace(/\/+$/, '')
+}
 
 /** sessionStorage is unavailable during SSG/prerender, so never touch it directly. */
 export function getStoredToken(): string | null {

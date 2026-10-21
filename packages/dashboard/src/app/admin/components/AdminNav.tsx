@@ -11,7 +11,9 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 import { ADMIN_ITEMS } from '@/components/shell/navigation'
+import { useMyPages } from '@/hooks/usePagePermissions'
 import { cn } from '@/lib/cn'
+import { pageAllowed, pageKeyForHref } from '@/lib/pagePermissions'
 import { roleSatisfies } from '@/lib/roles'
 
 export default function AdminNav({ role }: { role: string | null | undefined }) {
@@ -19,7 +21,15 @@ export default function AdminNav({ role }: { role: string | null | undefined }) 
   // Same hierarchy the sidebar uses: a literal includes() left a super_admin
   // matching none of these entries, so every /admin page rendered with an
   // empty sub-navigation.
-  const items = ADMIN_ITEMS.filter((item) => roleSatisfies(role, item.roles))
+  // Filtered by the configured page policy as well as the role ladder, so a
+  // page hidden from this role does not reappear as a tab here after being
+  // removed from the sidebar.
+  const { keys: allowedPages } = useMyPages()
+  const items = ADMIN_ITEMS.filter(
+    (item) =>
+      roleSatisfies(role, item.roles) &&
+      pageAllowed(role, pageKeyForHref(item.href), allowedPages)
+  )
 
   return (
     <nav aria-label="Administration sections" className="-mx-1 overflow-x-auto">

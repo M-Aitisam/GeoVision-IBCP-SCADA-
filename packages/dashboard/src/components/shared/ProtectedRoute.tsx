@@ -2,9 +2,11 @@
 'use client'
 
 import { useEffect, ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { Loader2, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
+import { useMyPages } from '@/hooks/usePagePermissions'
+import { pageAllowed, pageKeyForPath } from '@/lib/pagePermissions'
 import { roleSatisfies } from '@/lib/roles'
 import Button from '@/components/ui/Button'
 
@@ -25,6 +27,24 @@ export default function ProtectedRoute({
 }) {
   const { isAuthenticated, loading, user } = useAuth()
   const router = useRouter()
+  const pathname = usePathname()
+
+  // The configured policy, which is a separate question from the role ladder:
+  // a super_admin may hide a page from a role that the built-in gate would let
+  // in. Null while it is still being fetched, which permits — the API refuses
+  // the page's requests meanwhile, and hiding a page the account is entitled
+  // to on every slow load would be the worse failure.
+  const { keys: allowedPages } = useMyPages()
+  const pageKey = pageKeyForPath(pathname)
+  // /dashboard is where a withheld page redirects to, so it is the one page
+  // that cannot be redirected away from: hiding it from a role would otherwise
+  // bounce that role between /dashboard and itself forever. It still gets the
+  // "Access restricted" panel below, which is a dead end but a legible one.
+  const isRedirectTarget = pageKey === 'dashboard'
+  const pagePermitted =
+    isRedirectTarget || pageAllowed(user?.role, pageKey, allowedPages)
+  const dashboardWithheld =
+    isRedirectTarget && !pageAllowed(user?.role, pageKey, allowedPages)
 
   // roleSatisfies, not roles.includes: a page marked roles={['admin']} must be
   // reachable by the tier above it. The literal check this replaced showed a
@@ -38,8 +58,16 @@ export default function ProtectedRoute({
     if (loading) return
     if (!isAuthenticated) {
       router.replace('/login')
+      return
     }
-  }, [loading, isAuthenticated, router])
+    // A page the configured policy withholds is not an "Access restricted"
+    // panel but a redirect: the page is not part of this role's console at
+    // all, so explaining which roles may see it would disclose the policy to
+    // the one account it was applied to.
+    if (!pagePermitted) {
+      router.replace('/dashboard')
+    }
+  }, [loading, isAuthenticated, pagePermitted, router])
 
   if (loading) {
     return (
@@ -52,12 +80,12 @@ export default function ProtectedRoute({
     )
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !pagePermitted) {
     // The effect above is already redirecting; render nothing meanwhile.
     return null
   }
 
-  if (!roleAllowed) {
+  if (!roleAllowed || dashboardWithheld) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-canvas gv-grid px-4">
         {/* A panel rather than bare text on the canvas: this is the same
@@ -71,13 +99,26 @@ export default function ProtectedRoute({
             <ShieldAlert className="h-5 w-5" />
           </span>
           <h1 className="mb-1.5 text-sm font-semibold text-content">Access restricted</h1>
-          <p className="text-caption leading-relaxed text-content-muted">
-            This page requires one of these roles: {roles?.join(', ')}. Your role
-            is <span className="font-medium text-content">{user?.role}</span>.
-          </p>
-          <Button variant="secondary" size="sm" className="mt-5" onClick={() => router.push('/dashboard')}>
-            Back to dashboard
-          </Button>
+          {dashboardWithheld ? (
+            <p className="text-caption leading-relaxed text-content-muted">
+              An administrator has withheld this page from the{' '}
+              <span className="font-medium text-content">{user?.role}</span>{' '}
+              role. Contact your system administrator.
+            </p>
+          ) : (
+            <p className="text-caption leading-relaxed text-content-muted">
+              This page requires one of these roles: {roles?.join(', ')}. Your role
+              is <span className="font-medium text-content">{user?.role}</span>.
+            </p>
+          )}
+          {/* No "Back to dashboard" when the dashboard is the withheld page:
+              a button that reloads the page you are already stuck on is worse
+              than no button. */}
+          {!dashboardWithheld && (
+            <Button variant="secondary" size="sm" className="mt-5" onClick={() => router.push('/dashboard')}>
+              Back to dashboard
+            </Button>
+          )}
         </div>
       </div>
     )

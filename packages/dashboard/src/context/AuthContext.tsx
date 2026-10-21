@@ -13,6 +13,7 @@ import {
 import { useRouter } from 'next/navigation'
 import apiClient, {
   apiErrorMessage,
+  CHANGE_PASSWORD_PATH,
   clearSession,
   TOKEN_KEY,
   USER_KEY,
@@ -25,6 +26,15 @@ export interface User {
   full_name: string | null
   role: string
   team: string | null
+  /**
+   * True while an administrator's password reset is still outstanding. The API
+   * answers 403 on every route but /auth/me, /auth/change-password and
+   * /auth/logout until it clears, so PasswordChangeGate sends the account to
+   * /change-password rather than letting it walk into a wall of failed
+   * requests. Optional because a session stored before this field existed
+   * deserialises without it.
+   */
+  must_change_password?: boolean
 }
 
 export interface CaptchaAnswer {
@@ -39,6 +49,15 @@ interface AuthContextType {
   login: (username: string, password: string, captcha: CaptchaAnswer) => Promise<void>
   loginWithToken: (token: string, user: User) => void
   logout: () => void
+  /**
+   * Re-read the session from /auth/me.
+   *
+   * Needed after a self-service password change: must_change_password is now
+   * false on the server, but the copy held here still says true, and
+   * PasswordChangeGate would bounce the account straight back to
+   * /change-password the moment it navigated away.
+   */
+  refreshUser: () => Promise<void>
   isAuthenticated: boolean
 }
 
@@ -53,6 +72,18 @@ function readStoredUser(): User | null {
     // Corrupt JSON in storage should not brick the app.
     return null
   }
+}
+
+/**
+ * Where a just-signed-in account lands.
+ *
+ * Sending a gated account to /dashboard would work — PasswordChangeGate would
+ * bounce it straight back out — but it costs a wasted render of a page whose
+ * every request is about to 403. Deciding it here is both quicker and the
+ * honest answer to "where does this sign-in go".
+ */
+function landingPathFor(user: User): string {
+  return user.must_change_password ? CHANGE_PASSWORD_PATH : '/dashboard'
 }
 
 function writeSession(token: string, user: User): void {
@@ -122,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       writeSession(data.access_token, data.user)
       setUser(data.user)
-      router.push('/dashboard')
+      router.push(landingPathFor(data.user))
     },
     [router]
   )
@@ -131,10 +162,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (token: string, userData: User) => {
       writeSession(token, userData)
       setUser(userData)
-      router.push('/dashboard')
+      router.push(landingPathFor(userData))
     },
     [router]
   )
+
+  const refreshUser = useCallback(async () => {
+    const { data } = await apiClient.get<User>('/auth/me')
+    setUser(data)
+    if (typeof window !== 'undefined') {
+      writeSession(window.sessionStorage.getItem(TOKEN_KEY) ?? '', data)
+    }
+  }, [])
 
   const logout = useCallback(() => {
     clearSession()
@@ -152,9 +191,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithToken,
       logout,
+      refreshUser,
       isAuthenticated: user !== null,
     }),
-    [user, loading, login, loginWithToken, logout]
+    [user, loading, login, loginWithToken, logout, refreshUser]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

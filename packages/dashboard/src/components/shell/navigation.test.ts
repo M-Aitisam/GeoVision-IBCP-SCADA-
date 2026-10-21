@@ -5,6 +5,9 @@ import { ADMIN_ITEMS, NAV_SECTIONS, isNavItemActive, navPath, visibleSections } 
 const names = (role: string | null | undefined) =>
   visibleSections(role).flatMap((s) => s.items.map((i) => i.name))
 
+const hrefs = (role: string | null | undefined) =>
+  visibleSections(role).flatMap((s) => s.items.map((i) => i.href))
+
 describe('visibleSections', () => {
   it('shows operator-only entries to admins and operators', () => {
     expect(names('admin')).toContain('Data Pipeline')
@@ -49,11 +52,18 @@ describe('the role ladder in the sidebar', () => {
   const sectionLabels = (role: string) => visibleSections(role).map((s) => s.label)
 
   it('shows a super_admin every administration entry', () => {
-    const visible = names('super_admin')
+    // Checked by href, not by name: ADMIN_ITEMS is the admin page's own tab
+    // strip, and its ML entry reaches the sidebar under the ML Intelligence
+    // group's label ('Model Overview') rather than its own, since listing both
+    // would put /admin/model-performance in the sidebar twice. Every
+    // administration route must still be reachable for the tier that outranks
+    // everyone — which is the regression this guards against.
+    const reachable = hrefs('super_admin')
     for (const item of ADMIN_ITEMS) {
-      expect(visible).toContain(item.name)
+      expect(reachable).toContain(item.href)
     }
     expect(sectionLabels('super_admin')).toContain('Administration')
+    expect(sectionLabels('super_admin')).toContain('ML Intelligence')
   })
 
   it('shows a super_admin everything a plain admin sees', () => {

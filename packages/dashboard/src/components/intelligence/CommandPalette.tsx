@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { visibleSections } from '@/components/shell/navigation'
 import { useAuth } from '@/context/AuthContext'
+import { useMyPages } from '@/hooks/usePagePermissions'
 import { useHazardEvents, useHierarchy } from '@/hooks/useGeovision'
 import { useAlertList } from '@/hooks/useOperations'
 import { cn } from '@/lib/cn'
@@ -76,6 +77,9 @@ export default function CommandPalette() {
 function PaletteContent({ setOpen }: { setOpen: (open: boolean) => void }) {
   const router = useRouter()
   const { user } = useAuth()
+  // Same filter as the sidebar: a page a role may not see must not be
+  // reachable by searching for it either.
+  const { keys: allowedPages } = useMyPages()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const listRef = useRef<HTMLUListElement>(null)
@@ -172,7 +176,7 @@ function PaletteContent({ setOpen }: { setOpen: (open: boolean) => void }) {
         out.push({ id: `q:${label}`, group: 'Go to', label, hint, icon: <ArrowRight className="h-4 w-4" />, run: go(href) })
       }
     }
-    for (const section of visibleSections(user?.role)) {
+    for (const section of visibleSections(user?.role, allowedPages)) {
       for (const item of section.items) {
         if (!matches(q, item.name, item.description, section.label)) continue
         out.push({
