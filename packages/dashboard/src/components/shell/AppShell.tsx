@@ -11,15 +11,17 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
-import { LogOut, Menu, PanelLeftClose, PanelLeft, Satellite, X } from 'lucide-react'
+import { LogOut, Menu, PanelLeftClose, PanelLeft, Satellite, Search, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { cn } from '@/lib/cn'
 import ThemeToggle from '@/components/shared/ThemeToggle'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
+import CommandPalette, { OPEN_PALETTE_EVENT } from '@/components/intelligence/CommandPalette'
+import IntelligenceDrawer from '@/components/intelligence/IntelligenceDrawer'
 import Breadcrumb from './Breadcrumb'
 import NotificationBell from './NotificationBell'
-import { visibleSections } from './navigation'
+import { isNavItemActive, visibleSections } from './navigation'
 
 export interface AppShellProps {
   children: ReactNode
@@ -64,7 +66,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
     return () => window.removeEventListener('keydown', onKey)
   }, [mobileOpen])
 
-  const isActive = (href: string) => pathname === href.split('#')[0]
+  const isActive = (href: string) => isNavItemActive(href, pathname)
 
   const rail = (
     <nav aria-label="Primary" className="flex h-full flex-col gap-3 overflow-y-auto py-3">
@@ -283,6 +285,17 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
           {title && <h1 className="sr-only">{title}</h1>}
 
           <div className="ml-auto flex items-center gap-1.5">
+            {/* Global search / command palette (Ctrl+K). */}
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))}
+              aria-label="Search districts, events, alerts and pages (Ctrl+K)"
+              className="flex h-8 items-center gap-2 rounded border border-line bg-surface-raised px-2 text-caption text-content-subtle transition-colors hover:border-line-strong hover:text-content focus:outline-none focus-visible:ring-2 focus-visible:ring-brand md:w-56"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden flex-1 truncate whitespace-nowrap text-left md:inline">Search district, event…</span>
+              <kbd className="hidden shrink-0 whitespace-nowrap rounded border border-line px-1 text-micro md:inline">Ctrl K</kbd>
+            </button>
             {actions}
             {actions && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-line" />}
             <NotificationBell />
@@ -328,6 +341,9 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
         <main id="main" className={cn('min-w-0 flex-1', flush ? '' : 'p-4')}>
           {children}
         </main>
+        {/* Mounted once per page: the drawer any module can open, and Ctrl+K. */}
+        <IntelligenceDrawer />
+        <CommandPalette />
       </div>
     </div>
   )

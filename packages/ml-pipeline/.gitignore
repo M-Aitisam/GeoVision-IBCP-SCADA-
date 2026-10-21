@@ -1,0 +1,10 @@
+# Trained models and raw prediction arrays are reproducible; the metrics
+# JSON, comparison report and figures in results/ are small and committed.
+models/trained/
+results/*.npy
+results/logs/
+.pytest_cache/
+results/serving/
+
+# CatBoost training logs (temporary)
+catboost_info/

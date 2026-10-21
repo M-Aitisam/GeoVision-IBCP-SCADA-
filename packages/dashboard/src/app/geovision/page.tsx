@@ -50,10 +50,20 @@ function GeoVisionContent() {
   // monitoring dashboard is unchanged and the operational view sits beside it,
   // so nothing that already worked is disturbed.
   const [view, setView] = useState<'monitoring' | 'situation' | 'map'>('monitoring')
+  // A district and layer handed over by a link (?region=, ?layer=), so "View
+  // flood" from the intelligence drawer lands on that district and layer.
+  const [mapFocus, setMapFocus] = useState<{ region: string | null; layer: string | null }>({
+    region: null,
+    layer: null,
+  })
 
-  // /geovision#map (the navigation's "District map" entry) opens that view.
+  // ?view=map|situation (and the older /geovision#map) open that view.
   useEffect(() => {
-    if (window.location.hash === '#map') setView('map')
+    const params = new URLSearchParams(window.location.search)
+    const requested = params.get('view')
+    if (requested === 'map' || requested === 'situation' || requested === 'monitoring') setView(requested)
+    else if (window.location.hash === '#map') setView('map')
+    setMapFocus({ region: params.get('region'), layer: params.get('layer') })
   }, [])
 
   async function handleRefresh() {
@@ -107,7 +117,14 @@ function GeoVisionContent() {
               type="button"
               role="tab"
               aria-selected={view === key}
-              onClick={() => setView(key)}
+              onClick={() => {
+                setView(key)
+                // Keep the address in step so the view survives a reload or a
+                // copied link, without adding a history entry per tab.
+                const params = new URLSearchParams(window.location.search)
+                params.set('view', key)
+                window.history.replaceState(window.history.state, '', `${window.location.pathname}?${params}`)
+              }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border-r last:border-r-0 border-line-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
                 view === key
                   ? 'bg-brand text-brand-fg'
@@ -124,7 +141,13 @@ function GeoVisionContent() {
       <div className="max-w-[1600px] mx-auto px-4 py-4 space-y-4">
         {view === 'situation' && <SituationCenter />}
 
-        {view === 'map' && <TehsilMap />}
+        {view === 'map' && (
+          <TehsilMap
+            key={`${mapFocus.region ?? ''}:${mapFocus.layer ?? ''}`}
+            initialRegionId={mapFocus.region}
+            initialLayer={mapFocus.layer}
+          />
+        )}
 
         {view === 'monitoring' && overview.isError && (
           <div className="rounded border border-sev-critical/30 bg-surface">

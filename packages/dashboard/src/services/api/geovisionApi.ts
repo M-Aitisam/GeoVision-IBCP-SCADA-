@@ -872,6 +872,44 @@ export interface RegionHazardDetail {
   disclaimer: string
 }
 
+/** Which hazards can be scored now, which last could, and why (GET /intelligence/hazard-coverage). */
+export interface HazardCoverage {
+  status: string
+  as_of: string
+  latest_cycle: string | null
+  freshness_window_days: number
+  ingestion: { last_daily_success: string | null; last_daily_attempt: string | null }
+  hazards: Array<{
+    hazard: HazardKey
+    scored_in_latest_cycle: number
+    assessed_in_latest_cycle: number
+    latest_scored_cycle: string | null
+    scored_in_that_cycle: number
+    unscored_reasons: Array<{ reason: string | null; districts: number }>
+    inputs: Array<{ dataset: string; metric: string; latest_observation: string | null; age_days: number | null }>
+  }>
+}
+
+/** Stored scores for one region and hazard across past cycles, oldest first. */
+export interface RegionHazardHistory {
+  status: string
+  data_source: DataSource
+  region_id: string
+  hazard: string
+  count: number
+  scored_count: number
+  /** Compares the two latest scored cycles; null with fewer than two. */
+  direction: 'increasing' | 'stable' | 'decreasing' | null
+  delta: number | null
+  points: Array<{
+    reference_date: string
+    score: number | null
+    level: HazardLevel
+    confidence: number | null
+  }>
+  detail?: string | null
+}
+
 export interface AlertItem {
   alert_id: string
   hazard: HazardKey
@@ -893,6 +931,8 @@ export interface AlertItem {
   reference_date: string
   acknowledged_at: string | null
   acknowledged_by: string | null
+  /** The hazard event the alert was raised for, when the engine linked one. */
+  event_id?: string | null
   is_official_warning: boolean
 }
 
@@ -1047,6 +1087,19 @@ export const intelligenceApi = {
     return data
   },
 
+  hazardCoverage: async () => {
+    const { data } = await apiClient.get<HazardCoverage>('/intelligence/hazard-coverage')
+    return data
+  },
+
+  regionHazardHistory: async (regionId: string, hazard: HazardKey = 'multi_hazard') => {
+    const { data } = await apiClient.get<RegionHazardHistory>(
+      `/intelligence/hazards/${encodeURIComponent(regionId)}/history`,
+      { params: { hazard } }
+    )
+    return data
+  },
+
   regionHazards: async (regionId: string) => {
     const { data } = await apiClient.get<RegionHazardDetail>(
       `/intelligence/hazards/${encodeURIComponent(regionId)}`
@@ -1144,8 +1197,52 @@ export interface HazardEventItem {
   reason: string | null
   data_quality: number | null
   verification_status: string
+  verified_by?: string | null
   source_datasets: string[]
+  evidence?: Record<string, unknown> | null
+  peak_area_km2?: number | null
   is_official_warning: boolean
+}
+
+/** A ground observation submitted against a region, event or alert (§20). */
+export interface FieldReport {
+  report_id: string
+  alert_id: string | null
+  event_id: string | null
+  region_id: string
+  reported_by: string
+  reported_at: string
+  latitude: number | null
+  longitude: number | null
+  hazard_type: string | null
+  observation: string
+  severity: string | null
+  notes: string | null
+  photo_reference: string | null
+  verification_status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'NEEDS_INVESTIGATION' | string
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+}
+
+export interface NewFieldReport {
+  region_id: string
+  observation: string
+  alert_id?: string
+  event_id?: string
+  hazard_type?: string
+  severity?: string
+  notes?: string
+  latitude?: number
+  longitude?: number
+}
+
+export interface EventDetailResponse {
+  status: string
+  event: HazardEventItem
+  alerts: Array<{ alert_id: string; severity: string; status: string }>
+  field_reports: FieldReport[]
+  disclaimer?: string
 }
 
 export interface EventListResponse {
@@ -1223,8 +1320,21 @@ export const eventsApi = {
   },
 
   detail: async (eventId: string) => {
-    const { data } = await apiClient.get<{ status: string; event: HazardEventItem }>(
+    const { data } = await apiClient.get<EventDetailResponse>(
       `/events/${encodeURIComponent(eventId)}`
+    )
+    return data
+  },
+
+  /** Operator adjudication of a detected event. Audited server-side. */
+  verify: async (
+    eventId: string,
+    verification_status: 'CONFIRMED' | 'REJECTED' | 'NEEDS_INVESTIGATION',
+    note?: string
+  ) => {
+    const { data } = await apiClient.post<{ status: string; event: HazardEventItem }>(
+      `/events/${encodeURIComponent(eventId)}/verify`,
+      { verification_status, note }
     )
     return data
   },
@@ -1269,6 +1379,37 @@ export const eventsApi = {
     const { data } = await apiClient.get<ReplayResponse>('/events/replay', {
       params: params({}, opts),
     })
+    return data
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Field verification (§20) — any signed-in user submits, operators review
+// ---------------------------------------------------------------------------
+
+export const fieldApi = {
+  list: async (query: { region_id?: string; event_id?: string; status?: string; limit?: number } = {}) => {
+    const { data } = await apiClient.get<{
+      status: string
+      data_source: DataSource
+      count: number
+      reports: FieldReport[]
+      verification_states: string[]
+      detail?: string | null
+    }>('/field', { params: params({}, query) })
+    return data
+  },
+
+  submit: async (report: NewFieldReport) => {
+    const { data } = await apiClient.post<{ status: string; report: FieldReport }>('/field', report)
+    return data
+  },
+
+  review: async (reportId: string, verification_status: string, review_notes?: string) => {
+    const { data } = await apiClient.post<{ status: string; report: FieldReport }>(
+      `/field/${encodeURIComponent(reportId)}/review`,
+      { verification_status, review_notes }
+    )
     return data
   },
 }
