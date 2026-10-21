@@ -198,7 +198,8 @@ export default function CreateUserDialog({
         </div>
         {form.role === 'admin' && (
           <p role="alert" className="text-caption text-sev-high">
-            An administrator can read the audit log, change any role and disable any account.
+            An administrator can read the audit log, and manage operator, user and
+            viewer accounts. Only a super administrator can manage other administrators.
           </p>
         )}
       </div>

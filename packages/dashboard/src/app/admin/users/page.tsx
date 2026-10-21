@@ -44,18 +44,35 @@ const DEFAULT_FILTERS = { q: '', role: '', status: '' }
 
 function Users() {
   const { user } = useAuth()
-  const users = useAdminUsers(true)
   const toast = useToast()
 
   const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
   const [creating, setCreating] = useState(false)
+  // Two distinct result sets, not a filter over one: the server only returns
+  // deleted accounts when asked, so this drives the request.
+  const [view, setView] = useState<'live' | 'deleted'>('live')
+  const users = useAdminUsers(true, view === 'deleted')
 
   // Memoised, not `users.data?.users ?? []` inline: the fallback array would be
   // a new reference on every render and defeat the useMemo below.
-  const all = useMemo(() => users.data?.users ?? [], [users.data])
+  const all = useMemo(() => {
+    const rows = users.data?.users ?? []
+    // include_deleted widens the server's result rather than replacing it,
+    // so the deleted view narrows back down here.
+    return view === 'deleted' ? rows.filter((u) => u.deleted_at !== null) : rows
+  }, [users.data, view])
   const filtered = useMemo(
     () => filterUsers(all, { search: filters.q, role: filters.role, status: filters.status }),
     [all, filters.q, filters.role, filters.status]
+  )
+
+  // Filter options come from the roles that actually EXIST on the listed
+  // accounts, not from users.data.roles — that list is what this admin may
+  // *grant*, so filtering by it made existing admins and the super_admin
+  // unfindable for a plain admin.
+  const roleOptions = useMemo(
+    () => Array.from(new Set(all.map((u) => u.role))).sort(),
+    [all]
   )
 
   function exportCsv() {
@@ -93,9 +110,27 @@ function Users() {
             title="Accounts"
             subtitle="GET /auth/users"
             actions={
-              <Button size="sm" onClick={() => setCreating(true)}>
-                New account
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant={view === 'live' ? 'primary' : 'secondary'}
+                  aria-pressed={view === 'live'}
+                  onClick={() => setView('live')}
+                >
+                  Accounts
+                </Button>
+                <Button
+                  size="sm"
+                  variant={view === 'deleted' ? 'primary' : 'secondary'}
+                  aria-pressed={view === 'deleted'}
+                  onClick={() => setView('deleted')}
+                >
+                  Deleted accounts
+                </Button>
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  New account
+                </Button>
+              </div>
             }
           />
           <PanelBody>
@@ -156,7 +191,7 @@ function Users() {
                   onChange={(e) => setFilters({ role: e.target.value })}
                 >
                   <option value="">Any role</option>
-                  {(users.data?.roles ?? []).map((r) => (
+                  {roleOptions.map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -182,18 +217,20 @@ function Users() {
           </div>
         </FilterBar>
 
-        <UserRoles rows={filtered} />
+        <UserRoles rows={filtered} deleted={view === 'deleted'} />
 
-        <p className="text-caption text-content-subtle">
-          Password resets are not available: the backend has no reset endpoint, so a forgotten
-          password needs a new account. See docs/backend-api-gaps.md.
-        </p>
+        {view === 'deleted' && (
+          <p className="text-caption text-content-subtle">
+            Deleted accounts keep their username and email so they can be
+            restored unchanged. A restored account comes back disabled.
+          </p>
+        )}
       </PageBody>
 
       <CreateUserDialog
         open={creating}
         onOpenChange={setCreating}
-        roles={users.data?.roles ?? ['admin', 'operator', 'user', 'viewer']}
+        roles={users.data?.roles ?? ['operator', 'user', 'viewer']}
       />
     </AppShell>
   )

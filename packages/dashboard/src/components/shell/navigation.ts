@@ -24,6 +24,8 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
+import { roleSatisfies } from '@/lib/roles'
+
 export interface NavItem {
   name: string
   href: string
@@ -205,13 +207,15 @@ export const NAV_SECTIONS: NavSection[] = [
  *
  * A null/unknown role sees only the unrestricted entries — the safe direction
  * to fail, and consistent with the backend's require_operator check.
+ *
+ * Membership is decided by roleSatisfies, not by `Array.includes`. The literal
+ * check this replaced meant a super_admin matched none of the `['admin']` and
+ * `['admin', 'operator']` entries above, so the entire Administration section
+ * vanished from the sidebar for the one account that outranks everyone.
  */
 export function visibleSections(role: string | null | undefined): NavSection[] {
-  const normalised = (role ?? '').toLowerCase()
   return NAV_SECTIONS.map((section) => ({
     ...section,
-    items: section.items.filter(
-      (item) => !item.roles || item.roles.includes(normalised)
-    ),
+    items: section.items.filter((item) => roleSatisfies(role, item.roles)),
   })).filter((section) => section.items.length > 0)
 }

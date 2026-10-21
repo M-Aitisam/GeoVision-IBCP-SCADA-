@@ -1,17 +1,63 @@
 // packages/dashboard/src/lib/roles.ts
 //
 // Role checks for SHOWING controls. The backend enforces every one of these
-// independently (require_operator / require_admin); hiding a button is a
-// usability measure, never the security boundary.
+// independently (require_operator / require_admin / require_super_admin);
+// hiding a button is a usability measure, never the security boundary.
+
+/**
+ * The role ladder, least privileged first. Each tier satisfies every check
+ * the tiers below it satisfy.
+ *
+ * This exists because the three places that gate on a role all did literal
+ * array membership — `roles.includes(user.role)`. Adding the super_admin tier
+ * therefore took the whole Administration section out of the sidebar and
+ * locked super_admin out of every /admin route, because 'super_admin' is not
+ * the string 'admin'. Enumerating the new tier in each `roles: [...]` list
+ * would have fixed the symptom and left the next tier to break it again, so
+ * the hierarchy lives here instead and the call sites ask this module.
+ *
+ * Mirrors app/core/deps.py, where require_admin admits super_admin and
+ * require_operator admits both administrative tiers.
+ */
+export const ROLE_LADDER = ['viewer', 'user', 'operator', 'admin', 'super_admin'] as const
+
+export type Role = (typeof ROLE_LADDER)[number]
+
+function rank(role: string | null | undefined): number {
+  return ROLE_LADDER.indexOf((role ?? '').toLowerCase() as Role)
+}
+
+/**
+ * True when `role` satisfies at least one entry of `allowed`.
+ *
+ * A tier satisfies any requirement at or below its own level, so a page marked
+ * `['admin']` is reachable by a super_admin without naming it. An unrecognised
+ * requirement is matched literally rather than by rank: a typo in a `roles`
+ * list must not silently admit everyone above it. An unrecognised *role*
+ * satisfies nothing, which is the safe direction to fail.
+ */
+export function roleSatisfies(
+  role: string | null | undefined,
+  allowed: readonly string[] | null | undefined
+): boolean {
+  if (!allowed || allowed.length === 0) return true
+  const held = rank(role)
+  const normalised = (role ?? '').toLowerCase()
+  return allowed.some((required) => {
+    const needed = rank(required)
+    if (needed < 0) return normalised === required.toLowerCase()
+    return held >= needed
+  })
+}
 
 /** Mirrors app.core.deps.require_operator. */
 export function canOperate(role: string | null | undefined): boolean {
-  return role === 'super_admin' || role === 'admin' || role === 'operator'
+  return roleSatisfies(role, ['operator'])
 }
 
 /** Mirrors app.core.deps.require_admin — both administrative tiers. */
 export function isAdmin(role: string | null | undefined): boolean {
-  return role === 'super_admin' || role === 'admin'
+  return roleSatisfies(role, ['admin'])
 }
 
 /**
@@ -23,7 +69,7 @@ export function isAdmin(role: string | null | undefined): boolean {
  * hiding controls that would only come back as a 403.
  */
 export function isSuperAdmin(role: string | null | undefined): boolean {
-  return role === 'super_admin'
+  return roleSatisfies(role, ['super_admin'])
 }
 
 /** True when `actor` may change `target`'s role. */

@@ -53,7 +53,30 @@ CREDENTIALS_EXCEPTION = HTTPException(
 )
 
 
+# While an account is holding a temporary password, these are the only paths
+# it may reach. /auth/me is included because the dashboard cannot render the
+# change-password screen without first loading the session, and /auth/logout
+# because refusing to let someone sign out of a half-usable session would be
+# perverse.
+PASSWORD_CHANGE_ALLOWED_PATHS = frozenset(
+    {
+        "/api/v1/auth/me",
+        "/api/v1/auth/change-password",
+        "/api/v1/auth/logout",
+    }
+)
+
+PASSWORD_CHANGE_REQUIRED = HTTPException(
+    status_code=status.HTTP_403_FORBIDDEN,
+    detail=(
+        "Your password was reset by an administrator. Set a new password "
+        "before continuing."
+    ),
+)
+
+
 async def get_current_user(
+    request: Request,
     token: str = Depends(oauth2_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> User:
@@ -62,6 +85,10 @@ async def get_current_user(
     The database lookup is deliberate: a token alone is not proof of a usable
     account, since the user may have been deactivated or deleted after the
     token was issued.
+
+    A soft-deleted account needs no check of its own here: deleting sets
+    is_active False, so it is refused by the same branch that refuses a
+    disabled one.
     """
     try:
         payload = decode_access_token(token)
@@ -79,6 +106,14 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled"
         )
+
+    # Enforced centrally rather than per-router: a temporary password that only
+    # gates the routes someone remembered to decorate is not a gate at all.
+    if user.must_change_password:
+        path = request.url.path.rstrip("/") or "/"
+        if path not in PASSWORD_CHANGE_ALLOWED_PATHS:
+            raise PASSWORD_CHANGE_REQUIRED
+
     return user
 
 

@@ -23,6 +23,7 @@ import {
   type AuditLogQuery,
   type NewAdminUser,
   type SubscriptionInput,
+  type UserEdit,
 } from '@/services/api/operationsApi'
 
 const ROOT = 'geovision'
@@ -216,10 +217,13 @@ export function useSaveNotificationSubscription() {
 
 // --- admin --------------------------------------------------------------------
 
-export function useAdminUsers(enabled: boolean) {
+export function useAdminUsers(enabled: boolean, includeDeleted = false) {
   return useQuery({
-    queryKey: [ROOT, 'admin', 'users'],
-    queryFn: () => adminApi.users(),
+    // includeDeleted is part of the key: the deleted view and the normal one
+    // are different result sets, and sharing a cache entry would show one
+    // where the other was asked for.
+    queryKey: [ROOT, 'admin', 'users', { includeDeleted }],
+    queryFn: () => adminApi.users(includeDeleted),
     enabled,
   })
 }
@@ -253,6 +257,53 @@ export function useSetRole() {
   return useMutation({
     mutationFn: ({ userId, role, team }: { userId: string; role: string; team: string | null }) =>
       adminApi.setRole(userId, role, team),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
+  })
+}
+
+/** Edit an account's details (PUT /auth/users/{id}). */
+export function useUpdateUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ userId, edit }: { userId: string; edit: UserEdit }) =>
+      adminApi.updateUser(userId, edit),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
+  })
+}
+
+/**
+ * Soft-delete an account (DELETE /auth/users/{id}).
+ *
+ * Invalidates the whole 'users' subtree, not one view: a delete moves a row
+ * from the live list to the deleted one, so both are now stale.
+ */
+export function useDeleteUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => adminApi.deleteUser(userId),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
+  })
+}
+
+/** Undo a soft delete (POST /auth/users/{id}/restore). */
+export function useRestoreUser() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => adminApi.restoreUser(userId),
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
+  })
+}
+
+/**
+ * Issue a one-time password (POST /auth/users/{id}/reset-password).
+ *
+ * The returned value exists only in this response, so the caller must render
+ * it before it is discarded — there is no way to ask for it again.
+ */
+export function useResetPassword() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => adminApi.resetPassword(userId),
     onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
   })
 }

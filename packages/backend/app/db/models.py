@@ -48,6 +48,26 @@ class User(Base):
     last_login_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Soft delete. Null means a live account; a timestamp means the account was
+    # deleted by an administrator and is hidden from the normal list.
+    #
+    # Distinct from is_active, which is the *temporary* state: a disabled
+    # account is visible in the list and can be re-enabled, a deleted one has
+    # to be explicitly restored. Deleting also sets is_active False, so every
+    # existing access check already refuses it without being taught about this
+    # column.
+    #
+    # Rows are never removed: the audit log references users by id, and a hard
+    # delete would turn its history into dangling identifiers.
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    # Set when an administrator resets the password. While true the API admits
+    # only /auth/me, /auth/change-password and /auth/logout, so a handed-over
+    # temporary password cannot be left in place.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
 
     __table_args__ = (
         # Validation was Pydantic-only, so any direct SQL write or Supabase

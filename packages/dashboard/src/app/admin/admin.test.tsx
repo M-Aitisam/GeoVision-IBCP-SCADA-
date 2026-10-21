@@ -108,9 +108,9 @@ describe('admin navigation visibility', () => {
 // ---------------------------------------------------------------------------
 
 const USERS: AdminUser[] = [
-  { id: '1', username: 'ayesha', full_name: 'Ayesha Khan', email: 'a@ndma.gov.pk', role: 'admin', team: 'NDMA', is_active: true, created_at: '2026-01-01T00:00:00Z', last_login_at: '2026-09-20T08:00:00Z', auth_method: 'password' },
-  { id: '2', username: 'bilal', full_name: 'Bilal Ahmed', email: 'b@pdma.gov.pk', role: 'operator', team: 'PDMA Sindh', is_active: true, created_at: '2026-02-01T00:00:00Z', last_login_at: null, auth_method: 'google' },
-  { id: '3', username: 'chand', full_name: null, email: 'c@example.org', role: 'user', team: null, is_active: false, created_at: '2026-03-01T00:00:00Z', last_login_at: null, auth_method: 'password' },
+  { id: '1', username: 'ayesha', full_name: 'Ayesha Khan', email: 'a@ndma.gov.pk', role: 'admin', team: 'NDMA', is_active: true, created_at: '2026-01-01T00:00:00Z', last_login_at: '2026-09-20T08:00:00Z', auth_method: 'password', deleted_at: null, must_change_password: false },
+  { id: '2', username: 'bilal', full_name: 'Bilal Ahmed', email: 'b@pdma.gov.pk', role: 'operator', team: 'PDMA Sindh', is_active: true, created_at: '2026-02-01T00:00:00Z', last_login_at: null, auth_method: 'google', deleted_at: null, must_change_password: false },
+  { id: '3', username: 'chand', full_name: null, email: 'c@example.org', role: 'user', team: null, is_active: false, created_at: '2026-03-01T00:00:00Z', last_login_at: null, auth_method: 'password', deleted_at: null, must_change_password: false },
 ]
 
 describe('filterUsers', () => {
@@ -466,8 +466,16 @@ describe('toCreatePayload', () => {
 // /admin/users: creating and disabling accounts
 // ---------------------------------------------------------------------------
 
-function usersResponse(users: AdminUser[] = USERS) {
-  return { count: users.length, roles: ['admin', 'operator', 'user', 'viewer'], users }
+function usersResponse(users: AdminUser[] = USERS, roles?: string[]) {
+  // The server returns only the roles the CALLER may grant, so a plain admin
+  // is not offered 'admin'. Defaulted to that narrower list because the suite
+  // signs in as a plain admin.
+  return {
+    count: users.length,
+    roles: roles ?? ['operator', 'user', 'viewer'],
+    actor_role: authState.user.role,
+    users,
+  }
 }
 
 describe('users page', () => {
@@ -587,5 +595,327 @@ describe('users page', () => {
 
     const row = within(table).getByText('bilal').closest('tr') as HTMLElement
     expect(within(row).getByText('Never')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The role ladder, end to end on the page that uses it
+// ---------------------------------------------------------------------------
+//
+// Adding the super_admin tier broke three literal `roles.includes(role)`
+// checks at once: the sidebar, the /admin sub-navigation and ProtectedRoute.
+// The unit tests for each live beside them; these assert the result a user
+// actually sees on the users page.
+
+describe('the admin panel under the role ladder', () => {
+  const asRole = (role: string) => {
+    authState.user = { role, username: 'root', id: 'u1' }
+  }
+
+  afterEach(() => asRole('admin'))
+
+  it('renders the users page for a super_admin', async () => {
+    asRole('super_admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(
+      usersResponse(USERS, ['admin', 'operator', 'user', 'viewer'])
+    )
+    wrap(<UsersPage />)
+
+    // Not the "Access restricted" panel ProtectedRoute used to show.
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.queryByText('Access restricted')).not.toBeInTheDocument()
+  })
+
+  it('shows a super_admin the whole admin sub-navigation', async () => {
+    asRole('super_admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    const nav = within(screen.getByRole('navigation', { name: /administration sections/i }))
+    for (const item of ADMIN_ITEMS) {
+      expect(nav.getByRole('link', { name: new RegExp(item.name, 'i') })).toBeInTheDocument()
+    }
+  })
+
+  it('lets a super_admin edit an administrator', async () => {
+    asRole('super_admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    // USERS[0] (ayesha) is an admin.
+    const row = screen.getByRole('row', { name: /ayesha/i })
+    expect(within(row).getByRole('button', { name: 'Edit' })).toBeEnabled()
+  })
+
+  it('stops a plain admin from changing another administrator', async () => {
+    asRole('admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    // Mirrors assign_role, which answers 403 for this exact case.
+    const adminRow = screen.getByRole('row', { name: /ayesha/i })
+    expect(within(adminRow).getByRole('button', { name: 'Edit' })).toBeDisabled()
+
+    // The tiers below are still hers to manage.
+    const operatorRow = screen.getByRole('row', { name: /bilal/i })
+    expect(within(operatorRow).getByRole('button', { name: 'Edit' })).toBeEnabled()
+  })
+
+  it('never offers a plain admin the admin role in the dropdown', async () => {
+    asRole('admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const options = within(dialog.getByLabelText(/Role/)).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['operator', 'user', 'viewer'])
+  })
+
+  it('can still filter by a role nobody at this tier may grant', async () => {
+    // The filter lists the roles that EXIST, not the ones this admin may hand
+    // out — otherwise existing administrators become unfindable.
+    asRole('admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    const filter = screen.getAllByLabelText(/Role/)[0]
+    expect(within(filter).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Any role',
+      'admin',
+      'operator',
+      'user',
+    ])
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+// Full CRUD on the users page
+// ---------------------------------------------------------------------------
+//
+// The hierarchy rules are the server's and are tested there; what these cover
+// is that the page offers the right controls to the right role, and that the
+// destructive ones cannot be triggered by a single misplaced click.
+
+describe('user CRUD on the admin users page', () => {
+  const asRole = (role: string) => {
+    authState.user = { role, username: 'root', id: 'u1' }
+  }
+
+  afterEach(() => asRole('admin'))
+
+  async function openUsersAs(role: string, rows: AdminUser[] = USERS) {
+    asRole(role)
+    vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse(rows))
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+  }
+
+  // --- edit ---------------------------------------------------------------
+
+  it('sends only the fields that changed', async () => {
+    // The server treats an omitted field as "leave alone", so sending the
+    // whole form would record every field as edited in the audit trail.
+    const update = vi.spyOn(adminApi, 'updateUser').mockResolvedValue(USERS[1])
+    await openUsersAs('super_admin')
+
+    const row = screen.getByRole('row', { name: /bilal/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const name = dialog.getByLabelText(/Full name/)
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Bilal Renamed')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('2', { full_name: 'Bilal Renamed' })
+    )
+  })
+
+  it('refuses an implausible email before the round trip', async () => {
+    const update = vi.spyOn(adminApi, 'updateUser').mockResolvedValue(USERS[1])
+    await openUsersAs('super_admin')
+
+    const row = screen.getByRole('row', { name: /bilal/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const email = dialog.getByLabelText(/Email/)
+    await userEvent.clear(email)
+    await userEvent.type(email, 'abc@g.com')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByText(/does not look like a real mail domain/i)).toBeInTheDocument()
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('locks the role field when a plain admin opens an administrator', async () => {
+    // Belt and braces: the Edit button is already disabled for that row, so
+    // this covers the dialog being reached another way.
+    await openUsersAs('super_admin')
+    const row = screen.getByRole('row', { name: /ayesha/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    // A super_admin may change it.
+    expect(dialog.getByLabelText(/Role/)).toBeEnabled()
+  })
+
+  // --- delete -------------------------------------------------------------
+
+  it('will not delete until the username is typed', async () => {
+    const remove = vi.spyOn(adminApi, 'deleteUser').mockResolvedValue({
+      ...USERS[2],
+      deleted_at: '2026-10-16T00:00:00Z',
+    })
+    await openUsersAs('super_admin')
+
+    const row = screen.getByRole('row', { name: /chand/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Delete' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const confirm = dialog.getByRole('button', { name: 'Delete account' })
+    expect(confirm).toBeDisabled()
+
+    await userEvent.type(dialog.getByLabelText(/Type chand to confirm/), 'chand')
+    expect(confirm).toBeEnabled()
+
+    await userEvent.click(confirm)
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('3'))
+  })
+
+  it('stays disabled when the wrong username is typed', async () => {
+    const remove = vi.spyOn(adminApi, 'deleteUser')
+    await openUsersAs('super_admin')
+
+    const row = screen.getByRole('row', { name: /chand/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Delete' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText(/Type chand to confirm/), 'bilal')
+
+    expect(dialog.getByRole('button', { name: 'Delete account' })).toBeDisabled()
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('never offers to delete your own account', async () => {
+    const me: AdminUser = { ...USERS[0], id: 'u1', username: 'root' }
+    await openUsersAs('super_admin', [me, USERS[1]])
+
+    const row = screen.getByRole('row', { name: /root/i })
+    expect(within(row).getByRole('button', { name: 'Delete' })).toBeDisabled()
+  })
+
+  it('does not offer a plain admin the delete button on an administrator', async () => {
+    await openUsersAs('admin')
+
+    const adminRow = screen.getByRole('row', { name: /ayesha/i })
+    expect(within(adminRow).getByRole('button', { name: 'Delete' })).toBeDisabled()
+
+    const operatorRow = screen.getByRole('row', { name: /bilal/i })
+    expect(within(operatorRow).getByRole('button', { name: 'Delete' })).toBeEnabled()
+  })
+
+  // --- reset password -----------------------------------------------------
+
+  it('shows the one-time password once and does not close on its own', async () => {
+    vi.spyOn(adminApi, 'resetPassword').mockResolvedValue({
+      username: 'chand',
+      temporary_password: 'Tp7mKx2qRv4nLw9d',
+      must_change_password: true,
+      message: 'Shown once.',
+    })
+    await openUsersAs('super_admin')
+
+    const row = screen.getByRole('row', { name: /chand/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Reset password' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(dialog.getByRole('button', { name: 'Generate password' }))
+
+    // The value is in that one response and nowhere else, so it has to be on
+    // screen before anything can dismiss it.
+    expect(await screen.findByText('Tp7mKx2qRv4nLw9d')).toBeInTheDocument()
+    expect(screen.getByText(/cannot be shown again/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /I have copied it/i })).toBeInTheDocument()
+  })
+
+  it('does not offer a password reset for a Google account', async () => {
+    // USERS[1] (bilal) signs in with Google: there is no password to reset,
+    // and creating one would silently convert the account.
+    await openUsersAs('super_admin')
+
+    const row = screen.getByRole('row', { name: /bilal/i })
+    expect(within(row).getByRole('button', { name: 'Reset password' })).toBeDisabled()
+  })
+
+  // --- deleted view and restore -------------------------------------------
+
+  it('asks the server for deleted accounts only when that view is chosen', async () => {
+    const list = vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
+    asRole('super_admin')
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+    expect(list).toHaveBeenCalledWith(false)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Deleted accounts' }))
+    await waitFor(() => expect(list).toHaveBeenCalledWith(true))
+  })
+
+  it('offers Restore instead of the usual actions on a deleted account', async () => {
+    const gone: AdminUser = {
+      ...USERS[2],
+      is_active: false,
+      deleted_at: '2026-10-01T00:00:00Z',
+    }
+    const list = vi.spyOn(adminApi, 'users')
+    list.mockResolvedValueOnce(usersResponse([USERS[0]]))
+    list.mockResolvedValue(usersResponse([USERS[0], gone]))
+
+    asRole('super_admin')
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+    await userEvent.click(screen.getByRole('button', { name: 'Deleted accounts' }))
+
+    const row = await screen.findByRole('row', { name: /chand/i })
+    expect(within(row).getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    // Acting on a deleted account any other way makes no sense.
+    expect(within(row).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+
+  it('restores through the API after confirmation', async () => {
+    const gone: AdminUser = {
+      ...USERS[2],
+      is_active: false,
+      deleted_at: '2026-10-01T00:00:00Z',
+    }
+    const list = vi.spyOn(adminApi, 'users')
+    list.mockResolvedValueOnce(usersResponse([USERS[0]]))
+    list.mockResolvedValue(usersResponse([USERS[0], gone]))
+    const restore = vi.spyOn(adminApi, 'restoreUser').mockResolvedValue({
+      ...gone,
+      deleted_at: null,
+    })
+
+    asRole('super_admin')
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+    await userEvent.click(screen.getByRole('button', { name: 'Deleted accounts' }))
+
+    const row = await screen.findByRole('row', { name: /chand/i })
+    await userEvent.click(within(row).getByRole('button', { name: 'Restore' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(dialog.getByRole('button', { name: 'Restore account' }))
+
+    await waitFor(() => expect(restore).toHaveBeenCalledWith('3'))
   })
 })

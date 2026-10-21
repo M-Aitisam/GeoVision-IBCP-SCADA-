@@ -331,6 +331,32 @@ export interface AdminUser {
   last_login_at: string | null
   /** Which flow the account signs in through. Never a credential. */
   auth_method: 'password' | 'google'
+  /**
+   * Soft delete. Null for a live account; a timestamp means it was deleted
+   * and is hidden from the normal list. Distinct from `is_active`, which is
+   * the reversible "disabled" state — a deleted account needs an explicit
+   * Restore, and deleting also clears is_active.
+   */
+  deleted_at: string | null
+  /** True while the account holds an administrator-issued temporary password. */
+  must_change_password: boolean
+}
+
+/** Fields an administrator may edit. Omitted keys are left unchanged. */
+export interface UserEdit {
+  username?: string
+  email?: string
+  full_name?: string | null
+  role?: string
+  team?: string | null
+}
+
+export interface PasswordReset {
+  username: string
+  /** Returned once by the server and never recoverable afterwards. */
+  temporary_password: string
+  must_change_password: boolean
+  message: string
 }
 
 export interface NewAdminUser {
@@ -491,10 +517,14 @@ export interface AuditLogQuery {
 }
 
 export const adminApi = {
-  users: async () => {
-    const { data } = await apiClient.get<{ count: number; roles: string[]; users: AdminUser[] }>(
-      '/auth/users'
-    )
+  users: async (includeDeleted = false) => {
+    const { data } = await apiClient.get<{
+      count: number
+      roles: string[]
+      /** The caller's own role, so the UI can mirror the server's hierarchy. */
+      actor_role: string
+      users: AdminUser[]
+    }>('/auth/users', { params: includeDeleted ? { include_deleted: true } : undefined })
     return data
   },
 
@@ -516,6 +546,53 @@ export const adminApi = {
       `/auth/users/${encodeURIComponent(userId)}/role`,
       { role, team }
     )
+    return data
+  },
+
+  updateUser: async (userId: string, edit: UserEdit) => {
+    const { data } = await apiClient.put<AdminUser>(
+      `/auth/users/${encodeURIComponent(userId)}`,
+      edit
+    )
+    return data
+  },
+
+  /**
+   * Soft delete. The row survives so the audit log's references stay
+   * meaningful; the account is hidden from the list and disabled at once.
+   */
+  deleteUser: async (userId: string) => {
+    const { data } = await apiClient.delete<AdminUser>(
+      `/auth/users/${encodeURIComponent(userId)}`
+    )
+    return data
+  },
+
+  /** Undo a soft delete. The account comes back disabled, not active. */
+  restoreUser: async (userId: string) => {
+    const { data } = await apiClient.post<AdminUser>(
+      `/auth/users/${encodeURIComponent(userId)}/restore`
+    )
+    return data
+  },
+
+  /**
+   * Issue a one-time password. The value is in this response and nowhere
+   * else — not emailed, not logged, not recoverable — so the caller must
+   * show it to the administrator before discarding it.
+   */
+  resetPassword: async (userId: string) => {
+    const { data } = await apiClient.post<PasswordReset>(
+      `/auth/users/${encodeURIComponent(userId)}/reset-password`
+    )
+    return data
+  },
+
+  changeOwnPassword: async (currentPassword: string, newPassword: string) => {
+    const { data } = await apiClient.post<{ message: string }>('/auth/change-password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    })
     return data
   },
 

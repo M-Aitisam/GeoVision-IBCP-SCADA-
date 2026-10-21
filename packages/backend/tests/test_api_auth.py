@@ -17,6 +17,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.core.deps import get_current_user
+from app.core.security import (
+    create_access_token,
+    get_password_hash,
+    verify_password,
+)
 from app.db.database import get_db
 from app.db.models import User
 from app.main import app
@@ -28,9 +33,21 @@ from app.main import app
 # --------------------------------------------------------------------------
 
 
+class FakeScalars:
+    def __init__(self, rows: list[Any]):
+        self._rows = rows
+
+    def all(self) -> list[Any]:
+        return self._rows
+
+
 class FakeResult:
-    def __init__(self, value: Any):
+    def __init__(self, value: Any, rows: Optional[list[Any]] = None):
         self._value = value
+        self._rows = rows or []
+
+    def scalars(self) -> FakeScalars:
+        return FakeScalars(self._rows)
 
 
 class FakeSession:
@@ -63,7 +80,15 @@ class FakeSession:
         return None
 
     async def execute(self, stmt):
-        return FakeResult(None)
+        rows: list[Any] = []
+        compiled = str(stmt).lower()
+        if "from users" in compiled:
+            rows = list(self.users)
+            # The fake cannot evaluate a WHERE clause, so the one filter the
+            # list endpoint relies on is applied here by inspecting the SQL.
+            if "deleted_at is null" in compiled:
+                rows = [u for u in rows if u.deleted_at is None]
+        return FakeResult(None, rows)
 
     def add(self, obj) -> None:
         self._pending.append(obj)
@@ -612,3 +637,244 @@ def test_registration_signs_in_sends_email_and_audits(
     assert audit.detail["welcome_email"]["status"] == "skipped"
     (event,) = [w for w in session.written if isinstance(w, LoginEvent)]
     assert (event.method, event.status) == ("register", "success")
+
+# --------------------------------------------------------------------------
+# must_change_password: the gate that holds an account to three routes
+# --------------------------------------------------------------------------
+#
+# Enforced in get_current_user rather than per-router, because a temporary
+# password that only gates the endpoints someone remembered to decorate is not
+# a gate. These tests therefore check a route from a completely different
+# router as well as the auth ones.
+
+RESET_PASSWORD = "Reset-Temp-Password1"
+
+
+def _pending_user(session: FakeSession, role: str = "admin") -> tuple[User, dict]:
+    """An account holding a temporary password, plus its auth header."""
+    user = make_user(username="pending", role=role)
+    user.hashed_password = get_password_hash(RESET_PASSWORD)
+    user.must_change_password = True
+    session.users.append(user)
+    token = create_access_token(data={"sub": user.username, "role": user.role})
+    return user, {"Authorization": f"Bearer {token}"}
+
+
+def test_me_stays_reachable_so_the_dashboard_can_load(client, session):
+    """Without this the UI cannot even fetch the session to show the form."""
+    _, headers = _pending_user(session)
+
+    response = client.get("/api/v1/auth/me", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["username"] == "pending"
+
+
+def test_change_password_is_reachable(client, session):
+    user, headers = _pending_user(session)
+
+    response = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": RESET_PASSWORD, "new_password": "A-New-Password1"},
+    )
+
+    assert response.status_code == 200
+    assert user.must_change_password is False
+    assert verify_password("A-New-Password1", user.hashed_password)
+
+
+def test_logout_is_reachable(client, session):
+    _, headers = _pending_user(session)
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+
+
+def test_every_other_auth_route_is_blocked(client, session):
+    _, headers = _pending_user(session, role="super_admin")
+
+    response = client.get("/api/v1/auth/users", headers=headers)
+
+    assert response.status_code == 403
+    assert "reset by an administrator" in response.json()["detail"]
+
+
+def test_routers_outside_auth_are_blocked_too(client, session):
+    """The gate is central, so it covers routers it was never wired into."""
+    _, headers = _pending_user(session, role="admin")
+
+    assert client.get("/api/v1/flood/status", headers=headers).status_code == 403
+
+
+def test_the_gate_lifts_once_the_password_is_changed(client, session):
+    user, headers = _pending_user(session, role="super_admin")
+    assert client.get("/api/v1/auth/users", headers=headers).status_code == 403
+
+    client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": RESET_PASSWORD, "new_password": "A-New-Password1"},
+    )
+
+    # Same token, same session — only the flag moved.
+    assert user.must_change_password is False
+    assert client.get("/api/v1/auth/users", headers=headers).status_code != 403
+
+
+def test_an_unaffected_account_is_not_gated(client, session):
+    user = make_user(username="normal", role="super_admin")
+    user.hashed_password = get_password_hash("Some-Password1")
+    session.users.append(user)
+    token = create_access_token(data={"sub": user.username, "role": user.role})
+
+    response = client.get(
+        "/api/v1/auth/users", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code != 403
+
+
+# --- change-password itself -------------------------------------------------
+
+
+def test_the_current_password_is_required(client, session):
+    """The temporary value is what proves this is the person it was given to."""
+    user, headers = _pending_user(session)
+
+    response = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "not-the-temporary-one", "new_password": "A-New-Password1"},
+    )
+
+    assert response.status_code == 400
+    assert "Current password is incorrect" in response.json()["detail"]
+    assert user.must_change_password is True
+
+
+def test_the_new_password_must_actually_differ(client, session):
+    user, headers = _pending_user(session)
+
+    response = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": RESET_PASSWORD, "new_password": RESET_PASSWORD},
+    )
+
+    assert response.status_code == 400
+    assert user.must_change_password is True
+
+
+def test_the_new_password_must_meet_the_complexity_rule(client, session):
+    _, headers = _pending_user(session)
+
+    response = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": RESET_PASSWORD, "new_password": "alllowercase"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_the_change_is_audited_without_the_password(client, session):
+    _, headers = _pending_user(session)
+
+    client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": RESET_PASSWORD, "new_password": "A-New-Password1"},
+    )
+
+    entry = next(o for o in session.written if getattr(o, "action", "") == "user.password_changed")
+    assert "A-New-Password1" not in str(entry.detail)
+    assert entry.detail["self_service"] is True
+
+
+# --- a deleted account is never a way in ------------------------------------
+
+
+def test_a_deleted_account_cannot_sign_in(client, session, captcha_ok):
+    user = make_user(username="gone", role="user")
+    user.hashed_password = get_password_hash("Some-Password1")
+    user.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    # is_active deliberately left True: this asserts the deleted check stands
+    # on its own, not that it happens to be covered by the disabled check.
+    user.is_active = True
+    session.users.append(user)
+
+    response = client.post(
+        "/api/v1/auth/token",
+        data={
+            "username": "gone",
+            "password": "Some-Password1",
+            "captcha_id": "c1",
+            "captcha_answer": "solved",
+        },
+    )
+
+    assert response.status_code == 403
+    assert "no longer exists" in response.json()["detail"]
+
+
+def test_a_refused_deleted_sign_in_is_recorded(client, session, captcha_ok):
+    user = make_user(username="gone", role="user")
+    user.hashed_password = get_password_hash("Some-Password1")
+    user.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    session.users.append(user)
+
+    client.post(
+        "/api/v1/auth/token",
+        data={
+            "username": "gone",
+            "password": "Some-Password1",
+            "captcha_id": "c1",
+            "captcha_answer": "solved",
+        },
+    )
+
+    statuses = [getattr(o, "status", None) for o in session.written]
+    assert "account_deleted" in statuses
+
+
+# --- the deleted accounts view ----------------------------------------------
+
+
+def _admin_headers(session: FakeSession) -> dict:
+    boss = make_user(username="boss", role="super_admin")
+    boss.hashed_password = get_password_hash("Some-Password1")
+    session.users.append(boss)
+    token = create_access_token(data={"sub": boss.username, "role": boss.role})
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_deleted(session: FakeSession) -> User:
+    gone = make_user(username="gone", role="user", active=False)
+    gone.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    session.users.append(gone)
+    return gone
+
+
+def test_the_user_list_hides_deleted_accounts(client, session):
+    headers = _admin_headers(session)
+    _seed_deleted(session)
+
+    body = client.get("/api/v1/auth/users", headers=headers).json()
+
+    assert [u["username"] for u in body["users"]] == ["boss"]
+
+
+def test_include_deleted_brings_them_back_for_the_restore_view(client, session):
+    headers = _admin_headers(session)
+    _seed_deleted(session)
+
+    body = client.get(
+        "/api/v1/auth/users?include_deleted=true", headers=headers
+    ).json()
+
+    names = [u["username"] for u in body["users"]]
+    assert "gone" in names
+    deleted = next(u for u in body["users"] if u["username"] == "gone")
+    # The view needs the timestamp to say when, and the flag to decide whether
+    # to offer Restore rather than Disable.
+    assert deleted["deleted_at"] is not None
+    assert deleted["is_active"] is False

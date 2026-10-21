@@ -12,13 +12,14 @@ import { usePathname } from 'next/navigation'
 
 import { ADMIN_ITEMS } from '@/components/shell/navigation'
 import { cn } from '@/lib/cn'
+import { roleSatisfies } from '@/lib/roles'
 
 export default function AdminNav({ role }: { role: string | null | undefined }) {
   const pathname = usePathname()
-  const normalised = (role ?? '').toLowerCase()
-  const items = ADMIN_ITEMS.filter(
-    (item) => !item.roles || item.roles.includes(normalised)
-  )
+  // Same hierarchy the sidebar uses: a literal includes() left a super_admin
+  // matching none of these entries, so every /admin page rendered with an
+  // empty sub-navigation.
+  const items = ADMIN_ITEMS.filter((item) => roleSatisfies(role, item.roles))
 
   return (
     <nav aria-label="Administration sections" className="-mx-1 overflow-x-auto">

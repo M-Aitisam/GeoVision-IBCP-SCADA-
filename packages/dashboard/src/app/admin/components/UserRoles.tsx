@@ -12,43 +12,50 @@ import { useState } from 'react'
 
 import Button from '@/components/ui/Button'
 import { Panel, PanelHeader } from '@/components/ui/Card'
-import { ConfirmDialog, Modal } from '@/components/ui/Dialog'
-import { Field, Input, Select } from '@/components/ui/Field'
+import { ConfirmDialog } from '@/components/ui/Dialog'
 import SortableTable from '@/components/ui/SortableTable'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
-import { useAdminUsers, useSetRole, useSetUserStatus } from '@/hooks/useOperations'
+import { useAdminUsers, useRestoreUser, useSetUserStatus } from '@/hooks/useOperations'
 import { formatDateTime, formatDay } from '@/lib/dateRange'
 import { canManageRoleOf, isAdmin, isSuperAdmin } from '@/lib/roles'
+import DeleteUserDialog from './DeleteUserDialog'
+import EditUserDialog from './EditUserDialog'
+import ResetPasswordDialog from './ResetPasswordDialog'
 import type { AdminUser } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
-export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
+export default function UserRoles({
+  rows,
+  deleted = false,
+}: {
+  rows?: AdminUser[]
+  /** Render the deleted-accounts view: Restore instead of the usual actions. */
+  deleted?: boolean
+} = {}) {
   const { user: me } = useAuth()
-  const users = useAdminUsers(true)
-  const setRole = useSetRole()
+  const users = useAdminUsers(true, deleted)
   const setStatus = useSetUserStatus()
+  const restore = useRestoreUser()
   const toast = useToast()
   const [editing, setEditing] = useState<AdminUser | null>(null)
   const [toggling, setToggling] = useState<AdminUser | null>(null)
-  const [role, setRoleValue] = useState('user')
-  const [team, setTeam] = useState('')
+  const [removing, setRemoving] = useState<AdminUser | null>(null)
+  const [resetting, setResetting] = useState<AdminUser | null>(null)
+  const [restoring, setRestoring] = useState<AdminUser | null>(null)
 
-  function open(u: AdminUser) {
-    setEditing(u)
-    setRoleValue(u.role)
-    setTeam(u.team ?? '')
-  }
-
-  async function save() {
-    if (!editing) return
+  async function confirmRestore() {
+    if (!restoring) return
     try {
-      await setRole.mutateAsync({ userId: editing.id, role, team: team.trim() || null })
-      toast.success('Role updated', `${editing.username} is now ${role}.`)
-      setEditing(null)
+      await restore.mutateAsync(restoring.id)
+      toast.success(
+        'Account restored',
+        `${restoring.username} is back in the list, still disabled. Enable it to allow sign-in.`
+      )
     } catch (error) {
-      toast.error('Role change failed', apiErrorMessage(error))
+      toast.error('Restore failed', apiErrorMessage(error))
+      throw error
     }
   }
 
@@ -75,7 +82,10 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
   // these is enforced again on the API; this only avoids offering a control
   // whose single outcome is a 403.
   const manageable = (u: AdminUser) => canManageRoleOf(me?.role, u.role)
-  const editingIsSelf = editing?.id === me?.id
+  const cannotManage = (u: AdminUser) =>
+    manageable(u)
+      ? undefined
+      : 'Only a super administrator may manage an administrator account'
 
   return (
     <Panel flush>
@@ -146,44 +156,76 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
             {
               key: 'edit',
               header: '',
-              render: (u) => (
-                <div className="flex justify-end gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={!manageable(u)}
-                    title={
-                      manageable(u)
-                        ? undefined
-                        : 'Only a super administrator may change an administrator’s role'
-                    }
-                    onClick={() => open(u)}
-                  >
-                    Change role
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={u.is_active ? 'danger' : 'secondary'}
-                    // Refused by the server too; the disabled button explains
-                    // it before the round trip. Disabling an administrator is
-                    // a super_admin action, and nobody disables themselves.
-                    disabled={
-                      (u.id === me?.id && u.is_active) ||
-                      (isAdmin(u.role) && !isSuperAdmin(me?.role))
-                    }
-                    title={
-                      u.id === me?.id && u.is_active
-                        ? 'You cannot disable your own account'
-                        : isAdmin(u.role) && !isSuperAdmin(me?.role)
-                          ? 'Only a super administrator may disable an administrator'
-                          : undefined
-                    }
-                    onClick={() => setToggling(u)}
-                  >
-                    {u.is_active ? 'Disable' : 'Enable'}
-                  </Button>
-                </div>
-              ),
+              render: (u) =>
+                deleted ? (
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!manageable(u)}
+                      title={cannotManage(u)}
+                      onClick={() => setRestoring(u)}
+                    >
+                      Restore
+                    </Button>
+                  </div>
+                ) : (
+                  // Every disabled state here mirrors a guard the server
+                  // enforces anyway; the point is to explain the refusal
+                  // before the round trip rather than after it.
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!manageable(u)}
+                      title={cannotManage(u)}
+                      onClick={() => setEditing(u)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      // A Google account has no password to reset, and giving
+                      // it one would convert it into a password account.
+                      disabled={!manageable(u) || u.auth_method === 'google'}
+                      title={
+                        u.auth_method === 'google'
+                          ? 'This account signs in with Google and has no password'
+                          : cannotManage(u)
+                      }
+                      onClick={() => setResetting(u)}
+                    >
+                      Reset password
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={u.is_active ? 'danger' : 'secondary'}
+                      disabled={(u.id === me?.id && u.is_active) || !manageable(u)}
+                      title={
+                        u.id === me?.id && u.is_active
+                          ? 'You cannot disable your own account'
+                          : cannotManage(u)
+                      }
+                      onClick={() => setToggling(u)}
+                    >
+                      {u.is_active ? 'Disable' : 'Enable'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={u.id === me?.id || !manageable(u)}
+                      title={
+                        u.id === me?.id
+                          ? 'You cannot delete your own account'
+                          : cannotManage(u)
+                      }
+                      onClick={() => setRemoving(u)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                ),
             },
           ]}
         />
@@ -205,49 +247,28 @@ export default function UserRoles({ rows }: { rows?: AdminUser[] } = {}) {
         />
       )}
 
-      {editing && (
-        <Modal
+      {restoring && (
+        <ConfirmDialog
           open
-          onOpenChange={(o) => !o && setEditing(null)}
-          title={`Change role: ${editing.username}`}
-          size="sm"
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setEditing(null)} disabled={setRole.isPending}>
-                Cancel
-              </Button>
-              <Button variant="primary" onClick={save} loading={setRole.isPending}>
-                Save
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <Field label="Role">
-              {({ id }) => (
-                <Select id={id} value={role} onChange={(e) => setRoleValue(e.target.value)}>
-                  {/* The server returns only what THIS administrator may
-                      grant, so a plain admin never sees 'admin' here. */}
-                  {(users.data?.roles ?? ['operator', 'user', 'viewer']).map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field label="Team (optional)">
-              {({ id }) => <Input id={id} value={team} maxLength={50} onChange={(e) => setTeam(e.target.value)} />}
-            </Field>
-            {editingIsSelf && (
-              <p role="alert" className="text-caption text-sev-watch">
-                This is your own account. The server refuses to remove your last
-                administrator role, so you cannot lock yourself out here.
-              </p>
-            )}
-          </div>
-        </Modal>
+          onOpenChange={(o) => !o && setRestoring(null)}
+          title={`Restore ${restoring.username}?`}
+          description="The account returns to the list still disabled. Restoring a record and handing back a sign-in are separate decisions, so enable it afterwards if that is what you want."
+          confirmLabel="Restore account"
+          onConfirm={confirmRestore}
+        />
       )}
+
+      <EditUserDialog
+        user={editing}
+        roles={users.data?.roles ?? ['operator', 'user', 'viewer']}
+        actorRole={me?.role}
+        onClose={() => setEditing(null)}
+      />
+
+      <DeleteUserDialog user={removing} onClose={() => setRemoving(null)} />
+
+      <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />
+
     </Panel>
   )
 }

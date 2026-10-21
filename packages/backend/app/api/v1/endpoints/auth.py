@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, 
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -518,6 +518,13 @@ async def login(
         await _record_failed_login(db, request, status="invalid_credentials", user=user)
         raise _invalid_credentials()
 
+    if user.deleted_at is not None:
+        # Deleting already sets is_active False, so this branch is reached only
+        # if the flag were cleared directly in SQL. Checked anyway: a deleted
+        # account must never be a way in, whatever else was edited by hand.
+        await _record_failed_login(db, request, status="account_deleted", user=user)
+        raise HTTPException(status_code=403, detail="Account no longer exists")
+
     if not user.is_active:
         await _record_failed_login(db, request, status="account_disabled", user=user)
         raise HTTPException(status_code=403, detail="Account is disabled")
@@ -561,6 +568,7 @@ async def logout():
 
 @router.get("/users")
 async def list_users(
+    include_deleted: bool = False,
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
@@ -568,8 +576,14 @@ async def list_users(
 
     Returns the same public projection as /me: never a password hash, never a
     Google subject id.
+
+    Soft-deleted accounts are excluded unless `include_deleted` is set, which
+    is what backs the "Deleted accounts" view and its Restore action.
     """
-    users = (await db.execute(select(User).order_by(User.created_at))).scalars().all()
+    statement = select(User).order_by(User.created_at)
+    if not include_deleted:
+        statement = statement.where(User.deleted_at.is_(None))
+    users = (await db.execute(statement)).scalars().all()
     # Only what THIS caller may actually grant, so the role dropdown cannot
     # offer a choice the server will refuse. super_admin is never offered: it
     # is seeded, not granted.
@@ -592,6 +606,8 @@ async def list_users(
                 # the two flows applies, so an admin knows a Google account has
                 # no password to reset.
                 "auth_method": "google" if u.google_id else "password",
+                "deleted_at": u.deleted_at.isoformat() if u.deleted_at else None,
+                "must_change_password": u.must_change_password,
             }
             for u in users
         ],
@@ -622,10 +638,26 @@ async def create_user(
             detail="Only a super administrator may create an administrator account",
         )
 
-    if await db.scalar(select(User).where(User.username == payload.username)):
-        raise HTTPException(status_code=400, detail="Username already exists")
-    if await db.scalar(select(User).where(User.email == payload.email)):
-        raise HTTPException(status_code=400, detail="Email already registered")
+    clash = await db.scalar(
+        select(User).where(
+            or_(User.username == payload.username, User.email == payload.email)
+        )
+    )
+    if clash is not None:
+        if clash.deleted_at is not None:
+            # The values are deliberately retained on a soft delete so Restore
+            # can put the account back; without this message the administrator
+            # just sees "already exists" for an account they cannot see.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"A deleted account already uses that "
+                    f"{'username' if clash.username == payload.username else 'email'}. "
+                    "Restore it from the deleted accounts view instead."
+                ),
+            )
+        field = "Username" if clash.username == payload.username else "Email"
+        raise HTTPException(status_code=400, detail=f"{field} already exists")
 
     user = User(
         username=payload.username,
@@ -687,7 +719,8 @@ async def set_user_status(
     account, so an already-issued token stops working.
     """
     user = await db.get(User, user_id)
-    if user is None:
+    if user is None or user.deleted_at is not None:
+        # Deleted accounts are invisible to this endpoint; Restore first.
         raise HTTPException(status_code=404, detail="User not found")
 
     if user.id == _admin.id and not payload.is_active:
@@ -709,6 +742,7 @@ async def set_user_status(
             .where(
                 User.role.in_(tuple(ADMIN_ROLES)),
                 User.is_active.is_(True),
+                User.deleted_at.is_(None),
                 User.id != user_id,
             )
         )
@@ -756,7 +790,7 @@ async def assign_role(
     permanently, recoverable only by re-running scripts/create_admin.py.
     """
     user = await db.get(User, user_id)
-    if user is None:
+    if user is None or user.deleted_at is not None:
         raise HTTPException(status_code=404, detail="User not found")
 
     # Checked before the peer-administrator rule below, so demoting yourself
@@ -787,6 +821,7 @@ async def assign_role(
             .where(
                 User.role.in_(tuple(ADMIN_ROLES)),
                 User.is_active.is_(True),
+                User.deleted_at.is_(None),
                 User.id != user_id,
             )
         )
@@ -823,6 +858,438 @@ async def assign_role(
     await db.refresh(user)
     return _public_user(user)
 
+
+
+# ============================================
+# User administration: edit, delete, restore, reset password
+# ============================================
+#
+# The hierarchy rules are the same ones assign_role enforces, factored into
+# _assert_may_manage so edit, delete, restore and reset cannot drift apart
+# from each other. Four endpoints each re-deriving "may this caller touch this
+# account" is four chances to get it wrong.
+
+
+def _assert_may_manage(actor: User, target: User) -> None:
+    """Refuse unless `actor` outranks `target`.
+
+    A super_admin manages everyone. A plain admin manages operators, users and
+    viewers, and may not touch either administrative tier — otherwise the
+    "an admin cannot promote to admin" rule is bypassable by editing an
+    existing admin instead of creating one.
+    """
+    if actor.role == "super_admin":
+        return
+    if target.role in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a super administrator may manage an administrator account",
+        )
+
+
+async def _assert_not_last_administrator(
+    db: AsyncSession, target: User, *, action: str
+) -> None:
+    """Refuse an action that would leave no active administrator at all.
+
+    The lockout this prevents is unrecoverable through the API: every route
+    back in is require_admin, so the only way out is shell access to re-run
+    scripts/create_admin.py.
+    """
+    if target.role not in ADMIN_ROLES:
+        return
+    remaining = await db.scalar(
+        select(func.count())
+        .select_from(User)
+        .where(
+            User.role.in_(tuple(ADMIN_ROLES)),
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+            User.id != target.id,
+        )
+    )
+    if not remaining:
+        raise HTTPException(
+            status_code=400,
+            detail=f"This is the last administrator; promote another before {action}",
+        )
+
+
+class UpdateUserRequest(BaseModel):
+    """Full edit of another account.
+
+    Every field is optional: an omitted field is left alone, which is what
+    lets the UI send only what actually changed.
+    """
+
+    username: Optional[str] = Field(
+        default=None, min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+    email: Optional[EmailStr] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    role: Optional[str] = None
+    team: Optional[str] = None
+
+    @field_validator("email")
+    @classmethod
+    def _plausible_email_domain(cls, v: Optional[str]) -> Optional[str]:
+        return validate_email_domain(v) if v else v
+
+    @field_validator("role")
+    @classmethod
+    def _known_role(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        if v == "super_admin":
+            raise ValueError("super_admin is seeded and cannot be assigned over the API")
+        if v not in VALID_ROLES:
+            allowed = ", ".join(sorted(VALID_ROLES - {"super_admin"}))
+            raise ValueError(f"role must be one of: {allowed}")
+        return v
+
+    @field_validator("team")
+    @classmethod
+    def _known_team(cls, v: Optional[str]) -> Optional[str]:
+        if v not in (None, "") and v not in VALID_TEAMS:
+            raise ValueError(f"team must be one of: {', '.join(sorted(VALID_TEAMS))}")
+        return v or None
+
+
+def _editable_fields(user: User) -> dict:
+    return {
+        "username": user.username,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "team": user.team,
+    }
+
+
+@router.put("/users/{user_id}")
+async def update_user(
+    user_id: str,
+    payload: UpdateUserRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Edit an account's details. Administrators only. Audited.
+
+    A role change made here goes through exactly the guards assign_role
+    applies. An edit form that could quietly set role="admin" would be a
+    second, softer door to the same privilege.
+    """
+    user = await db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    _assert_may_manage(_admin, user)
+
+    changing_role = payload.role is not None and payload.role != user.role
+    if changing_role:
+        if user.id == _admin.id:
+            # Not even a super_admin edits their own role here. The only way
+            # to lose the last administrator is to be allowed to do it.
+            raise HTTPException(
+                status_code=400, detail="You cannot change your own role"
+            )
+        if _admin.role != "super_admin" and payload.role in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a super administrator may grant the admin role",
+            )
+        if payload.role not in ADMIN_ROLES:
+            await _assert_not_last_administrator(db, user, action="demoting this one")
+
+    if payload.username is not None and payload.username != user.username:
+        clash = await db.scalar(
+            select(User).where(User.username == payload.username, User.id != user_id)
+        )
+        if clash is not None:
+            raise HTTPException(status_code=400, detail="Username already exists")
+
+    if payload.email is not None and payload.email != user.email:
+        clash = await db.scalar(
+            select(User).where(User.email == payload.email, User.id != user_id)
+        )
+        if clash is not None:
+            raise HTTPException(status_code=400, detail="Email already registered")
+
+    before = _editable_fields(user)
+    # exclude_unset so "field absent" and "field explicitly null" stay
+    # distinguishable: clearing full_name is a real edit, omitting it is not.
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(user, field, value)
+    after = _editable_fields(user)
+
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.updated",
+            entity_type="user",
+            entity_id=user_id,
+            detail={
+                "username": user.username,
+                # Only what actually moved, so the trail stays readable.
+                "changed": {
+                    key: {"from": before[key], "to": after[key]}
+                    for key in before
+                    if before[key] != after[key]
+                },
+            },
+        )
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Username or email already exists")
+    await db.refresh(user)
+    return {**_public_user(user), "is_active": user.is_active}
+
+
+@router.delete("/users/{user_id}")
+async def delete_user(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Soft-delete an account. Administrators only. Audited.
+
+    The row is marked, never removed: auth_login_events and the audit log
+    reference users by id, and a hard delete would turn recorded history into
+    dangling identifiers. is_active is cleared at the same time, so every
+    existing access check refuses the account immediately and an already-issued
+    token stops working on its next request.
+
+    Username and email are deliberately NOT released. Restore has to be able to
+    put the account back as it was, and rewriting a stored address to free it
+    would make the audit trail describe an account that never existed.
+    """
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Account is already deleted")
+
+    if user.id == _admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+
+    _assert_may_manage(_admin, user)
+    await _assert_not_last_administrator(db, user, action="deleting this one")
+
+    user.deleted_at = _utcnow()
+    user.is_active = False
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.deleted",
+            entity_type="user",
+            entity_id=user_id,
+            detail={
+                "username": user.username,
+                "email": user.email,
+                "role": user.role,
+                "soft_delete": True,
+            },
+        )
+    )
+    await db.commit()
+    await db.refresh(user)
+    return {
+        **_public_user(user),
+        "is_active": user.is_active,
+        "deleted_at": user.deleted_at.isoformat() if user.deleted_at else None,
+    }
+
+
+@router.post("/users/{user_id}/restore")
+async def restore_user(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Undo a soft delete. Administrators only. Audited.
+
+    The account comes back disabled, not active. Restoring a record and
+    handing back a working sign-in are separate decisions, and doing both
+    because someone wanted to look at a deleted account would be the wrong
+    default.
+    """
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.deleted_at is None:
+        raise HTTPException(status_code=400, detail="Account is not deleted")
+
+    _assert_may_manage(_admin, user)
+
+    user.deleted_at = None
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.restored",
+            entity_type="user",
+            entity_id=user_id,
+            detail={
+                "username": user.username,
+                "role": user.role,
+                # Stated explicitly so the trail does not imply sign-in was
+                # handed back along with the record.
+                "restored_disabled": True,
+            },
+        )
+    )
+    await db.commit()
+    await db.refresh(user)
+    return {**_public_user(user), "is_active": user.is_active, "deleted_at": None}
+
+
+# Unambiguous characters only, same reasoning as the CAPTCHA alphabet: this
+# value is read off one screen and typed into another, so I/1 and O/0 are a
+# support call waiting to happen.
+_TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+_TEMP_PASSWORD_LENGTH = 16
+
+
+def generate_temporary_password() -> str:
+    """A random password that satisfies the complexity rule by construction.
+
+    Rejection sampling rather than assembling one character per class and
+    shuffling: the latter leaks structure (always exactly one digit, say), and
+    at 16 characters from this alphabet a redraw is vanishingly rare.
+    """
+    while True:
+        candidate = "".join(
+            secrets.choice(_TEMP_PASSWORD_ALPHABET)
+            for _ in range(_TEMP_PASSWORD_LENGTH)
+        )
+        try:
+            validate_password_strength(candidate)
+        except ValueError:
+            continue
+        return candidate
+
+
+@router.post("/users/{user_id}/reset-password")
+async def reset_user_password(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Issue a one-time password for an account. Administrators only. Audited.
+
+    The generated value is returned in this response and nowhere else: it is
+    not emailed, not logged, and not recoverable afterwards. The administrator
+    reads it once and hands it over directly.
+
+    The account is then held to /auth/me, /auth/change-password and
+    /auth/logout until it sets its own password, so a shared temporary value
+    cannot quietly become the permanent one.
+    """
+    user = await db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    _assert_may_manage(_admin, user)
+
+    if user.google_id and not user.hashed_password:
+        # A Google account has no password to reset, and giving it one here
+        # would silently convert it into a password account.
+        raise HTTPException(
+            status_code=400,
+            detail="This account signs in with Google and has no password to reset",
+        )
+
+    temporary = generate_temporary_password()
+    user.hashed_password = get_password_hash(temporary)
+    user.must_change_password = True
+
+    db.add(
+        AuditLog(
+            actor=_admin.username,
+            actor_role=_admin.role,
+            action="user.password_reset",
+            entity_type="user",
+            entity_id=user_id,
+            # The password itself is never recorded — only that a reset
+            # happened, by whom, and to which account.
+            detail={"username": user.username, "must_change_password": True},
+        )
+    )
+    await db.commit()
+    return {
+        "username": user.username,
+        "temporary_password": temporary,
+        "must_change_password": True,
+        "message": (
+            "Shown once. Give it to the account holder directly — they must "
+            "set their own password before they can use the system."
+        ),
+    }
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong_enough(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+    @field_validator("new_password")
+    @classmethod
+    def _within_bcrypt_limit(cls, v: str) -> str:
+        if len(v.encode("utf-8")) > BCRYPT_MAX_BYTES:
+            raise ValueError(
+                f"password must be at most {BCRYPT_MAX_BYTES} bytes when "
+                "UTF-8 encoded (non-ASCII characters use more than one byte)"
+            )
+        return v
+
+
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Set your own password. Reachable while must_change_password is set.
+
+    The current password is required even here: the temporary value is what
+    proves the person at the keyboard is the one it was handed to. Without
+    that check, anyone holding a token from a shared machine could seize the
+    account during the window before it is changed.
+    """
+    if not user.hashed_password:
+        raise HTTPException(
+            status_code=400,
+            detail="This account signs in with Google and has no password",
+        )
+    if not verify_password(payload.current_password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if verify_password(payload.new_password, user.hashed_password):
+        raise HTTPException(
+            status_code=400, detail="The new password must differ from the current one"
+        )
+
+    user.hashed_password = get_password_hash(payload.new_password)
+    user.must_change_password = False
+    db.add(
+        AuditLog(
+            actor=user.username,
+            actor_role=user.role,
+            action="user.password_changed",
+            entity_type="user",
+            entity_id=user.id,
+            detail={"username": user.username, "self_service": True},
+        )
+    )
+    await db.commit()
+    return {"message": "Password changed"}
 
 # ============================================
 # Google OAuth Authentication

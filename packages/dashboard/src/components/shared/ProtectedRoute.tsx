@@ -5,6 +5,7 @@ import { useEffect, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
+import { roleSatisfies } from '@/lib/roles'
 import Button from '@/components/ui/Button'
 
 /**
@@ -25,7 +26,11 @@ export default function ProtectedRoute({
   const { isAuthenticated, loading, user } = useAuth()
   const router = useRouter()
 
-  const roleAllowed = !roles || (user !== null && roles.includes(user.role))
+  // roleSatisfies, not roles.includes: a page marked roles={['admin']} must be
+  // reachable by the tier above it. The literal check this replaced showed a
+  // super_admin the "Access restricted" panel on every /admin route — the one
+  // account that outranks everybody was the only one locked out.
+  const roleAllowed = !roles || (user !== null && roleSatisfies(user.role, roles))
 
   useEffect(() => {
     // Wait for session verification to finish, otherwise a page reload would

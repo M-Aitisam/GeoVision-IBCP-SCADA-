@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.v1.endpoints.auth import validate_password_strength
 from app.core.deps import get_current_user
+from app.core.security import verify_password
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
 from app.db.models import User
@@ -162,6 +164,7 @@ def test_create_rejects_an_unknown_role(client):
 
 
 def test_create_rejects_a_duplicate_username(client):
+    # _payload() uses username "newcomer", so this row collides on username.
     session = _Session(scalars=[_user("user", "newcomer")])
     _as(_user("admin", "boss"), session)
 
@@ -172,11 +175,35 @@ def test_create_rejects_a_duplicate_username(client):
 
 
 def test_create_rejects_a_duplicate_email(client):
-    # First lookup (username) finds nothing, second (email) finds a row.
-    session = _Session(scalars=[None, _user("user", "other")])
+    # Username and email are now checked in one OR query rather than two
+    # lookups, so the clash arrives as a single answer.
+    clash = _user("user", "other")
+    clash.email = _payload()["email"]
+    session = _Session(scalars=[clash])
     _as(_user("admin", "boss"), session)
 
-    assert client.post("/api/v1/auth/users", json=_payload()).status_code == 400
+    response = client.post("/api/v1/auth/users", json=_payload())
+
+    assert response.status_code == 400
+    assert "Email already exists" in response.json()["detail"]
+
+
+def test_a_duplicate_from_a_deleted_account_says_so(client):
+    """Username and email are retained on a soft delete so Restore works.
+
+    Without this message the administrator sees "already exists" for an
+    account that is nowhere in the list they are looking at.
+    """
+    clash = _user("user", "newcomer")
+    clash.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    session = _Session(scalars=[clash])
+    _as(_user("admin", "boss"), session)
+
+    response = client.post("/api/v1/auth/users", json=_payload())
+
+    assert response.status_code == 400
+    assert "deleted account" in response.json()["detail"]
+    assert "Restore" in response.json()["detail"]
 
 
 def test_create_enforces_the_minimum_password_length(client):
@@ -375,3 +402,316 @@ def test_a_plain_admin_cannot_disable_an_administrator(client):
 
     assert response.status_code == 403
     assert target.is_active is True
+
+# --- full CRUD: edit, delete, restore, reset password -----------------------
+#
+# The hierarchy guards are shared with assign_role via _assert_may_manage, so
+# these cover the paths that are specific to each verb: what a soft delete
+# actually does, what Restore hands back, and the one-time password.
+
+
+def _edit(client, user_id: str, **fields):
+    return client.put(f"/api/v1/auth/users/{user_id}", json=fields)
+
+
+def _delete(client, user_id: str):
+    return client.delete(f"/api/v1/auth/users/{user_id}")
+
+
+def _restore(client, user_id: str):
+    return client.post(f"/api/v1/auth/users/{user_id}/restore")
+
+
+def _reset(client, user_id: str):
+    return client.post(f"/api/v1/auth/users/{user_id}/reset-password")
+
+
+# --- edit -------------------------------------------------------------------
+
+
+def test_super_admin_can_edit_every_field(client):
+    target = _user("operator", "colleague")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    response = _edit(
+        client,
+        target.id,
+        username="renamed",
+        email="renamed@ndma.gov.pk",
+        full_name="Renamed Person",
+        team="flood",
+    )
+
+    assert response.status_code == 200
+    assert target.username == "renamed"
+    assert target.email == "renamed@ndma.gov.pk"
+    assert target.full_name == "Renamed Person"
+    assert target.team == "flood"
+
+
+def test_an_omitted_field_is_left_alone(client):
+    """exclude_unset: sending only what changed must not blank the rest."""
+    target = _user("operator", "colleague")
+    target.full_name = "Original Name"
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    assert _edit(client, target.id, team="soil").status_code == 200
+    assert target.full_name == "Original Name"
+    assert target.username == "colleague"
+
+
+def test_a_plain_admin_cannot_edit_an_administrator(client):
+    target = _user("admin", "peer")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    response = _edit(client, target.id, email="taken.over@ndma.gov.pk")
+
+    assert response.status_code == 403
+    assert target.email != "taken.over@ndma.gov.pk"
+
+
+def test_a_plain_admin_cannot_promote_through_the_edit_form(client):
+    """Otherwise the edit form is a softer door to the same privilege."""
+    target = _user("operator", "colleague")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    assert _edit(client, target.id, role="admin").status_code == 403
+    assert target.role == "operator"
+
+
+def test_nobody_edits_their_own_role(client):
+    boss = _user("super_admin", "root")
+    _as(boss, _Session(get_result=boss))
+
+    response = _edit(client, boss.id, role="viewer")
+
+    assert response.status_code == 400
+    assert "your own role" in response.json()["detail"]
+    assert boss.role == "super_admin"
+
+
+def test_edit_rejects_an_implausible_email(client):
+    """The rule that caught abc@g.com applies to edits too, not just creation."""
+    target = _user("operator", "colleague")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    assert _edit(client, target.id, email="abc@g.com").status_code == 422
+
+
+def test_edit_refuses_a_deleted_account(client):
+    target = _user("operator", "colleague")
+    target.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    assert _edit(client, target.id, full_name="Ghost").status_code == 404
+
+
+def test_edit_records_only_what_moved(client):
+    target = _user("operator", "colleague")
+    target.full_name = "Before"
+    session = _Session(get_result=target)
+    _as(_user("super_admin", "root"), session)
+
+    _edit(client, target.id, full_name="After", team=None)
+
+    entry = next(o for o in session.added if isinstance(o, AuditLog))
+    assert entry.action == "user.updated"
+    assert entry.detail["changed"] == {
+        "full_name": {"from": "Before", "to": "After"}
+    }
+
+
+# --- delete -----------------------------------------------------------------
+
+
+def test_delete_is_soft_and_also_disables(client):
+    target = _user("user", "chand")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    response = _delete(client, target.id)
+
+    assert response.status_code == 200
+    # The row survives so the audit log's references stay meaningful.
+    assert target.deleted_at is not None
+    # And every existing access check refuses it without knowing about
+    # deleted_at at all.
+    assert target.is_active is False
+
+
+def test_delete_retains_the_username_and_email(client):
+    """Restore has to be able to put the account back as it was."""
+    target = _user("user", "chand")
+    original = (target.username, target.email)
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    _delete(client, target.id)
+
+    assert (target.username, target.email) == original
+
+
+def test_a_super_admin_cannot_delete_themselves(client):
+    root = _user("super_admin", "root")
+    _as(root, _Session(get_result=root))
+
+    response = _delete(client, root.id)
+
+    assert response.status_code == 400
+    assert "your own account" in response.json()["detail"]
+    assert root.deleted_at is None
+
+
+def test_the_last_administrator_cannot_be_deleted(client):
+    target = _user("super_admin", "only-root")
+    # No other active, undeleted administrator survives.
+    _as(_user("super_admin", "root"), _Session(get_result=target, scalars=[0]))
+
+    response = _delete(client, target.id)
+
+    assert response.status_code == 400
+    assert "last administrator" in response.json()["detail"]
+    assert target.deleted_at is None
+
+
+def test_an_administrator_can_be_deleted_while_another_remains(client):
+    target = _user("admin", "deputy")
+    _as(_user("super_admin", "root"), _Session(get_result=target, scalars=[1]))
+
+    assert _delete(client, target.id).status_code == 200
+    assert target.deleted_at is not None
+
+
+def test_a_plain_admin_cannot_delete_an_administrator(client):
+    target = _user("admin", "peer")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    assert _delete(client, target.id).status_code == 403
+    assert target.deleted_at is None
+
+
+def test_a_plain_admin_can_delete_the_tiers_below(client):
+    target = _user("operator", "colleague")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    assert _delete(client, target.id).status_code == 200
+    assert target.deleted_at is not None
+
+
+def test_deleting_twice_is_refused(client):
+    target = _user("user", "chand")
+    target.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    assert _delete(client, target.id).status_code == 400
+
+
+def test_delete_is_audited(client):
+    target = _user("user", "chand")
+    session = _Session(get_result=target)
+    _as(_user("super_admin", "root"), session)
+
+    _delete(client, target.id)
+
+    entry = next(o for o in session.added if isinstance(o, AuditLog))
+    assert entry.action == "user.deleted"
+    assert entry.detail["soft_delete"] is True
+    assert entry.actor == "root"
+
+
+# --- restore ----------------------------------------------------------------
+
+
+def test_restore_brings_the_account_back_disabled(client):
+    """Restoring a record and handing back a sign-in are separate decisions."""
+    target = _user("user", "chand", active=False)
+    target.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    response = _restore(client, target.id)
+
+    assert response.status_code == 200
+    assert target.deleted_at is None
+    assert target.is_active is False
+
+
+def test_restoring_a_live_account_is_refused(client):
+    target = _user("user", "chand")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    assert _restore(client, target.id).status_code == 400
+
+
+def test_a_plain_admin_cannot_restore_an_administrator(client):
+    target = _user("admin", "peer")
+    target.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    assert _restore(client, target.id).status_code == 403
+    assert target.deleted_at is not None
+
+
+# --- reset password ---------------------------------------------------------
+
+
+def test_reset_returns_a_usable_one_time_password(client):
+    target = _user("user", "chand")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    response = _reset(client, target.id)
+
+    assert response.status_code == 200
+    temporary = response.json()["temporary_password"]
+    # It is the real credential, not a placeholder: it must verify against
+    # what was stored, and satisfy the rules a user-chosen password must.
+    assert verify_password(temporary, target.hashed_password)
+    assert validate_password_strength(temporary) == temporary
+
+
+def test_reset_forces_a_change_on_next_use(client):
+    target = _user("user", "chand")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    _reset(client, target.id)
+
+    assert target.must_change_password is True
+
+
+def test_the_temporary_password_is_never_audited(client):
+    target = _user("user", "chand")
+    session = _Session(get_result=target)
+    _as(_user("super_admin", "root"), session)
+
+    temporary = _reset(client, target.id).json()["temporary_password"]
+
+    entry = next(o for o in session.added if isinstance(o, AuditLog))
+    assert entry.action == "user.password_reset"
+    assert temporary not in str(entry.detail)
+
+
+def test_two_resets_never_produce_the_same_password(client):
+    target = _user("user", "chand")
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    first = _reset(client, target.id).json()["temporary_password"]
+    second = _reset(client, target.id).json()["temporary_password"]
+
+    assert first != second
+
+
+def test_reset_refuses_a_google_account(client):
+    """There is no password to reset, and creating one would convert it."""
+    target = _user("user", "chand")
+    target.hashed_password = None
+    target.google_id = "google-subject-123"
+    _as(_user("super_admin", "root"), _Session(get_result=target))
+
+    response = _reset(client, target.id)
+
+    assert response.status_code == 400
+    assert "Google" in response.json()["detail"]
+
+
+def test_a_plain_admin_cannot_reset_an_administrators_password(client):
+    target = _user("admin", "peer")
+    _as(_user("admin", "boss"), _Session(get_result=target))
+
+    assert _reset(client, target.id).status_code == 403
