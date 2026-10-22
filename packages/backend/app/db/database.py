@@ -1,6 +1,8 @@
 # packages/backend/app/db/database.py
 import os
+import time
 
+from sqlalchemy import event, exc
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.pool import NullPool
@@ -49,13 +51,38 @@ else:
 
 _engine_kwargs: dict = {"echo": False}
 if _POOLING_ENABLED:
-    # pool_pre_ping avoids handing out a connection the server has already
-    # dropped after an idle period.
-    _engine_kwargs.update(pool_pre_ping=True, pool_size=5, max_overflow=10)
+    _engine_kwargs.update(pool_size=5, max_overflow=10)
 else:
     _engine_kwargs.update(poolclass=NullPool)
 
 engine = create_async_engine(settings.DATABASE_URL, **_engine_kwargs)
+
+# Ping only connections that have sat idle, instead of pool_pre_ping's ping on
+# every checkout. Under asyncpg a ping is BEGIN, ";" and ROLLBACK — three round
+# trips, measured at 540-720 ms against the Tokyo-region Supabase from here,
+# which was more than the query it guarded (~360 ms). A connection returned
+# moments ago cannot have been dropped by the server in between; one that has
+# been idle longer than this might have been, so it is still checked.
+_PING_IF_IDLE_SECONDS = 30.0
+
+if _POOLING_ENABLED:
+
+    @event.listens_for(engine.sync_engine, "checkin")
+    def _stamp_checkin(_dbapi_connection, connection_record) -> None:
+        connection_record.info["checked_in_at"] = time.monotonic()
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def _ping_if_idle(dbapi_connection, connection_record, _connection_proxy) -> None:
+        # A connection opened just now has no stamp and needs no ping.
+        checked_in_at = connection_record.info.get("checked_in_at")
+        if checked_in_at is None or time.monotonic() - checked_in_at < _PING_IF_IDLE_SECONDS:
+            return
+        try:
+            engine.dialect.do_ping(dbapi_connection)
+        except Exception:
+            # The pool discards this connection and checks out a fresh one,
+            # exactly what pool_pre_ping does on a failed ping.
+            raise exc.DisconnectionError() from None
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine, expire_on_commit=False, class_=AsyncSession

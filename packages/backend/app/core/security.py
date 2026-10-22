@@ -7,6 +7,8 @@ Uses bcrypt and PyJWT directly. passlib was dropped because its final release
 because it is effectively unmaintained and 3.3.0 carries
 CVE-2024-33663/33664.
 """
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -79,6 +81,18 @@ def create_access_token(
     )
     to_encode.update({"exp": expire, "iat": datetime.now(timezone.utc)})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def new_refresh_token() -> str:
+    """An opaque 256-bit refresh token. Deliberately not a JWT: it is only ever
+    checked against its database row, which is what makes it revocable."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_refresh_token(token: str) -> str:
+    """What is stored in place of the token, so a leaked table row cannot be
+    replayed. A plain digest is enough: the input is random, not a password."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def decode_access_token(token: str) -> dict[str, Any]:

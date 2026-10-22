@@ -100,6 +100,28 @@ class ExchangeCode(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class RefreshToken(Base):
+    """One signed-in session's refresh credential.
+
+    Only the SHA-256 of the token is stored. Each token is single-use: /refresh
+    deletes the row and issues a successor carrying the same expires_at, so the
+    absolute cap counts from the original sign-in, not from the last refresh.
+    Logout deletes the row, which is the revocation.
+    """
+
+    __tablename__ = "auth_refresh_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    # Drives the idle timeout: a session nobody has used for
+    # REFRESH_TOKEN_IDLE_MINUTES cannot be refreshed.
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class CaptchaChallenge(Base):
     """One outstanding alphanumeric CAPTCHA. Deleted on its first verification
     attempt, right or wrong, so every code allows exactly one guess.

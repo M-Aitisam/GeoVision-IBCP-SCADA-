@@ -2,7 +2,7 @@
 import warnings
 from typing import Optional
 
-from pydantic import field_validator, model_validator
+from pydantic import ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Placeholder shipped in .env.example. Refused outright when ENVIRONMENT is
@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     SECRET_KEY: str = INSECURE_DEFAULT_SECRET
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    # Refresh tokens keep an active session alive past the access token's 30
+    # minutes without making the access token itself long-lived. A session ends
+    # when its refresh token goes unused for the idle window (nobody has made a
+    # request for that long) or reaches the absolute cap, whichever is first.
+    REFRESH_TOKEN_IDLE_MINUTES: int = 180
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # CORS. Comma-separated exact origins, plus an optional regex for preview
     # deployments (Starlette matches allow_origins literally, never as globs).
@@ -240,11 +246,15 @@ class Settings(BaseSettings):
             raise ValueError(f"unsupported JWT algorithm: {v}")
         return v
 
-    @field_validator("ACCESS_TOKEN_EXPIRE_MINUTES")
+    @field_validator(
+        "ACCESS_TOKEN_EXPIRE_MINUTES",
+        "REFRESH_TOKEN_IDLE_MINUTES",
+        "REFRESH_TOKEN_EXPIRE_DAYS",
+    )
     @classmethod
-    def _positive_expiry(cls, v: int) -> int:
+    def _positive_expiry(cls, v: int, info: ValidationInfo) -> int:
         if v <= 0:
-            raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive")
+            raise ValueError(f"{info.field_name} must be positive")
         return v
 
     @model_validator(mode="after")

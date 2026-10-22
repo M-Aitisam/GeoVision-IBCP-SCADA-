@@ -23,7 +23,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.database import get_db
-from app.db.models import User
+from app.db.models import RefreshToken, User
 from app.main import app
 
 
@@ -77,6 +77,14 @@ class FakeSession:
     async def get(self, model, key):
         if model is User:
             return next((u for u in self.users if u.id == key), None)
+        if model is RefreshToken:
+            return next(
+                (
+                    w for w in self.written
+                    if isinstance(w, RefreshToken) and w.token_hash == key
+                ),
+                None,
+            )
         return None
 
     async def execute(self, stmt):
@@ -119,6 +127,8 @@ class FakeSession:
     async def delete(self, obj) -> None:
         if isinstance(obj, User) and obj in self.users:
             self.users.remove(obj)
+        elif obj in self.written:
+            self.written.remove(obj)
 
 
 @pytest.fixture
@@ -911,3 +921,128 @@ def test_include_deleted_brings_them_back_for_the_restore_view(client, session):
     # to offer Restore rather than Disable.
     assert deleted["deleted_at"] is not None
     assert deleted["is_active"] is False
+
+
+# --------------------------------------------------------------------------
+# Refresh tokens: an active session outlives the 30-minute access token, an
+# idle or revoked one does not.
+# --------------------------------------------------------------------------
+
+from datetime import timedelta  # noqa: E402
+
+from app.core.security import hash_refresh_token  # noqa: E402
+
+
+def _signed_in(client, session, captcha_ok) -> tuple[User, dict]:
+    user = _password_user(session, "user")
+    response = _login(client, user.username, captcha_token="solved")
+    assert response.status_code == 200
+    return user, response.json()
+
+
+def _refresh(client, token: str):
+    return client.post("/api/v1/auth/refresh", json={"refresh_token": token})
+
+
+def _refresh_rows(session: FakeSession) -> list[RefreshToken]:
+    return [w for w in session.written if isinstance(w, RefreshToken)]
+
+
+def test_login_issues_a_refresh_token_and_stores_only_its_hash(client, session, captcha_ok):
+    user, body = _signed_in(client, session, captcha_ok)
+
+    assert body["refresh_token"]
+    [row] = _refresh_rows(session)
+    assert row.user_id == user.id
+    assert row.token_hash == hash_refresh_token(body["refresh_token"])
+    assert body["refresh_token"] not in row.token_hash
+
+
+def test_refresh_returns_a_working_access_token(client, session, captcha_ok):
+    user, body = _signed_in(client, session, captcha_ok)
+
+    response = _refresh(client, body["refresh_token"])
+
+    assert response.status_code == 200
+    renewed = response.json()
+    assert renewed["user"]["username"] == user.username
+    me = client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {renewed['access_token']}"}
+    )
+    assert me.status_code == 200
+
+
+def test_refresh_rotates_and_the_old_token_stops_working(client, session, captcha_ok):
+    _, body = _signed_in(client, session, captcha_ok)
+
+    first = _refresh(client, body["refresh_token"])
+    assert first.status_code == 200
+    successor = first.json()["refresh_token"]
+    assert successor != body["refresh_token"]
+
+    assert _refresh(client, body["refresh_token"]).status_code == 401
+    assert _refresh(client, successor).status_code == 200
+
+
+def test_rotation_keeps_the_original_absolute_expiry(client, session, captcha_ok):
+    """Refreshing forever must not extend a session past the cap."""
+    _, body = _signed_in(client, session, captcha_ok)
+    [original] = _refresh_rows(session)
+
+    _refresh(client, body["refresh_token"])
+
+    [successor] = _refresh_rows(session)
+    assert successor.expires_at == original.expires_at
+
+
+def test_an_idle_session_cannot_be_refreshed(client, session, captcha_ok):
+    _, body = _signed_in(client, session, captcha_ok)
+    [row] = _refresh_rows(session)
+    row.last_used_at -= timedelta(minutes=settings.REFRESH_TOKEN_IDLE_MINUTES + 1)
+
+    assert _refresh(client, body["refresh_token"]).status_code == 401
+    # Consumed by the refused attempt, so it cannot be retried either.
+    assert _refresh_rows(session) == []
+
+
+def test_a_session_past_its_absolute_cap_cannot_be_refreshed(client, session, captcha_ok):
+    _, body = _signed_in(client, session, captcha_ok)
+    [row] = _refresh_rows(session)
+    row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+
+    assert _refresh(client, body["refresh_token"]).status_code == 401
+
+
+def test_a_disabled_account_cannot_refresh(client, session, captcha_ok):
+    user, body = _signed_in(client, session, captcha_ok)
+    user.is_active = False
+
+    assert _refresh(client, body["refresh_token"]).status_code == 401
+
+
+def test_a_deleted_account_cannot_refresh(client, session, captcha_ok):
+    user, body = _signed_in(client, session, captcha_ok)
+    user.deleted_at = datetime.now(timezone.utc)
+
+    assert _refresh(client, body["refresh_token"]).status_code == 401
+
+
+def test_an_unknown_refresh_token_is_refused(client):
+    assert _refresh(client, "not-a-real-token").status_code == 401
+
+
+def test_logout_revokes_the_refresh_token(client, session, captcha_ok):
+    _, body = _signed_in(client, session, captcha_ok)
+
+    response = client.post(
+        "/api/v1/auth/logout", json={"refresh_token": body["refresh_token"]}
+    )
+
+    assert response.status_code == 200
+    assert _refresh_rows(session) == []
+    assert _refresh(client, body["refresh_token"]).status_code == 401
+
+
+def test_logout_without_a_refresh_token_still_succeeds(client):
+    """An older tab that never held a refresh token must still sign out."""
+    assert client.post("/api/v1/auth/logout").status_code == 200

@@ -10,13 +10,16 @@ import {
   useState,
   ReactNode,
 } from 'react'
+import axios from 'axios'
 import { useRouter } from 'next/navigation'
 import apiClient, {
-  apiErrorMessage,
   CHANGE_PASSWORD_PATH,
   clearSession,
+  getStoredRefreshToken,
+  getStoredToken,
   TOKEN_KEY,
   USER_KEY,
+  writeSession,
 } from '@/utils/axios'
 
 export interface User {
@@ -47,7 +50,7 @@ interface AuthContextType {
   /** True until the stored session has been verified against the server. */
   loading: boolean
   login: (username: string, password: string, captcha: CaptchaAnswer) => Promise<void>
-  loginWithToken: (token: string, user: User) => void
+  loginWithToken: (token: string, user: User, refreshToken?: string) => void
   logout: () => void
   /**
    * Re-read the session from /auth/me.
@@ -63,14 +66,45 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+/**
+ * Sign out after this long with no mouse, keyboard, touch or scroll input in
+ * any tab. The server's refresh-token idle window cannot do this on its own:
+ * the dashboard's polling queries keep refreshing an open tab nobody is
+ * looking at. This is a UX safeguard for an unattended screen, not a security
+ * boundary; the server-side limits are the ones that hold against an attacker.
+ */
+export const IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000
+/** Last input time, shared by every tab so one busy tab keeps the others alive. */
+export const ACTIVITY_KEY = 'last_activity'
+// Input events fire many times a second; storage writes do not need to.
+const ACTIVITY_WRITE_THROTTLE_MS = 30_000
+const IDLE_CHECK_INTERVAL_MS = 60_000
+const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel', 'scroll'] as const
+
 function readStoredUser(): User | null {
   if (typeof window === 'undefined') return null
   try {
-    const raw = window.sessionStorage.getItem(USER_KEY)
+    const raw = window.localStorage.getItem(USER_KEY)
     return raw ? (JSON.parse(raw) as User) : null
   } catch {
     // Corrupt JSON in storage should not brick the app.
     return null
+  }
+}
+
+function readLastActivity(): number {
+  try {
+    return Number(window.localStorage.getItem(ACTIVITY_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function writeLastActivity(at: number): void {
+  try {
+    window.localStorage.setItem(ACTIVITY_KEY, String(at))
+  } catch {
+    /* without storage the timer just runs per tab */
   }
 }
 
@@ -84,12 +118,6 @@ function readStoredUser(): User | null {
  */
 function landingPathFor(user: User): string {
   return user.must_change_password ? CHANGE_PASSWORD_PATH : '/dashboard'
-}
-
-function writeSession(token: string, user: User): void {
-  if (typeof window === 'undefined') return
-  window.sessionStorage.setItem(TOKEN_KEY, token)
-  window.sessionStorage.setItem(USER_KEY, JSON.stringify(user))
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -113,15 +141,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!cancelled) setUser(stored)
 
       try {
+        // An access token that expired while the browser was closed is
+        // renewed by the 401 interceptor here, so a reopen within the
+        // refresh token's idle window lands signed in.
         const { data } = await apiClient.get<User>('/auth/me')
         if (!cancelled) {
           setUser(data)
-          writeSession(window.sessionStorage.getItem(TOKEN_KEY) ?? '', data)
+          writeSession(getStoredToken() ?? '', data)
         }
-      } catch {
-        // Token expired or revoked. The 401 interceptor already cleared
-        // storage; make sure in-memory state agrees.
-        if (!cancelled) {
+      } catch (err) {
+        // 401: the session could not be refreshed (the interceptor already
+        // cleared storage). 403: the account was disabled. Either way, signed
+        // out. Anything else — the API unreachable or failing — says nothing
+        // about the session, and signing out on it would make every backend
+        // restart cost each user a fresh sign-in; the next real 401 still
+        // signs out.
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined
+        if (!cancelled && (status === 401 || status === 403)) {
           clearSession()
           setUser(null)
         }
@@ -139,6 +175,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Keep every tab on the same session. The storage event fires in the other
+  // tabs of the origin, never in the one that wrote, so this only ever reacts
+  // to a sign-in, sign-out or token refresh made somewhere else.
+  useEffect(() => {
+    function onStorage(event: StorageEvent) {
+      // key is null when storage was cleared wholesale.
+      if (event.key !== null && event.key !== TOKEN_KEY && event.key !== USER_KEY) return
+      if (!getStoredToken()) {
+        // ProtectedRoute sends the tab to /login once user is null.
+        setUser(null)
+        return
+      }
+      const stored = readStoredUser()
+      if (!stored) return
+      // A refresh in another tab rewrites the same user; keeping the old
+      // object avoids re-rendering every consumer for no change.
+      setUser((prev) => (prev && JSON.stringify(prev) === JSON.stringify(stored) ? prev : stored))
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   const login = useCallback(
     async (username: string, password: string, captcha: CaptchaAnswer) => {
       // The token endpoint is OAuth2 password flow: form-encoded, not JSON.
@@ -151,7 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data } = await apiClient.post('/auth/token', form, {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       })
-      writeSession(data.access_token, data.user)
+      writeSession(data.access_token, data.user, data.refresh_token)
       setUser(data.user)
       router.push(landingPathFor(data.user))
     },
@@ -159,8 +217,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const loginWithToken = useCallback(
-    (token: string, userData: User) => {
-      writeSession(token, userData)
+    (token: string, userData: User, refreshToken?: string) => {
+      writeSession(token, userData, refreshToken)
       setUser(userData)
       router.push(landingPathFor(userData))
     },
@@ -170,19 +228,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshUser = useCallback(async () => {
     const { data } = await apiClient.get<User>('/auth/me')
     setUser(data)
-    if (typeof window !== 'undefined') {
-      writeSession(window.sessionStorage.getItem(TOKEN_KEY) ?? '', data)
-    }
+    writeSession(getStoredToken() ?? '', data)
   }, [])
 
   const logout = useCallback(() => {
+    // Read before clearing: the server revokes by the refresh token itself.
+    const refreshToken = getStoredRefreshToken()
     clearSession()
     setUser(null)
-    // Fire-and-forget: logout is client-side, so a network failure here must
-    // not keep the user signed in locally.
-    void apiClient.post('/auth/logout').catch(() => undefined)
+    // Fire-and-forget: a network failure here must not keep the user signed
+    // in locally. The refresh token then simply ages out server-side.
+    void apiClient.post('/auth/logout', { refresh_token: refreshToken }).catch(() => undefined)
     router.push('/login')
   }, [router])
+
+  const signedIn = user !== null
+  useEffect(() => {
+    if (!signedIn) return
+    let lastWrite = 0
+    const markActive = () => {
+      const now = Date.now()
+      if (now - lastWrite < ACTIVITY_WRITE_THROTTLE_MS) return
+      lastWrite = now
+      writeLastActivity(now)
+    }
+    // Signing in or reopening the app is itself activity.
+    markActive()
+    for (const name of ACTIVITY_EVENTS) {
+      // Capture, because scroll does not bubble out of inner scroll panes.
+      window.addEventListener(name, markActive, { capture: true, passive: true })
+    }
+    const timer = window.setInterval(() => {
+      if (Date.now() - readLastActivity() >= IDLE_TIMEOUT_MS) logout()
+    }, IDLE_CHECK_INTERVAL_MS)
+    return () => {
+      for (const name of ACTIVITY_EVENTS) {
+        window.removeEventListener(name, markActive, { capture: true })
+      }
+      window.clearInterval(timer)
+    }
+  }, [signedIn, logout])
 
   const value = useMemo<AuthContextType>(
     () => ({

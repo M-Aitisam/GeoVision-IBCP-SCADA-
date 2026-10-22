@@ -97,9 +97,12 @@ function AuthCallbackInner() {
     exchangeStarted.current = true
 
     apiClient
-      .post<{ access_token: string; user: User }>('/auth/google/exchange', { code })
+      .post<{ access_token: string; refresh_token: string; user: User }>(
+        '/auth/google/exchange',
+        { code }
+      )
       .then((response) => {
-        loginWithToken(response.data.access_token, response.data.user)
+        loginWithToken(response.data.access_token, response.data.user, response.data.refresh_token)
       })
       .catch(() => {
         // The exchange endpoint also refuses a code whose account was disabled

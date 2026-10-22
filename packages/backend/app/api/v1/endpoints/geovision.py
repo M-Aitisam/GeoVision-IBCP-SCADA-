@@ -397,8 +397,20 @@ async def get_regions(
 
     This is what the choropleth and the vegetation table both read, so the map
     and the table are guaranteed to agree.
+
+    Cached on the same terms as /overview: it is the slowest read on the page
+    (~2.3 s of DISTINCT ON plus a rainfall aggregate against the remote
+    database) and its inputs only change when the pipeline runs.
     """
-    matrix = await gv.region_metric_matrix(db, filters=filters, window=window)
+    key = (
+        f"{OBSERVATION_PREFIX}regions:{window.start}:{window.end}:"
+        f"{filters.cache_key()}"
+    )
+    matrix = await cache.get_or_set(
+        key,
+        lambda: gv.region_metric_matrix(db, filters=filters, window=window),
+        ttl=OVERVIEW_TTL,
+    )
     regions = sorted(matrix.values(), key=lambda r: (r["province"] or "", r["name"]))
     return {
         "status": "success",

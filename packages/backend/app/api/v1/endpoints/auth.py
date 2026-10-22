@@ -25,11 +25,13 @@ from app.core.security import (
     BCRYPT_MAX_BYTES,
     create_access_token,
     get_password_hash,
+    hash_refresh_token,
+    new_refresh_token,
     verify_password,
 )
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
-from app.db.models import ExchangeCode, LoginEvent, OAuthState, User
+from app.db.models import ExchangeCode, LoginEvent, OAuthState, RefreshToken, User
 from app.services.notifications.channels import send_email
 
 logger = logging.getLogger(__name__)
@@ -355,6 +357,48 @@ def _issue_token(user: User) -> str:
     )
 
 
+async def _issue_session(
+    db: AsyncSession, user: User, *, expires_at: Optional[datetime] = None
+) -> dict:
+    """Mint an access token plus a refresh token, and persist the latter.
+
+    `expires_at` is passed only by /refresh, so a rotated token inherits the
+    absolute cap of the sign-in it descends from. A fresh sign-in starts a new
+    cap, and is also when the account's dead rows are swept: rows are deleted
+    on rotation and logout, which leaves only abandoned sessions to clean up.
+    """
+    now = _utcnow()
+    if expires_at is None:
+        expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        idle_cutoff = now - timedelta(minutes=settings.REFRESH_TOKEN_IDLE_MINUTES)
+        await db.execute(
+            delete(RefreshToken).where(
+                RefreshToken.user_id == user.id,
+                or_(
+                    RefreshToken.expires_at <= now,
+                    RefreshToken.last_used_at <= idle_cutoff,
+                ),
+            )
+        )
+    refresh_token = new_refresh_token()
+    db.add(
+        RefreshToken(
+            token_hash=hash_refresh_token(refresh_token),
+            user_id=user.id,
+            created_at=now,
+            last_used_at=now,
+            expires_at=expires_at,
+        )
+    )
+    await db.commit()
+    return {
+        "access_token": _issue_token(user),
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "user": _public_user(user),
+    }
+
+
 def _welcome_email(user: User) -> tuple[str, str, str]:
     """Subject, plain-text and HTML body for the post-registration email.
 
@@ -487,9 +531,7 @@ async def register(
     return {
         "message": "User created successfully",
         "user_id": user.id,
-        "access_token": _issue_token(user),
-        "token_type": "bearer",
-        "user": _public_user(user),
+        **await _issue_session(db, user),
         # The real outcome, so the UI never claims an email it did not send.
         "welcome_email": delivery.status,
     }
@@ -540,11 +582,7 @@ async def login(
         raise HTTPException(status_code=403, detail="Account is disabled")
 
     await _record_login(db, user, request, method="password")
-    return {
-        "access_token": _issue_token(user),
-        "token_type": "bearer",
-        "user": _public_user(user),
-    }
+    return await _issue_session(db, user)
 
 
 def _invalid_credentials() -> HTTPException:
@@ -566,13 +604,65 @@ async def read_current_user(user: User = Depends(get_current_user)):
     return _public_user(user)
 
 
-@router.post("/logout")
-async def logout():
-    """Logout is client-side: the client discards the token.
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=1, max_length=256)
 
-    Kept as an endpoint so the frontend has a single place to hook future
-    server-side revocation (a token denylist) without changing its call sites.
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(default=None, max_length=256)
+
+
+def _session_expired() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Your session has expired. Please sign in again.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+@router.post("/refresh")
+async def refresh_session(payload: RefreshRequest, db: AsyncSession = Depends(get_db)):
+    """Trade a refresh token for a new access token and a new refresh token.
+
+    Single use: the presented row is deleted whatever the outcome, so a token
+    copied off a machine stops working the moment its owner refreshes, and a
+    refused one cannot be retried. The account is re-checked here because the
+    refresh token outlives the access token's own is_active check by days.
     """
+    row = await db.get(RefreshToken, hash_refresh_token(payload.refresh_token))
+    if row is None:
+        raise _session_expired()
+
+    now = _utcnow()
+    idle_cutoff = now - timedelta(minutes=settings.REFRESH_TOKEN_IDLE_MINUTES)
+    expires_at, user_id = row.expires_at, row.user_id
+    stale = expires_at <= now or row.last_used_at <= idle_cutoff
+    await db.delete(row)
+
+    user = None if stale else await db.get(User, user_id)
+    if user is None or not user.is_active or user.deleted_at is not None:
+        await db.commit()
+        raise _session_expired()
+
+    return await _issue_session(db, user, expires_at=expires_at)
+
+
+@router.post("/logout")
+async def logout(
+    payload: Optional[LogoutRequest] = None, db: AsyncSession = Depends(get_db)
+):
+    """Revoke the session's refresh token.
+
+    Needs no access token: holding the refresh token is the proof, and a
+    sign-out whose access token has already lapsed must still revoke. The
+    access token itself stays valid until it expires (at most
+    ACCESS_TOKEN_EXPIRE_MINUTES); the client has already discarded it.
+    """
+    if payload is not None and payload.refresh_token:
+        row = await db.get(RefreshToken, hash_refresh_token(payload.refresh_token))
+        if row is not None:
+            await db.delete(row)
+            await db.commit()
     return {"message": "Logged out successfully"}
 
 
@@ -1547,8 +1637,4 @@ async def google_exchange(
         raise HTTPException(status_code=400, detail="Account is unavailable")
 
     await _record_login(db, user, request, method="google")
-    return {
-        "access_token": _issue_token(user),
-        "token_type": "bearer",
-        "user": _public_user(user),
-    }
+    return await _issue_session(db, user)

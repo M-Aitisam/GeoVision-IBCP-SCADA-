@@ -2,6 +2,7 @@
 'use client'
 
 import { Database, LayoutGrid, Map as MapIcon, Siren } from 'lucide-react'
+import dynamic from 'next/dynamic'
 import { useEffect, useState } from 'react'
 
 import AppShell from '@/components/shell/AppShell'
@@ -16,16 +17,29 @@ import RegionDetailPanel from '@/components/geovision/RegionDetailPanel'
 import SatelliteWatch from '@/components/geovision/SatelliteWatch'
 import SituationCenter from '@/components/geovision/SituationCenter'
 import SystemStatusBar from '@/components/geovision/SystemStatusBar'
-import TrendPanel from '@/components/geovision/TrendPanel'
 import VegetationTable from '@/components/geovision/VegetationTable'
 import TehsilMap from './components/TehsilMap'
-import { EmptyState, ErrorState, errorMessage } from '@/components/geovision/primitives'
+import {
+  EmptyState,
+  ErrorState,
+  errorMessage,
+  LoadingState,
+} from '@/components/geovision/primitives'
 import {
   useHierarchy,
   useIngestionStatus,
   useOverview,
   useRefreshAll,
 } from '@/hooks/useGeovision'
+
+// TrendPanel is the only thing on this page that uses recharts, and it is
+// below the fold of one of the three views. A static import put recharts in
+// the page's initial chunk for every visitor; split out, the header, KPIs and
+// map become interactive first and the chart's chunk arrives after.
+const TrendPanel = dynamic(() => import('@/components/geovision/TrendPanel'), {
+  ssr: false,
+  loading: () => <LoadingState label="Loading trends" />,
+})
 
 /**
  * GeoVision AI — Satellite & Multi-Hazard Intelligence Command Center.
