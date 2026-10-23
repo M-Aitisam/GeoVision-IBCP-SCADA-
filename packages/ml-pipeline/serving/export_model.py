@@ -76,14 +76,38 @@ def model_card(metrics: dict, metadata: dict) -> dict:
         keys = ("accuracy", "f1_macro", "f1_weighted", "precision_macro", "recall_macro", "roc_auc_macro")
         return {k: m.get(k) for k in keys}
 
-    comparison_path = EXT / "comparison_extended.json"
-    comparison = json.loads(comparison_path.read_text()) if comparison_path.exists() else None
+    from training.compare_extended import NEW, persistence_row, row
+
+    # Rebuilt here rather than read from comparison_extended.json: that file
+    # holds every candidate model, and a candidate trained before the current
+    # label definition was scored against different labels. Only CatBoost
+    # (this export) and persistence are guaranteed to share these labels.
+    label, family = NEW["catboost"]
+    model_row = row("catboost", {**metrics, "label": label, "family": family})
+    prow = persistence_row(load_splits())
+    comparison = {"rows": [model_row], "persistence": prow}
+    drift_days = int(metadata["config"].get("lst_drift_window_days", 0))
+    beats = model_row["test_macro"] - prow["test_macro"]
     return {
         "model": "CatBoost",
         "task": f"drought class {metadata['config']['horizon_days']} days ahead per district "
                 "(0 Normal, 1 Watch, 2 Moderate, 3 Severe, 4 Extreme)",
         "label": "Module 9.2 Drought Score = 0.4 NDVI + 0.4 SPI-3 + 0.2 LST anomaly (backend scaling)"
                  if metadata.get("ndvi_component") != "vci" else "Drought Score with VCI",
+        "lst_drift_correction": {
+            "window_days": drift_days,
+            "applied": drift_days > 0,
+            "description": (
+                "MOD11A2 (Terra) day LST reads progressively colder from 2023 (country mean anomaly "
+                "-1.8 C in 2023 to -5.2 C in 2026) while night LST does not, which matches Terra's "
+                "drifting overpass time rather than the weather. The label's LST anomaly has the "
+                f"country-wide mean anomaly over the trailing {drift_days} days removed, using only "
+                "days up to the forecast date. That removes a sensor artefact shared by every "
+                "district; it also removes a genuinely hot or cold year across the whole country. "
+                "Mirrored in the backend drought job (calculation d2). See packages/ml-pipeline/"
+                "MODEL_IMPROVEMENT_REPORT.md."
+            ) if drift_days > 0 else "Not applied: the LST anomaly is uncorrected (calculation d1).",
+        },
         "training_period": {"train": f"2016 .. {metadata['config']['train_end']}",
                             "validation": f"to {metadata['config']['val_end']}", "test": "2024 .. 2026"},
         "kept_seed": metrics.get("seed"),
@@ -98,12 +122,21 @@ def model_card(metrics: dict, metadata: dict) -> dict:
             metrics["training"]["f1_macro"] - metrics["validation"]["f1_macro"],
         "seed_summary": metrics.get("seed_summary"),
         "comparison": comparison,
-        "notes": [
-            "Selected because it had the best validation weighted F1 among models whose train-validation "
-            "gap stays below 0.10 (see results/after_fix_extended/comparison_extended.md).",
-            "Persistence (today's class) still scores higher on the 2024-26 test years, which drift from "
-            "2016-23. Show predictions alongside the current hazard state, not instead of it.",
-        ],
+        "notes": [n for n in (
+            "Hyperparameters, seeds and the fitting of the decision rule (temperature and class "
+            "offsets, on validation 2023) are unchanged from the previous export; the 2024-26 test "
+            "years were scored once and used for nothing else.",
+            (f"Beats persistence (today's class) on the 2024-26 test years by {beats:.3f} macro F1."
+             if beats > 0 else
+             f"Persistence (today's class) scores {-beats:.3f} macro F1 higher on the 2024-26 test "
+             "years. Show predictions alongside the current hazard state, not instead of it."),
+            "Scores are against the drift-corrected labels, so they are not directly comparable with "
+            "the previous export (drought-catboost-v2-a1d2e403), which was scored against the "
+            "uncorrected ones." if drift_days > 0 else None,
+            "Only CatBoost is in the comparison: the other candidate models were trained on the "
+            "uncorrected label and must be retrained before they can be compared." if drift_days > 0
+            else None,
+        ) if n],
     }
 
 

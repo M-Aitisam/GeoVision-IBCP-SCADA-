@@ -107,6 +107,10 @@ class PipelineConfig:
     # for records too short to give SPI_MIN_YEARS inside training. Opt-in
     # (`--spi-fit-end`) and recorded in metadata.json.
     spi_fit_end: Optional[date] = None
+    # Trailing window (days) of the country-wide LST drift removed from the
+    # anomaly the drought label uses (features.lst_shared_drift). 0 = off,
+    # the behaviour before the MOD11A2 drift was found.
+    lst_drift_window_days: int = 365
 
     @property
     def fit_end(self) -> date:

@@ -207,6 +207,9 @@ def processed_config() -> PipelineConfig:
         spi_fit_end=as_date(cfg.get("spi_fit_end")),
         use_vci_for_ndvi=bool(cfg.get("use_vci_for_ndvi", False)),
         loyo_climatology=bool(cfg.get("loyo_climatology", True)),
+        # A model trained before the drift fix has no key, and was trained
+        # on the uncorrected anomaly, so it must be fed that one.
+        lst_drift_window_days=int(cfg.get("lst_drift_window_days", 0)),
     )
 
 

@@ -31,6 +31,16 @@ SPI_MIN_YEARS = 3
 SPI_MIN_NONZERO = 30
 _SPI_PROB_EPS = 1e-6
 
+# Trailing window of the shared LST drift removed from lst_clim_anomaly.
+# Mirrored in packages/backend/app/services/features/drought_job.py. Chosen
+# from the physics (an orbit drift lasts years, weather lasts weeks) before
+# any result was looked at, never tuned.
+LST_DRIFT_WINDOW_DAYS = 365
+# Fewer days than this and the mean is too noisy to call a drift; the row is
+# left uncorrected instead. Only the first weeks of the record are affected,
+# and those rows have no SPI-3 (90 days of rain) and so no label anyway.
+LST_DRIFT_MIN_DAYS = 90
+
 
 def _by_region(df: pd.DataFrame, column: str):
     return df.groupby("region_id", sort=False)[column]
@@ -129,24 +139,55 @@ def compute_spi(df: pd.DataFrame, window_days: int, fit_end: date) -> pd.Series:
     return pd.Series(spi, index=df.index, name="spi_3month")
 
 
-def add_lst_climatology_anomaly(df: pd.DataFrame, fit_end: date) -> pd.DataFrame:
-    """LST day minus that region's training-period mean for the same month.
+def lst_shared_drift(dates: pd.Series, anomaly: pd.Series, window_days: int) -> pd.Series:
+    """The slow part of the LST anomaly that every district shares, per row.
 
-    This is the anomaly the drought label uses (the backend computes it
-    against gv_metric_baselines the same way). It differs from `lst_anomaly`,
-    which is a 30-day trailing departure and is only a feature.
+    Day t's shared anomaly is the mean over all districts that day; the drift
+    is that series' trailing `window_days` mean. Both use only days up to t,
+    so the value is known on the forecast date.
+
+    Why it is removed: MOD11A2 day LST reads progressively colder from 2023
+    (country mean anomaly -1.8 C in 2023, -5.2 C in 2026) while night LST
+    from the same sensor does not, the pattern of Terra's drifting overpass
+    time. See MODEL_IMPROVEMENT_REPORT.md. A sensor artefact is shared by
+    every district and lasts years; a heat wave lasts weeks. A one-year
+    window removes the first and keeps the second. What it also removes is a
+    genuinely hot or cold year across the whole country, which is the price
+    of this correction and is stated wherever it is reported.
     """
+    daily = anomaly.groupby(dates).mean().sort_index()
+    daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq="D"))
+    drift = daily.rolling(window_days, min_periods=LST_DRIFT_MIN_DAYS).mean().fillna(0.0)
+    return pd.Series(drift.reindex(dates).to_numpy(), index=anomaly.index)
+
+
+def add_lst_climatology_anomaly(
+    df: pd.DataFrame, fit_end: date, drift_window_days: int | None = None
+) -> pd.DataFrame:
+    """LST day minus that region's training-period mean for the same month,
+    minus the shared drift (lst_shared_drift).
+
+    This is the anomaly the drought label uses; the backend's drought job
+    applies the same drift correction (drought_job.py). It differs from
+    `lst_anomaly`, which is a 30-day trailing departure and is only a feature.
+    `drift_window_days=0` disables the correction (the earlier behaviour).
+    """
+    window = LST_DRIFT_WINDOW_DAYS if drift_window_days is None else drift_window_days
     month = df["observation_date"].dt.month
     fit = df[df["observation_date"] <= pd.Timestamp(fit_end)]
     clim = fit.groupby(["region_id", fit["observation_date"].dt.month])["lst_day_c"].mean()
     clim.index = clim.index.set_names(["region_id", "month"])
     keys = pd.MultiIndex.from_arrays([df["region_id"], month], names=["region_id", "month"])
-    df["lst_clim_anomaly"] = df["lst_day_c"].to_numpy() - clim.reindex(keys).to_numpy()
+    raw = pd.Series(df["lst_day_c"].to_numpy() - clim.reindex(keys).to_numpy(), index=df.index)
+    if window > 0:
+        raw = raw - lst_shared_drift(df["observation_date"], raw, window)
+    df["lst_clim_anomaly"] = raw.to_numpy()
     return df
 
 
 def build_features(
-    daily: pd.DataFrame, *, spi_window_days: int, fit_end: date, spi_fit_end: date | None = None
+    daily: pd.DataFrame, *, spi_window_days: int, fit_end: date, spi_fit_end: date | None = None,
+    lst_drift_window_days: int = LST_DRIFT_WINDOW_DAYS,
 ) -> pd.DataFrame:
     df = daily.reset_index().sort_values(["region_id", "observation_date"], ignore_index=True)
     df = add_temporal(df)
@@ -157,5 +198,5 @@ def build_features(
     # training years alone are too short for its gamma fit (PipelineConfig.
     # spi_fit_end). Only the rainfall distribution is shared, never a label.
     df["spi_3month"] = compute_spi(df, spi_window_days, spi_fit_end or fit_end)
-    df = add_lst_climatology_anomaly(df, fit_end)
+    df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days)
     return df

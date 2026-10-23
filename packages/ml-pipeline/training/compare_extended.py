@@ -311,6 +311,16 @@ def recommend(rows, prow) -> list[str]:
     return L
 
 
+def persistence_row(splits) -> dict:
+    """Persistence in the same row shape, scored on these splits' labels."""
+    p = persistence_report(splits)
+    return {"key": "persistence", "label": "Persistence", "family": "reference",
+            "train_macro": p["training"]["f1_macro"], "train_weighted": p["training"]["f1_weighted"],
+            "val_macro": p["validation"]["f1_macro"], "val_weighted": p["validation"]["f1_weighted"],
+            "test_macro": p["test"]["f1_macro"], "test_weighted": p["test"]["f1_weighted"],
+            "gap_val_macro": 0.0}
+
+
 def main() -> None:
     import sys
 
@@ -319,13 +329,7 @@ def main() -> None:
     reports = load_all()
     if not any(k in reports for k in NEW):
         raise SystemExit("No extended models trained yet.")
-    splits = load_splits()
-    p = persistence_report(splits)
-    prow = {"key": "persistence", "label": "Persistence", "family": "reference",
-            "train_macro": p["training"]["f1_macro"], "train_weighted": p["training"]["f1_weighted"],
-            "val_macro": p["validation"]["f1_macro"], "val_weighted": p["validation"]["f1_weighted"],
-            "test_macro": p["test"]["f1_macro"], "test_weighted": p["test"]["f1_weighted"],
-            "gap_val_macro": 0.0}
+    prow = persistence_row(load_splits())
     rows = [row(k, r) for k, r in reports.items() if "training" in r]
     plot_comparison(rows, prow)
     plot_learning_curves(reports)

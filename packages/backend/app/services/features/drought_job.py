@@ -10,7 +10,8 @@ changes ingestion. For each district and one week-ending date:
   SPI     computed from the stored CHIRPS daily rainfall: the SPI window's
           total against the same calendar window in every prior year
   LST     latest usable MOD11A2 day composite within LST_MAX_AGE_DAYS, minus
-          that district's monthly climatology (gv_metric_baselines)
+          that district's monthly climatology (gv_metric_baselines), minus
+          the country-wide drift over the trailing LST_DRIFT_WINDOW_DAYS
 
 A district missing any of the three is SKIPPED with a recorded reason. No
 input is ever zero-filled, mean-filled or carried forward.
@@ -49,7 +50,8 @@ from app.services.features.drought_service import DroughtService
 logger = logging.getLogger("app.features.drought")
 
 # Bump when the maths changes, so old rows stay interpretable.
-CALCULATION_VERSION = "d1"
+# d2: the LST anomaly has the country-wide sensor drift removed (_lst_drift).
+CALCULATION_VERSION = "d2"
 
 REGION_TYPE = "district"
 
@@ -64,6 +66,22 @@ LST_SOURCE = ("mod11a2", "lst_day_c")
 # LST is an 8-day composite, so two periods.
 NDVI_MAX_AGE_DAYS = 32
 LST_MAX_AGE_DAYS = 16
+
+# MOD11A2 day LST reads progressively colder from 2023 while night LST does
+# not: the signature of Terra's drifting overpass time, not of the weather
+# (packages/ml-pipeline/MODEL_IMPROVEMENT_REPORT.md). Every district shares
+# it and it lasts years, so it is estimated as the mean anomaly over all
+# districts across the trailing year and subtracted. A heat wave lasts weeks
+# and survives the subtraction; a whole year that is genuinely hot across the
+# whole country does not, which is the cost of the correction.
+#
+# Mirrors packages/ml-pipeline/preprocess/features.py (LST_DRIFT_WINDOW_DAYS,
+# LST_DRIFT_MIN_DAYS), which applies it to the forecast model's label, so the
+# stored score and the model's target mean the same thing. The baselines
+# differ: here they are rebuilt from every stored year, there they are fixed
+# to the training years.
+LST_DRIFT_WINDOW_DAYS = 365
+LST_DRIFT_MIN_DAYS = 90
 
 # Hysteresis counts in weeks, and "consecutive" means exactly this apart.
 WEEK = timedelta(days=7)
@@ -216,6 +234,26 @@ async def _latest_per_region(
     return {r.region_id: (float(r.value), r.observation_date) for r in rows}
 
 
+async def _lst_composites(
+    db: AsyncSession, region_ids: Sequence[str], since: date, until: date
+) -> list[tuple[str, float, date]]:
+    """Every usable LST composite of these districts in [since, until]: one
+    query, ~46 composites per district per year."""
+    dataset, metric = LST_SOURCE
+    rows = (
+        await db.execute(
+            select(Observation.region_id, Observation.value, Observation.observation_date)
+            .where(
+                _usable(dataset, metric),
+                Observation.region_id.in_(region_ids),
+                Observation.observation_date >= since,
+                Observation.observation_date <= until,
+            )
+        )
+    ).all()
+    return [(r.region_id, float(r.value), r.observation_date) for r in rows]
+
+
 async def _lst_baselines(
     db: AsyncSession, region_ids: Sequence[str], months: set[int]
 ) -> dict[tuple[str, int], MetricBaseline]:
@@ -318,6 +356,29 @@ class _Skip:
     detail: str
 
 
+def lst_drift(
+    composites: Sequence[tuple[str, float, date]],
+    baselines: dict[tuple[str, int], MetricBaseline],
+) -> float:
+    """Mean anomaly over every district's LST composites in the drift window.
+
+    `composites` is (region_id, value, observation_date) for the trailing
+    LST_DRIFT_WINDOW_DAYS. Composites without a sufficient baseline are left
+    out rather than guessed. Returns 0.0, no correction, when the window
+    spans fewer than LST_DRIFT_MIN_DAYS: too short to call anything a drift.
+    """
+    anomalies, dates = [], []
+    for region_id, value, observed in composites:
+        baseline = baselines.get((region_id, observed.month))
+        if baseline is None or not baseline.is_sufficient or baseline.mean_value is None:
+            continue
+        anomalies.append(value - baseline.mean_value)
+        dates.append(observed)
+    if not anomalies or (max(dates) - min(dates)).days + 1 < LST_DRIFT_MIN_DAYS:
+        return 0.0
+    return sum(anomalies) / len(anomalies)
+
+
 def _score_region(
     region_id: str,
     score_date: date,
@@ -327,6 +388,7 @@ def _score_region(
     rain: dict[int, tuple[int, float]],
     window_days: int,
     previous: Optional[DroughtScore],
+    drift: float = 0.0,
 ) -> dict[str, Any] | _Skip:
     if ndvi is None:
         return _Skip(SKIP_NO_NDVI, f"no usable NDVI within {NDVI_MAX_AGE_DAYS} days")
@@ -337,7 +399,7 @@ def _score_region(
     baseline = baselines.get((region_id, lst_date.month))
     if baseline is None or not baseline.is_sufficient or baseline.mean_value is None:
         return _Skip(SKIP_NO_LST_BASELINE, f"no sufficient LST climatology for month {lst_date.month}")
-    lst_anomaly = lst_value - baseline.mean_value
+    lst_anomaly = lst_value - baseline.mean_value - drift
 
     days_now, total_now = rain.get(score_date.year, (0, 0.0))
     if days_now < window_days:
@@ -430,7 +492,15 @@ async def evaluate_regions(
     lst = await _latest_per_region(
         db, LST_SOURCE, regions, score_date - timedelta(days=LST_MAX_AGE_DAYS), score_date
     )
-    baselines = await _lst_baselines(db, regions, {d.month for _, d in lst.values()})
+    # Every month, not just the current composites': the drift window spans
+    # a year of composites.
+    baselines = await _lst_baselines(db, regions, set(range(1, 13)))
+    drift = lst_drift(
+        await _lst_composites(
+            db, regions, score_date - timedelta(days=LST_DRIFT_WINDOW_DAYS - 1), score_date
+        ),
+        baselines,
+    )
     rain, _ = await _rainfall_windows(db, regions, score_date, window_days)
     previous = await _previous_scores(db, regions, score_date)
 
@@ -446,6 +516,7 @@ async def evaluate_regions(
                 rain.get(region_id, {}),
                 window_days,
                 previous.get(region_id),
+                drift,
             )
         except (TypeError, ValueError) as exc:
             # One malformed input must not abort the other districts.

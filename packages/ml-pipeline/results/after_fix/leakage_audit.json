@@ -8,7 +8,7 @@
       "cutoff": "2024-06-30",
       "features_changed": {},
       "clip_bounds_unchanged": true,
-      "target_rows_changed_before_cutoff": 14,
+      "target_rows_changed_before_cutoff": 11,
       "note": "Targets of rows within 14 days before the cut-off are expected to change (the target is the future by design); features must not."
     },
     {

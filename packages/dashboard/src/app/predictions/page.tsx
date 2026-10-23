@@ -78,6 +78,12 @@ function ModelCardPanel() {
   const { active, live_accuracy } = models.data!
   const m = active.card.metrics
   const persistence = active.card.comparison?.persistence
+  const gap = active.card.overfitting_gap_train_minus_val_f1_macro
+  // Read from the card, never written into the page: whether the model beats
+  // persistence changed with the LST drift correction and can change again.
+  const servedMacro = m.test_served.f1_macro
+  const persistenceLead =
+    persistence && servedMacro != null ? persistence.test_macro - servedMacro : null
   return (
     <div className="space-y-3 text-caption">
       <p className="text-content-muted">{active.card.task}.</p>
@@ -116,9 +122,11 @@ function ModelCardPanel() {
         </tbody>
       </table>
       <p className="text-content-muted">
-        Overfitting gap (train − validation macro F1): {active.card.overfitting_gap_train_minus_val_f1_macro.toFixed(3)}, under the
-        0.10 limit. Persistence (&ldquo;same class as today&rdquo;) still scores higher on the 2024–26 test years, which behaved
-        unusually; read forecasts alongside the current hazard state.
+        Overfitting gap (train − validation macro F1): {gap.toFixed(3)}, {gap < 0.1 ? 'under' : 'over'} the 0.10 limit.
+        {persistenceLead !== null &&
+          (persistenceLead > 0
+            ? ` Persistence (“same class as today”) scores ${persistenceLead.toFixed(3)} macro F1 higher on the 2024–26 test years; read forecasts alongside the current hazard state.`
+            : ` On the 2024–26 test years it beats persistence (“same class as today”) by ${(-persistenceLead).toFixed(3)} macro F1.`)}
       </p>
       <p className="text-content-muted">
         Live accuracy:{' '}
