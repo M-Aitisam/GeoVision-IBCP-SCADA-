@@ -1,6 +1,11 @@
 # Drought model: why it loses to persistence, and what to fix
 
-Status: **Task 1 (diagnosis) complete.** Tasks 2–3 (fixes, final evaluation) are not started; nothing has been tuned or retrained yet.
+Status:
+* **Task 1 (diagnosis): complete.**
+* **Fix 1 (LST drift correction): applied and evaluated.** See the last section. The test F1-macro goes 0.453 → 0.455 on corrected labels, and the gap to persistence on the same labels narrows from −0.071 to −0.045. **The 0.60–0.65 target is not reached.**
+* Further fixes (Task 2 B–E) have not been run.
+
+Sections up to "Consequences for the fix plan" describe the model **before** the fix, `drought-catboost-v2-a1d2e403`.
 
 Every number below is reproducible with:
 
@@ -195,3 +200,94 @@ The original plan ranked class imbalance first. The evidence ranks things differ
 5. **Hyperparameter tuning**: last, and on validation only.
 
 Item 1 changes what "drought class" means in the product as well as in training, so it needs a decision from the team before Task 2 starts.
+
+## Fix 1: country-wide LST drift correction (applied)
+
+### What changed
+
+The LST anomaly the label uses now has the slow, country-wide part removed:
+
+```
+shared(t)          = mean over all districts of the LST anomaly on day t
+drift(t)           = mean of shared() over the 365 days up to and including t
+corrected anomaly  = district anomaly − drift(t)
+```
+
+* **Causal.** It uses only days up to the forecast date. The project's truncation audit still passes with the correction in place (`results/after_fix/leakage_audit.json`).
+* **Window chosen before any result was seen.** 365 days was picked on physical grounds: an orbit drift lasts years, a heat wave lasts weeks. It was not tuned. With under 90 days of history no correction is made; that affects only the first weeks of the record, which have no SPI-3 and so no label.
+* **What it removes, and the cost.** It removes an artefact every district shares. It also removes a genuinely hot or cold year across the whole country. A 3-week nationwide heat wave keeps about 95% of its anomaly (`tests/test_lst_drift.py`).
+* **Where it applies.**
+  * Training label and features: `preprocess/features.py` (`lst_shared_drift`, `PipelineConfig.lst_drift_window_days`, CLI `--lst-drift-window`, 0 = off).
+  * Served features: through the same code (`serving/live_features.py`). `batch_predict` reads the window from the trained model's metadata, so an older model is still fed the uncorrected feature.
+  * The product's weekly drought score: `backend/app/services/features/drought_job.py`, calculation version `d1` → **`d2`**.
+  * The formula in `drought_service.py` is unchanged; it takes the anomaly as an input. The backend's monthly LST baselines are rebuilt from all stored years rather than fixed to 2016–22, so the stored score and the training label share the formula and the drift correction but not the exact climatology. That difference predates this fix.
+* **Unchanged.** Horizon (14 days), features (47), CatBoost hyperparameters, seeds (42/43/44), selection of the kept seed on validation, and fitting of the decision rule on validation.
+
+### Effect on the labels (the fix's signature)
+
+| Split | Target labels changed | Mean LST anomaly before → after | Class mix after (N/W/M/S) |
+|---|---:|---|---|
+| Training 2016–22 | **3.7%** | −0.00 → −0.04 °C | 0.5 / 35.1 / 59.9 / 4.4% |
+| Validation 2023 | 11.5% | −1.81 → −0.72 °C | 0.5 / 32.1 / 64.0 / 3.5% |
+| Test 2024–26 | **21.1%** | −3.17 → −0.62 °C | 0.8 / 37.9 / 58.1 / 3.1% |
+
+Both criteria (training < 5%, test > 20%) are met, and `tests/test_lst_drift.py::test_fix_signature_on_the_real_export` checks them on every run. The test margin is narrow (21.1% vs 20%), and it was not widened by changing the window.
+
+The residual −0.6 °C in test is expected: a trailing one-year mean lags a drift that is still growing (by year, the residual is 0.0 °C in 2024, −0.96 °C in 2025 and −1.05 °C in 2026).
+
+### Result
+
+| | Training | Validation | Test |
+|---|---:|---:|---:|
+| CatBoost F1-macro, before (old labels) | 0.556 | 0.465 | 0.453 |
+| Persistence, before (old labels) | 0.436 | 0.400 | 0.524 |
+| **CatBoost F1-macro, after (corrected labels)** | **0.535** | **0.441** | **0.455** |
+| Persistence, after (corrected labels) | 0.424 | 0.382 | 0.500 |
+| Model − persistence, before → after | +0.120 → +0.111 | +0.065 → +0.059 | **−0.071 → −0.045** |
+
+* **Seed spread, test F1-macro:** 0.4554 / 0.4574 / 0.4554 (mean 0.4561, sd 0.0009). The kept seed, 42, was best on validation by 0.0001 over seed 44, effectively a tie.
+* **Overfitting gap** (train − validation): 0.094, under the 0.10 limit.
+* **Accuracy and calibration:** test accuracy 0.629 and ROC-AUC 0.842. Temperature 0.881. The validation-fitted class offsets failed their own held-out check this time and are not applied, so served equals argmax.
+* **Comparability.** Before and after are scored against **different labels**: the fix changed what is being predicted. The like-for-like comparison is each model against persistence on its own labels, the last row.
+
+Test confusion matrix after the fix (rows = true, columns = predicted):
+
+| | Normal | Watch | Moderate | Severe |
+|---|---:|---:|---:|---:|
+| **Normal** | 361 | 532 | 10 | 1 |
+| **Watch** | 1,711 | 27,009 | 13,026 | 849 |
+| **Moderate** | 335 | 15,182 | 41,054 | 8,681 |
+| **Severe** | 0 | 18 | 1,292 | 2,215 |
+
+Per class on test, after the fix:
+
+| Class | Model P / R / F1 | Persistence F1 | Contribution to the macro gap |
+|---|---|---:|---:|
+| Normal | 0.150 / 0.399 / 0.218 | 0.412 | −0.048 |
+| Watch | 0.632 / 0.634 / 0.633 | 0.581 | **+0.013** |
+| Moderate | 0.741 / 0.629 / 0.681 | 0.701 | −0.005 |
+| Severe | 0.189 / 0.628 / 0.290 | 0.308 | −0.004 |
+
+By test year (model / persistence):
+
+| Year | Before fix | After fix |
+|---|---|---|
+| 2024 | 0.398 / 0.396 | **0.397 / 0.371**: model ahead |
+| 2025 | 0.507 / 0.555 | 0.499 / 0.527: persistence ahead |
+| 2026 (Jan–Aug) | 0.339 / 0.440 | **0.370 / 0.364**: model ahead |
+
+On rows whose class changes within 14 days (35.9% of test), the model is right on **37.9%**; persistence is right on none of them.
+
+### Honest reading
+
+1. **The fix did what a label fix should do.** The test labels' class mix returns to the training mix, the cold-anomaly artefact falls from −3.2 to −0.6 °C, and the model now beats persistence in two of the three test years. The remaining loss is concentrated in 2025 and in one class.
+2. **It did not raise the absolute F1, and the 0.60–0.65 target is not met.** Removing the artefact made the test labels *harder to predict* as well as more correct. "No change" now misses the 14-day score by 8.7 points instead of 7.7. One plausible reading, not tested here, is that the clipped cold anomaly (pinned at the −5 °C bound in 2026) had been holding the LST term constant and the score artificially steady. On the score-noise ceiling (re-measured on corrected labels), F1 0.60 needs a forecast error of about 6.2 points, roughly 30% better than "no change", and the current model is not there.
+3. **Normal still drives most of the remaining gap** (−0.048 of −0.045). Normal is 0.8% of test rows. In test, Normal spells still last twice as long as in training (mean 10.9 vs 5.7 days), so persistence works for Normal in 2024–26 and did not in 2016–22. Whether that is residual drift (the trailing window lags) or genuine weather cannot be separated with this data.
+4. **Stated plainly for the examiner:** the drought class changes slowly enough that persistence is a strong baseline. After correcting a satellite artefact, CatBoost beats persistence on 2024 and 2026, on the Watch class, and on every row whose class changes, but not on aggregate 2024–26 macro F1 (0.455 vs 0.500).
+
+### Not done, and possible next steps (validation-only)
+
+* Raw LST inputs (`lst_day_c` and its lags and rolling means) still carry the drift. Only the anomaly the label uses was corrected, as specified. Correcting them too is a consistent, cheap next experiment.
+* The other candidate models (LightGBM, Random Forest, TabNet, CNN, …) were trained on the old labels. They have been removed from the deployed card's comparison until retrained.
+* The product's stored weekly drought scores are still calculation `d1` until the drought job is re-run over past weeks. Until then, the history page mixes `d1` and `d2` rows.
+* The residual-score formulation (Task 2B), feature additions (2C) and tuning (2D) were not run.
