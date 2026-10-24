@@ -55,7 +55,7 @@ export default function ModelOverviewPage() {
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       Split by date, not at random, so the model is always tested on days after the ones it learnt from.
-                      The 14 days before each cut are left out so no training target overlaps validation. Only 2024–2026
+                      The {r.data.horizon_days} days before each cut are left out so no training target overlaps validation. Only 2024–2026
                       observations are stored, so SPI was fitted on all three years (rainfall only, never labels).
                     </span>
                   </p>

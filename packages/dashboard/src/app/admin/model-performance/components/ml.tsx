@@ -5,7 +5,7 @@
 //
 // Three models are shown side by side, never conflated:
 //   * the DEPLOYED CatBoost (trained on 2016–2022 history), which serves the
-//     API's 14-day forecasts;
+//     API's forecasts;
 //   * the two CANDIDATES from the latest training run — XGBoost with the
 //     specification parameters (200 / 6 / 0.05) and CatBoost — trained on a
 //     chronological 75 / 10 / 15 split of the stored 2024–2026 observations.
@@ -187,7 +187,11 @@ export function ModelStatusCard({ o, views }: { o: MlOverview; views: ModelView[
     <Panel flush>
       <PanelHeader
         title="Model status"
-        subtitle={d.status === 'TRAINED' ? `Serving 14-day drought forecasts · ${d.model}` : 'Drought forecast model'}
+        subtitle={
+          d.status === 'TRAINED'
+            ? `Serving drought forecasts${d.horizon_days ? ` ${d.horizon_days} days ahead` : ''} · ${d.model}`
+            : 'Drought forecast model'
+        }
         actions={<StatusPill status={d.status} />}
       />
       <PanelBody>

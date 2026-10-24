@@ -201,7 +201,7 @@ describe('PasswordChangeGate', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it.each(['/dashboard/', '/geovision/', '/admin/users/', '/predictions/'])(
+  it.each(['/dashboard/', '/geovision/', '/admin/users/', '/forecast/'])(
     'leaves a non-gated account alone on %s',
     async (path) => {
       pathname = path

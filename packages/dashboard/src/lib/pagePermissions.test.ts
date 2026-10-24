@@ -20,7 +20,8 @@ describe('pageKeyForPath', () => {
     ['/geovision/alerts/', 'geovision.alerts'],
     ['/geovision/risk-index', 'geovision.risk_index'],
     ['/flood/', 'flood'],
-    ['/predictions/', 'predictions'],
+    ['/forecast/', 'predictions'],
+    ['/forecast', 'predictions'],
     ['/admin', 'admin.overview'],
     ['/admin/users/', 'admin.users'],
   ])('maps %s to %s', (path, key) => {

@@ -154,9 +154,9 @@ describe('forecast pages', () => {
   const sectionOf = (href: string) => NAV_SECTIONS.find((s) => s.items.some((i) => i.href === href))?.label
 
   it.each(['viewer', 'user', 'operator', 'admin', 'super_admin'])(
-    'shows the Forecast (/predictions) to %s',
+    'shows the Forecast (/forecast) to %s',
     (role) => {
-      expect(hrefs(role)).toContain('/predictions')
+      expect(hrefs(role)).toContain('/forecast')
     }
   )
 
@@ -172,7 +172,7 @@ describe('forecast pages', () => {
   })
 
   it('keeps them in separate sections', () => {
-    expect(sectionOf('/predictions')).toBe('Analysis')
+    expect(sectionOf('/forecast')).toBe('Analysis')
     expect(sectionOf('/admin/model-performance/predictions')).toBe('ML Intelligence')
   })
 })

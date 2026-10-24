@@ -1,6 +1,6 @@
 // packages/dashboard/src/hooks/useForecasts.ts
 //
-// React Query hooks for the 14-day drought forecast. Forecasts change once a
+// React Query hooks for the drought forecast. Forecasts change once a
 // day (batch job), so they are cached for 10 minutes and never polled.
 import { useQuery } from '@tanstack/react-query'
 

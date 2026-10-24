@@ -11,6 +11,7 @@
 import { useState } from 'react'
 
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
+import { horizonText } from '@/lib/forecast'
 import { modelViews, type ModelKey } from '@/lib/mlModels'
 import { MlPage, ModelPicker, NotTrained } from '../components/ml'
 
@@ -26,9 +27,7 @@ const FRIENDLY: Record<string, string> = {
   rain_carryover: 'Rain carried over from recent weeks',
   score_vs_clim: 'Drought score vs seasonal normal',
   score_clim_now: 'Seasonal normal drought score (today)',
-  score_clim_ahead: 'Seasonal normal drought score (in 2 weeks)',
   score_clim_change: 'Expected seasonal change in score',
-  rain_clim_next: 'Normal rainfall for the next 2 weeks',
   day_of_year: 'Day of year',
   season: 'Season',
   month: 'Month',
@@ -40,6 +39,13 @@ const FRIENDLY: Record<string, string> = {
   ndvi_anomaly: 'NDVI anomaly',
   lst_anomaly: 'Land-surface temperature anomaly',
   lst_clim_anomaly: 'LST vs climatology',
+}
+
+/** The inputs that look `horizon` ahead (ml-pipeline preprocess/horizon.py) say how far. */
+function friendlyName(feature: string, horizon: string | null): string {
+  if (feature === 'score_clim_ahead') return `Seasonal normal drought score (${horizon ? `in ${horizon}` : 'at the forecast date'})`
+  if (feature === 'rain_clim_next') return `Normal rainfall for the next ${horizon ?? 'forecast period'}`
+  return FRIENDLY[feature] ?? feature
 }
 
 export default function FeaturesPage() {
@@ -78,6 +84,8 @@ export default function FeaturesPage() {
             'True importance is unavailable for the deployed model: its exported file keeps no leaf weights. This is how often its trees split on each input — a structural measure, not influence.'
         }
         const shown = showAll ? rows : rows.slice(0, 15)
+        // A new candidate was trained at the report's horizon; the deployed model at its artifact's.
+        const horizon = horizonText(v.role === 'candidate' ? o.training_report?.data.horizon_days : o.deployed.horizon_days)
         const max = rows[0]?.share || 1
         return (
           <>
@@ -95,8 +103,8 @@ export default function FeaturesPage() {
                     <li key={r.feature} className="grid grid-cols-[2rem_minmax(10rem,18rem)_1fr_5rem] items-center gap-3 text-caption">
                       <span className="gv-numeric text-right text-content-subtle">{r.rank}</span>
                       <span className="min-w-0">
-                        <span className="block truncate text-content" title={FRIENDLY[r.feature] ?? r.feature}>
-                          {FRIENDLY[r.feature] ?? r.feature}
+                        <span className="block truncate text-content" title={friendlyName(r.feature, horizon)}>
+                          {friendlyName(r.feature, horizon)}
                         </span>
                         <span className="block truncate font-mono text-micro text-content-subtle">{r.feature}</span>
                       </span>

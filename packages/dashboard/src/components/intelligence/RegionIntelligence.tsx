@@ -21,6 +21,7 @@ import {
 import { useForecast } from '@/hooks/useForecasts'
 import { useAlertList, useDroughtDetail } from '@/hooks/useOperations'
 import { formatDay } from '@/lib/dateRange'
+import { horizonText } from '@/lib/forecast'
 import { ageLabel, links, type EvidenceInput } from '@/lib/intelligence'
 import { hazardLabel } from '@/lib/severity'
 import { assessmentStatusText, type Assessment } from '@/services/api/buildingDamageApi'
@@ -250,7 +251,10 @@ export default function RegionIntelligence({ regionId }: { regionId: string }) {
         )}
       </Section>
 
-      <Section title="14-day drought forecast (ML)" aside={forecast.data ? `model ${forecast.data.model}` : undefined}>
+      <Section
+        title={forecast.data ? `Drought forecast, ${horizonText(forecast.data.horizon_days)} ahead (ML)` : 'Drought forecast (ML)'}
+        aside={forecast.data ? `model ${forecast.data.model}` : undefined}
+      >
         {forecast.isLoading ? (
           <PanelLoading rows={2} />
         ) : forecastMissing ? (

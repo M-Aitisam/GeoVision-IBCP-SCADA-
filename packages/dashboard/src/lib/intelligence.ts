@@ -34,7 +34,7 @@ export const links = {
     `/geovision/reports/${query({ region: regionId, type: type ?? (regionId ? 'district' : null) })}`,
   alerts: (opts: { alert?: string | null; hazard?: string | null; severity?: string | null } = {}) =>
     `/geovision/alerts/${query(opts)}`,
-  forecast: (regionId?: string | null) => `/predictions/${query({ region: regionId })}`,
+  forecast: (regionId?: string | null) => `/forecast/${query({ region: regionId })}`,
 }
 
 /** The map layer that shows a hazard best, for "View on map" from that hazard. */

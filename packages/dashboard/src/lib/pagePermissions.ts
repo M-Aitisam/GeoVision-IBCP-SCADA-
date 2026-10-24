@@ -75,7 +75,8 @@ const ROUTE_KEYS: Record<string, string> = {
   '/geovision/reports': 'geovision.reports',
   '/flood': 'flood',
   '/soil': 'soil',
-  '/predictions': 'predictions',
+  // The key stays 'predictions': role_page_permissions rows are stored under it.
+  '/forecast': 'predictions',
   '/admin': 'admin.overview',
   '/admin/users': 'admin.users',
   '/admin/alerts': 'admin.alerts',

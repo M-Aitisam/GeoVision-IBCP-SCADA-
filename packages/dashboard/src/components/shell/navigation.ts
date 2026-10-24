@@ -163,7 +163,7 @@ export const ML_ITEMS: NavItem[] = [
     description: 'Measured metrics, confusion matrix, learning curve, validation',
   },
   {
-    // Not the same page as Analysis → Forecast (/predictions). That one is the
+    // Not the same page as Analysis → Forecast (/forecast). That one is the
     // forecast itself, for every signed-in user; this one is the model's audit
     // trail: stored forecasts per model version, scored against what happened.
     name: 'Predictions',
@@ -249,7 +249,7 @@ export const NAV_SECTIONS: NavSection[] = [
         // The end-user forecast, open to every signed-in role. The admin page
         // ML Intelligence → Predictions is a different route; see ML_ITEMS.
         name: 'Forecast',
-        href: '/predictions',
+        href: '/forecast',
         icon: TrendingUp,
         description: '7-day drought forecast by district (CatBoost model)',
       },
