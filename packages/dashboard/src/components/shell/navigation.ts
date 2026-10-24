@@ -163,11 +163,14 @@ export const ML_ITEMS: NavItem[] = [
     description: 'Measured metrics, confusion matrix, learning curve, validation',
   },
   {
+    // Not the same page as Analysis → Forecast (/predictions). That one is the
+    // forecast itself, for every signed-in user; this one is the model's audit
+    // trail: stored forecasts per model version, scored against what happened.
     name: 'Predictions',
     href: '/admin/model-performance/predictions',
     icon: Target,
     roles: ML_ROLES,
-    description: 'Stored 14-day forecasts with actual outcomes where observed',
+    description: 'Stored forecasts per model version, with actual outcomes where observed',
   },
   {
     name: 'Feature Analysis',
@@ -243,10 +246,12 @@ export const NAV_SECTIONS: NavSection[] = [
         description: 'Drought score, NDVI, SPI and LST over time',
       },
       {
+        // The end-user forecast, open to every signed-in role. The admin page
+        // ML Intelligence → Predictions is a different route; see ML_ITEMS.
         name: 'Forecast',
         href: '/predictions',
         icon: TrendingUp,
-        description: '14-day drought forecast by district (CatBoost model)',
+        description: '7-day drought forecast by district (CatBoost model)',
       },
     ],
   },

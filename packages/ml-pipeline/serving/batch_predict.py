@@ -6,8 +6,9 @@
     python -m serving.batch_predict --source csv --dry-run      # from combined_exports_v5 (offline)
 
 Steps:
-1. Load every usable observation (DB: gee_satellite_observations; or the
-   CSV export), filtered exactly as preprocess/load.py does.
+1. Load every usable observation, filtered exactly as preprocess/load.py
+   does: with --source db, 2024 onward from gee_satellite_observations and
+   earlier days from the CSV export; with --source csv, all from the export.
 2. Build features with the training pipeline's own stages (live_features.py)
    and take each district's latest day with a computed Drought Score.
 3. Predict with the exported model through the backend's pure-Python runtime
@@ -60,6 +61,25 @@ def load_from_db(engine) -> pd.DataFrame:
     for name in ("province", "district", "column"):
         obs[name] = obs[name].astype("category")
     return obs
+
+
+# The DB table holds only 2024 onward (serving/import_observations.py restored
+# that range to fit the free tier). SPI-3, the clip bounds and the climatologies
+# are fitted on the training years, so earlier days come from the CSV export.
+HISTORY_BEFORE = "2024-01-01"
+
+
+def load_db_with_csv_history(engine, csv_path: Path, before: str = HISTORY_BEFORE) -> pd.DataFrame:
+    cutoff = pd.Timestamp(before)
+    recent = load_from_db(engine)
+    recent = recent[recent["observation_date"] >= cutoff]
+    history, _ = load_observations(csv_path, log=lambda _m: None)
+    history = history[history["observation_date"] < cutoff]
+    print(f"  loaded {len(recent):,} rows from DB (>= {before}), {len(history):,} rows from CSV (< {before})")
+    obs = pd.concat([history, recent], ignore_index=True)
+    for name in ("province", "district", "column"):
+        obs[name] = obs[name].astype(str).astype("category")
+    return obs.sort_values(["region_id", "observation_date"], kind="stable").reset_index(drop=True)
 
 
 # --------------------------------------------------------------- predicting
@@ -217,7 +237,8 @@ def processed_config() -> PipelineConfig:
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", choices=("db", "csv"), default="db")
-    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="CSV export (with --source csv)")
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT,
+                        help=f"CSV export: all data with --source csv; days before {HISTORY_BEFORE} with --source db")
     parser.add_argument("--dry-run", action="store_true", help="Do not write to the database")
     parser.add_argument("--processed-config", action="store_true",
                         help="Build features with the split/fit dates of Data/processed/preprocess_metadata.json "
@@ -241,7 +262,7 @@ def main(argv=None) -> None:
 
     print(f"loading observations from {args.source} ...", flush=True)
     if args.source == "db":
-        observations = load_from_db(engine)
+        observations = load_db_with_csv_history(engine, args.input)
     else:
         observations, _ = load_observations(args.input, log=lambda _m: None)
     print(f"  {len(observations):,} usable observations, {observations['region_id'].nunique()} districts")
@@ -249,6 +270,18 @@ def main(argv=None) -> None:
     frame = build_feature_frame(observations, config)
     latest = latest_rows(frame)
     preds = predict_latest(latest, runtime)
+    if not preds:
+        # No district has a Drought Score. SPI-3 and the climatologies are fitted
+        # on rainfall/scores up to fit_end, so the observations must reach back
+        # into the training years (SPI needs SPI_MIN_YEARS of them).
+        dates = observations["observation_date"]
+        print("ERROR: no predictions: no district has a computed drought_score")
+        print(f"  observations: {dates.min()} .. {dates.max()}; fit_end {config.fit_end}")
+        print(f"  latest rows passed to model: {len(latest)}; expected features: {len(runtime.features)}")
+        for col in ("rainfall_mm", "spi_3month", "lst_anomaly", "drought_score"):
+            if col in frame:
+                print(f"  {col:<14} non-null {int(frame[col].notna().sum()):,} of {len(frame):,}")
+        raise SystemExit(1)
     newest = max(p["reference_date"] for p in preds)
     oldest = min(p["reference_date"] for p in preds)
     counts = pd.Series([p["predicted_class"] for p in preds]).value_counts().to_dict()

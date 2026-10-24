@@ -147,3 +147,32 @@ describe('ML Intelligence navigation', () => {
     expect(names('operator')).toContain('Evaluation')
   })
 })
+
+// Two different pages that both show forecasts: the end-user Forecast and the
+// admin model audit trail. Neither may be mistaken for, or hide, the other.
+describe('forecast pages', () => {
+  const sectionOf = (href: string) => NAV_SECTIONS.find((s) => s.items.some((i) => i.href === href))?.label
+
+  it.each(['viewer', 'user', 'operator', 'admin', 'super_admin'])(
+    'shows the Forecast (/predictions) to %s',
+    (role) => {
+      expect(hrefs(role)).toContain('/predictions')
+    }
+  )
+
+  it.each(['operator', 'admin', 'super_admin'])(
+    'shows the admin Predictions page to %s',
+    (role) => {
+      expect(hrefs(role)).toContain('/admin/model-performance/predictions')
+    }
+  )
+
+  it.each([null, 'viewer', 'user'])('hides the admin Predictions page from %p', (role) => {
+    expect(hrefs(role)).not.toContain('/admin/model-performance/predictions')
+  })
+
+  it('keeps them in separate sections', () => {
+    expect(sectionOf('/predictions')).toBe('Analysis')
+    expect(sectionOf('/admin/model-performance/predictions')).toBe('ML Intelligence')
+  })
+})
