@@ -83,9 +83,9 @@ class PipelineConfig:
     # Split boundaries (inclusive ends). Train 2016-2022, val 2023, test 2024+.
     train_end: date = date(2022, 12, 31)
     val_end: date = date(2023, 12, 31)
-    # Forecast lead time. 14 days = the "2 weeks ahead" the backend predictor
-    # reports as lead_time_weeks.
-    horizon_days: int = 14
+    # Forecast lead time. 7 days = 1 week ahead (was 14; the deployed artifact
+    # still records its own horizon_days, which serving reads).
+    horizon_days: int = 7
     clip_quantiles: tuple[float, float] = (0.01, 0.99)
     # SPI-3: 90-day accumulation.
     spi_window_days: int = 90
@@ -107,6 +107,10 @@ class PipelineConfig:
     # for records too short to give SPI_MIN_YEARS inside training. Opt-in
     # (`--spi-fit-end`) and recorded in metadata.json.
     spi_fit_end: Optional[date] = None
+    # Trailing window (days) of the country-wide LST drift removed from the
+    # anomaly the drought label uses (features.lst_shared_drift). 0 = off,
+    # the behaviour before the MOD11A2 drift was found.
+    lst_drift_window_days: int = 365
 
     @property
     def fit_end(self) -> date:
