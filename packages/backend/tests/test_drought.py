@@ -472,3 +472,70 @@ def test_list_items_expose_raw_inputs():
 
     fields = DroughtScoreListItem.model_fields
     assert {"ndvi_value", "spi_value", "lst_anomaly_c"} <= set(fields)
+
+
+# --- country-wide LST drift (calculation d2) -------------------------------
+
+
+def _baselines_for(regions, mean: float = 40.0) -> dict:
+    out = {}
+    for region in regions:
+        for month in range(1, 13):
+            b = _baseline(month, mean)
+            b.region_id = region
+            out[(region, month)] = b
+    return out
+
+
+def test_drift_is_the_mean_anomaly_across_districts_and_composites():
+    baselines = _baselines_for(["R1", "R2"])
+    composites = [
+        ("R1", 36.0, date(2025, 9, 1)),   # -4
+        ("R2", 38.0, date(2025, 12, 1)),  # -2
+        ("R1", 37.0, date(2026, 7, 20)),  # -3
+    ]
+    assert drought_job.lst_drift(composites, baselines) == pytest.approx(-3.0)
+
+
+def test_drift_skips_composites_without_a_sufficient_baseline():
+    baselines = _baselines_for(["R1"])
+    baselines[("R1", 12)].is_sufficient = False
+    composites = [
+        ("R1", 36.0, date(2025, 9, 1)),   # -4, counted
+        ("R1", 10.0, date(2025, 12, 1)),  # insufficient baseline, ignored
+        ("R2", 10.0, date(2026, 1, 1)),   # no baseline at all, ignored
+        ("R1", 36.0, date(2026, 7, 20)),  # -4, counted
+    ]
+    assert drought_job.lst_drift(composites, baselines) == pytest.approx(-4.0)
+
+
+def test_drift_is_zero_on_too_short_a_history():
+    baselines = _baselines_for(["R1"])
+    composites = [("R1", 30.0, date(2026, 7, 1)), ("R1", 30.0, date(2026, 7, 20))]
+    assert drought_job.lst_drift(composites, baselines) == 0.0
+    assert drought_job.lst_drift([], baselines) == 0.0
+
+
+def test_score_subtracts_the_drift_from_the_lst_anomaly():
+    """A district reading 2 C above its baseline while the whole country reads
+    3 C below its own is, after the sensor drift, 5 C above normal."""
+    plain = _score()
+    corrected = _score(drift=-3.0)
+    assert plain["lst_anomaly_c"] == pytest.approx(2.0)
+    assert corrected["lst_anomaly_c"] == pytest.approx(5.0)
+    # Hotter than normal means a lower (worse) LST component.
+    assert corrected["lst_scaled"] < plain["lst_scaled"]
+
+
+def test_drift_window_mirrors_the_training_pipeline():
+    """The stored score and the forecast model's label must remove the same
+    drift, or the model predicts a class the product would not show."""
+    from pathlib import Path
+
+    features_py = Path(__file__).resolve().parents[2] / "ml-pipeline" / "preprocess" / "features.py"
+    if not features_py.exists():
+        pytest.skip("ml-pipeline package not present")
+    text = features_py.read_text(encoding="utf-8")
+    assert f"LST_DRIFT_WINDOW_DAYS = {drought_job.LST_DRIFT_WINDOW_DAYS}" in text
+    assert f"LST_DRIFT_MIN_DAYS = {drought_job.LST_DRIFT_MIN_DAYS}" in text
+    assert drought_job.CALCULATION_VERSION == "d2"
