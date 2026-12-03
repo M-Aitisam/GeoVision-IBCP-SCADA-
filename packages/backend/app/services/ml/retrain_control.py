@@ -49,12 +49,11 @@ def dispatch_configured() -> bool:
     return bool(settings.GITHUB_REPOSITORY and settings.GITHUB_DISPATCH_TOKEN)
 
 
+# The same pipeline the workflow runs: trains the served CatBoost model's
+# successor and replaces it only if it is at least as good on a newer holdout.
 CLI_COMMAND = (
     "cd packages/ml-pipeline && "
-    "python scripts/extract_training_data.py && "
-    "python scripts/feature_engineering.py && "
-    "python scripts/train_xgboost.py && "
-    "python scripts/evaluate_model.py"
+    "python -m training.retrain --input <gee_satellite_observations.csv.gz> --promote --record-db"
 )
 
 
@@ -97,7 +96,11 @@ async def dispatch_retrain() -> RetrainDispatchResult:
         logger.info("dispatched ml-training workflow")
         return RetrainDispatchResult(
             accepted=True,
-            detail="Retraining workflow dispatched. Check GitHub Actions for progress.",
+            detail=(
+                "Retraining workflow dispatched. The candidate replaces the served model only "
+                "if it scores at least as well on the newest holdout; the run summary in GitHub "
+                "Actions states the decision."
+            ),
             workflow=settings.ML_TRAINING_WORKFLOW_FILE,
             repository=settings.GITHUB_REPOSITORY,
             cli_command=CLI_COMMAND,

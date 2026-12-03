@@ -6,6 +6,8 @@
                                           the target date has passed, what happened
     GET /ml/predict-all                   latest forecast for every district (map)
     GET /ml/models                        model card, metrics, comparison, live accuracy
+    GET /ml/freshness                     last ingestion/forecast/retrain runs, input age,
+                                          district counts, and what is wrong (if anything)
 
 How it fits together:
 * A daily batch job (packages/ml-pipeline/serving/batch_predict.py) builds each
@@ -212,8 +214,21 @@ async def models(db: AsyncSession = Depends(get_db), _user: User = Depends(get_c
             "features": runtime.features,
             "n_trees": len(runtime.trees),
             "exported_at": runtime.artifact.get("exported_at"),
-            "decision_rule": {"temperature": runtime.temperature, "class_bias": runtime.class_bias},
+            "decision_rule": runtime.artifact.get("decision_rule")
+            or {"temperature": runtime.temperature, "class_bias": runtime.class_bias},
             "card": card,
         },
         "live_accuracy": await fetch_live_accuracy(db, runtime.model_version),
     }
+
+
+@router.get("/freshness")
+async def freshness(db: AsyncSession = Depends(get_db), _user: User = Depends(get_current_user)):
+    """Is the forecast current? Last ingestion, forecast and retraining runs, from Supabase.
+
+    status is "ok" or "degraded" with the reasons in `problems`. Forecasts whose
+    inputs are older than forecast.max_input_age_days have forecast.current false.
+    """
+    from app.services.ml.freshness import pipeline_freshness
+
+    return await pipeline_freshness(db)

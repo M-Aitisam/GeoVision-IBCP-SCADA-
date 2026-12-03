@@ -177,7 +177,8 @@ def test_history_reports_hits(client):
 def test_models_card(client):
     body = client.get("/api/v1/ml/models").json()
     active = body["active"]
-    assert active["model"] == "catboost" and active["horizon_days"] == 14
+    served = forecast_model.get_forecast_model().artifact
+    assert active["model"] == "catboost" and active["horizon_days"] == served["horizon_days"] == 7
     assert active["card"]["metrics"]["test_served"]["f1_macro"] > 0.4
     assert body["live_accuracy"]["evaluated_forecasts"] == 2
 

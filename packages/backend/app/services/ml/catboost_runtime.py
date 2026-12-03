@@ -12,9 +12,14 @@ The artifact is written by packages/ml-pipeline/serving/export_model.py.
 That script also checks, on real rows, that this evaluator reproduces
 CatBoost's own probabilities.
 
-Post-processing is the decision rule reported in the model card: softmax,
-then temperature scaling and per-class offsets (both fitted on the 2023
-validation year, never on test).
+Post-processing is the decision rule reported in the model card. Default:
+softmax, then temperature scaling and per-class offsets (fitted on
+validation, never on test). An artifact may instead carry
+`decision_rule = {"kind": "persistence_blend", "weight": w}`: the model's
+probabilities are blended with today's observed class (the `drought_class`
+input feature), p = (1 - w) * model + w * onehot(today). The weight was
+chosen by rolling-origin validation (2021, 2022, 2023 folds), where it beat
+both the model alone and persistence alone; see the model card.
 """
 from __future__ import annotations
 
@@ -47,6 +52,13 @@ class CatBoostRuntime:
         self.bias: list[float] = [float(b) for b in artifact["bias"]]
         self.temperature: float = float(artifact.get("temperature", 1.0))
         self.class_bias: list[float] = [float(b) for b in artifact.get("class_bias", [0.0] * len(CLASS_NAMES))]
+        rule = artifact.get("decision_rule") or {}
+        if rule and rule.get("kind") != "persistence_blend":
+            raise ValueError(f"unsupported decision rule {rule.get('kind')!r}")
+        self.blend_weight: Optional[float] = float(rule["weight"]) if rule else None
+        self._today_index: Optional[int] = (
+            self.features.index(rule.get("feature", "drought_class")) if rule else None
+        )
         self.trees = [
             _Tree(tuple(t["f"]), tuple(float(b) for b in t["b"]), tuple(float(v) for v in t["v"]))
             for t in artifact["trees"]
@@ -79,7 +91,15 @@ class CatBoostRuntime:
 
     # -- served decision rule -------------------------------------------------
     def predict_proba(self, row: Sequence[Optional[float]]) -> list[float]:
-        """Calibrated probabilities over the five classes (temperature + class offsets)."""
+        """Served probabilities over the five classes (see the module docstring)."""
+        if self.blend_weight is not None:
+            p = self.predict_proba_raw(row)
+            today = row[self._today_index]
+            if today is None or today != today:
+                return p  # no observed class today: the model alone
+            w = self.blend_weight
+            k = int(round(today))
+            return [(1 - w) * pi + (w if c == k else 0.0) for c, pi in enumerate(p)]
         # Same arithmetic as training/evaluate.py (apply_temperature, then
         # apply_bias), including its 1e-12 floor, so served probabilities equal
         # the ones the reported test metrics were computed from.
