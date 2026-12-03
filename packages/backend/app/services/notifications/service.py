@@ -311,19 +311,23 @@ async def _existing_ledger(
     }
 
 
-def _should_attempt(row: Optional[AlertNotification]) -> bool:
+def _should_attempt(row: Optional[AlertNotification], channel_ready: bool = False) -> bool:
     """Whether this (alert, severity, channel, recipient) still needs sending.
 
-    No row: never attempted. A `sent` or `skipped` row: settled — `skipped` means
-    the channel was unconfigured, and re-deriving it every cycle would churn the
-    ledger without changing anything, so it is left for an operator to clear by
-    configuring the channel and letting the next escalation deliver. A `failed`
-    row is retried in place until the attempt ceiling.
+    No row: never attempted. `sent`: settled. `skipped` means the channel was
+    unconfigured at the time: while it still is, re-deriving the same skip
+    every cycle would only churn the ledger, but once the channel is
+    configured the row is delivered (alerts inside the notification window
+    only), so configuring SendGrid or FCM actually delivers the alerts people
+    subscribed to instead of waiting for the next escalation. A `failed` row
+    is retried in place until the attempt ceiling.
     """
     if row is None:
         return True
     if row.status == DELIVERY_FAILED:
         return row.attempts < settings.NOTIFICATION_MAX_ATTEMPTS
+    if row.status == DELIVERY_SKIPPED:
+        return channel_ready
     return False
 
 
@@ -340,6 +344,9 @@ def _record(
     """Write or update the ledger row for one attempt."""
     now = utcnow()
     if existing is not None:
+        if existing.status == DELIVERY_SKIPPED and result.status != DELIVERY_SKIPPED:
+            # The skip was never a delivery attempt; count this one as the first.
+            existing.attempts = 0
         existing.status = result.status
         existing.attempts += 1
         existing.error = result.error
@@ -438,7 +445,7 @@ async def dispatch_notifications(
             if recipient.email_enabled:
                 key = (alert.alert_id, alert.severity, CHANNEL_EMAIL, recipient.email)
                 row = ledger.get(key)
-                if _should_attempt(row):
+                if _should_attempt(row, email_ready):
                     considered += 1
                     if email_ready:
                         outcome = await channels.send_email(
@@ -474,7 +481,7 @@ async def dispatch_notifications(
                     continue
                 key = (alert.alert_id, alert.severity, CHANNEL_PUSH, token)
                 row = ledger.get(key)
-                if not _should_attempt(row):
+                if not _should_attempt(row, push_ready):
                     continue
                 considered += 1
                 if push_ready:

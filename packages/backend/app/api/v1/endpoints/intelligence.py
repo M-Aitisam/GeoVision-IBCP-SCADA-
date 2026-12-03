@@ -695,17 +695,30 @@ async def flood_extent(
                 f"within {flood_extent_service.LOW_LYING_RELATIVE_M:g} m of the lowest "
                 f"SRTM ground within {flood_extent_service.LOW_LYING_RADIUS_M:g} m"
             ),
+            "jrc_permanent_occurrence_pct": flood_extent_service.JRC_PERMANENT_OCCURRENCE_PCT,
+            "min_backscatter_drop_db": flood_extent_service.MIN_BACKSCATTER_DROP_DB,
+            "min_cluster_pixels": flood_extent_service.MIN_CLUSTER_PIXELS,
             "note": (
                 "Polygons are NEW inundation: Sentinel-1 water (VV below the "
                 "threshold on flat ground) during the event window that was dry in "
-                "the pre-flood reference. Permanent water is reported as an area, "
-                "not drawn. Low-lying ground is context, not flood evidence. Rows "
-                "with calculation_version fx1 predate change detection and show all "
+                "the pre-flood reference. From fx3 the pixel must also be outside "
+                "JRC permanent water and have darkened by the stated dB margin, and "
+                "specks below the minimum mapping unit are removed. Permanent water "
+                "is reported as an area, not drawn. Low-lying ground and cropland "
+                "are context, not flood evidence: on cropland in June-August, paddy "
+                "irrigation can look like flooding to radar. Rows with "
+                "calculation_version fx1 predate change detection and show all "
                 "standing water."
             ),
         },
         "disclaimer": DISCLAIMER,
     }
+
+
+def _summary_value(row: Any, key: str) -> Any:
+    """A figure from the summary stored with an extent's polygons (fx3+)."""
+    geometry = row.geometry if isinstance(row.geometry, dict) else {}
+    return (geometry.get("summary") or {}).get(key)
 
 
 def _extent_summary(row: Any, geography: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -727,6 +740,14 @@ def _extent_summary(row: Any, geography: dict[str, dict[str, Any]]) -> dict[str,
         "new_water_area_km2": row.new_water_area_km2,
         "low_lying_area_km2": row.low_lying_area_km2,
         "inundation_low_lying_km2": row.inundation_low_lying_km2,
+        # fx3+: share of the new water on cropland, kept with the polygons.
+        # Paddy irrigation looks like flood to SAR; this is the caveat.
+        "inundation_cropland_km2": _summary_value(row, "inundation_cropland_km2"),
+        # fx4+: new water that recurs in the same season (paddy-like), and the
+        # part whose recurrence could not be judged.
+        "inundation_seasonal_km2": _summary_value(row, "inundation_seasonal_km2"),
+        "inundation_seasonal_cropland_km2": _summary_value(row, "inundation_seasonal_cropland_km2"),
+        "inundation_recurrence_unknown_km2": _summary_value(row, "inundation_recurrence_unknown_km2"),
         "polygon_count": row.polygon_count,
         "calculation_version": row.calculation_version,
     }

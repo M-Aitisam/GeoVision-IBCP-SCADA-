@@ -175,10 +175,11 @@ def test_new_inundation_is_during_water_and_not_pre_flood_water(monkeypatch):
     event = collection.min.return_value.focal_median.return_value
     reference.lt.assert_called_with(-15.0)
     event.lt.assert_called_with(-15.0)
-    # inundation = during_water AND NOT pre_water
+    # fx3: inundation = during_water AND NOT (pre_water OR JRC permanent water)
     pre_water = reference.lt.return_value.And.return_value
     during_water = event.lt.return_value.And.return_value
-    during_water.And.assert_any_call(pre_water.Not.return_value)
+    permanent = pre_water.Or.return_value
+    during_water.And.assert_any_call(permanent.Not.return_value)
 
     e = extents["40308"]
     assert e.status == fx.STATUS_OK
@@ -325,3 +326,202 @@ def test_explicit_unknown_district_is_a_404_not_an_earth_engine_call(client):
     response = http.post("/api/v1/intelligence/flood/extent?region_id=nowhere")
     assert response.status_code == 404
     assert "nowhere" in response.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# fx3: permanent water, backscatter drop, minimum mapping unit
+# ---------------------------------------------------------------------------
+
+
+def test_fx3_requires_a_real_backscatter_drop_and_excludes_jrc_permanent_water(monkeypatch):
+    change = {"features": [{"properties": {
+        "region_id": "40308", "areas": {"inundation": 0.0}, "water": {"features": []}, "polygon_count": 0,
+    }}]}
+    _, client = _run(monkeypatch, [_counts(**{"40308": (4, 2)}), change], ["40308"])
+    ee = client.ee
+
+    # JRC Global Surface Water occurrence, unmasked, at the permanent cut.
+    ee.Image.assert_any_call("JRC/GSW1_4/GlobalSurfaceWater")
+    jrc = ee.Image.return_value.select.return_value.unmask.return_value
+    jrc.gte.assert_called_with(fx.JRC_PERMANENT_OCCURRENCE_PCT)
+
+    collection = ee.ImageCollection.return_value.filterDate.return_value \
+        .filterBounds.return_value.filter.return_value.filter.return_value.select.return_value
+    reference = collection.median.return_value.focal_median.return_value
+    event = collection.min.return_value.focal_median.return_value
+    # Permanent = pre-flood water OR JRC permanent water.
+    reference.lt.return_value.And.return_value.Or.assert_called_with(jrc.gte.return_value)
+    # The event must be darker than the reference by the documented margin.
+    event.subtract.assert_called_with(reference)
+    event.subtract.return_value.lte.assert_called_with(-fx.MIN_BACKSCATTER_DROP_DB)
+
+
+def test_fx4_is_the_stored_calculation_version():
+    assert fx.EXTENT_VERSION == "fx4"
+    assert fx.MIN_BACKSCATTER_DROP_DB > 0 and fx.MIN_CLUSTER_PIXELS >= 2
+
+
+# ---------------------------------------------------------------------------
+# fx4: same-season recurrence separates paddy-like water from unusual water
+# ---------------------------------------------------------------------------
+
+
+def test_recurrence_windows_shift_the_event_window_back_by_whole_years():
+    windows = fx.plan_windows(date(2026, 8, 30), during_days=12)
+    past = fx.recurrence_windows(windows, years=3)
+    assert past == [
+        (date(2025, 8, 18), date(2025, 8, 30)),
+        (date(2024, 8, 18), date(2024, 8, 30)),
+        (date(2023, 8, 18), date(2023, 8, 30)),
+    ]
+    assert [(b - a) for a, b in past] == [windows.during_end - windows.during_start] * 3
+
+
+def test_recurrence_windows_stop_before_the_sentinel1_record_and_handle_leap_days():
+    windows = fx.ChangeWindows(during_start=date(2020, 2, 20), during_end=date(2020, 2, 29),
+                               pre_start=date(2020, 1, 1), pre_end=date(2020, 2, 19))
+    past = fx.recurrence_windows(windows, years=6)
+    assert past[0] == (date(2019, 2, 20), date(2019, 2, 28))      # 29 Feb -> 28 Feb
+    assert all(a >= fx.RECURRENCE_EARLIEST for a, _ in past)
+    assert len(past) == 5                                         # 2019..2015; 2014 left out
+
+
+def test_seasonal_split_is_reported_and_never_subtracted(monkeypatch):
+    square = {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": _SQUARE},
+              "properties": {"seasonal_share": 0.8}}
+    change = {"features": [{"properties": {
+        "region_id": "40308",
+        "areas": {"water": 150.0, "permanent": 60.0, "inundation": 100.0, "inundation_crop": 90.0,
+                  "inundation_seasonal": 70.0, "inundation_seasonal_crop": 65.0,
+                  "inundation_recurrence_unknown": 5.0},
+        "water": [square],
+        "polygon_count": 1,
+    }}]}
+    extents, client = _run(monkeypatch, [_counts(**{"40308": (5, 3)}), change], ["40308"])
+    e = extents["40308"]
+    assert e.inundation_area_km2 == 100.0                         # detection unchanged
+    assert (e.inundation_seasonal_km2, e.inundation_seasonal_cropland_km2,
+            e.inundation_recurrence_unknown_km2) == (70.0, 65.0, 5.0)
+    assert e.recurrence_years == fx.RECURRENCE_YEARS
+    summary = e.geometry["summary"]
+    assert summary["inundation_seasonal_km2"] == 70.0
+    assert len(summary["method"]["recurrence_windows"]) == fx.RECURRENCE_YEARS
+    assert e.geometry["features"][0]["properties"]["seasonal_share"] == 0.8
+
+
+def test_hazard_caveat_uses_recurrence_evidence_when_present():
+    from app.intelligence.event_service import cropland_caveat
+
+    def extent(**summary):
+        return SimpleNamespace(inundation_area_km2=100.0, geometry={"summary": summary})
+
+    text = cropland_caveat(extent(inundation_cropland_km2=90.0, inundation_seasonal_km2=70.0,
+                                  inundation_seasonal_cropland_km2=65.0))
+    assert "70% of the new water also appeared in the same season" in text and "65% on cropland" in text
+    # Mostly unusual water: no paddy caveat, even though it is on cropland.
+    assert cropland_caveat(extent(inundation_cropland_km2=90.0, inundation_seasonal_km2=10.0)) is None
+    # fx3 rows (no recurrence) keep the land-cover caveat.
+    assert "lies on cropland" in cropland_caveat(extent(inundation_cropland_km2=90.0))
+
+
+# ---------------------------------------------------------------------------
+# Rainfall screening: only chooses where to look; SAR decides
+# ---------------------------------------------------------------------------
+
+
+def test_rain_screen_keeps_wet_districts_wettest_first_and_bounded():
+    totals = {"a": 80.0, "b": 200.0, "c": 74.9, "d": None, "e": 120.0, "f": 120.0}
+    assert fx.select_rain_candidates(totals, min_mm=75.0, limit=10) == ["b", "e", "f", "a"]
+    assert fx.select_rain_candidates(totals, min_mm=75.0, limit=2) == ["b", "e"]
+    assert fx.select_rain_candidates({}, min_mm=75.0) == []
+
+
+class _NoScores:
+    """AsyncSession stand-in: no flood scores, no events."""
+
+    async def scalar(self, _stmt=None):
+        return None
+
+    async def execute(self, _stmt):
+        return self
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return []
+
+
+def test_without_flood_scores_rainfall_screening_selects_districts(monkeypatch):
+    calls = {}
+
+    async def fake_totals(db, end, **kw):
+        return ({"40308": 140.0, "40407": 20.0}, date(2026, 8, 29),
+                {"40308": date(2026, 8, 12), "40407": date(2026, 8, 20)})
+
+    async def fake_store(db, *, regions, window_start, window_end, **kw):
+        calls["regions"] = list(regions)
+        calls["onset"] = kw.get("onset")
+        return fx.ExtentResult(regions_requested=len(calls["regions"]), regions_vectorised=1)
+
+    monkeypatch.setattr(fx, "rainfall_totals", fake_totals)
+    monkeypatch.setattr(fx, "vectorise_and_store", fake_store)
+    out = asyncio.run(fx.detect_for_date(_NoScores(), reference_date=date(2026, 8, 30)))
+
+    # Only the wet district is examined, with no severity attached: rain is a
+    # screen, not a detection.
+    assert calls["regions"] == [("40308", None, None)]
+    assert out["selection"]["method"] == "rainfall_screen"
+    assert out["selection"]["rain_mm"] == {"40308": 140.0}
+    # The pre-flood reference is anchored before the rain began, so standing
+    # flood water cannot become part of the "normal" reference.
+    assert calls["onset"] == date(2026, 8, 12)
+
+
+def test_missing_rainfall_data_is_reported_not_treated_as_no_rain(monkeypatch):
+    async def no_data(db, end, **kw):
+        return {}, None, {}
+
+    async def must_not_run(*a, **k):
+        raise AssertionError("no district should be sent to Earth Engine")
+
+    monkeypatch.setattr(fx, "rainfall_totals", no_data)
+    monkeypatch.setattr(fx, "vectorise_and_store", must_not_run)
+    out = asyncio.run(fx.detect_for_date(_NoScores(), reference_date=date(2026, 12, 1)))
+    assert out["regions_requested"] == 0
+    assert "rainfall data unavailable" in out["detail"]
+
+
+def test_wettest_spell_finds_the_heaviest_window_and_its_start():
+    d = date(2026, 8, 1)
+    daily = {"r": {d + timedelta(days=i): mm for i, mm in enumerate([0, 5, 60, 40, 0, 0, 0, 0, 0, 0, 0, 30])}}
+    total, start = fx.wettest_spells(daily, window_days=3)["r"]
+    assert (total, start) == (105.0, d + timedelta(days=1))
+    # Missing days are absent observations, not zero: a lone day still counts.
+    assert fx.wettest_spells({"x": {d: 12.0}}, window_days=10)["x"] == (12.0, d)
+
+
+def test_polygons_returned_as_a_list_are_kept(monkeypatch):
+    """Earth Engine returns the polygons as an ee.List (a FeatureCollection held
+    as a property serialises without its features)."""
+    square = {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": _SQUARE}, "properties": {}}
+    change = {"features": [{"properties": {
+        "region_id": "9", "areas": {"inundation": 12.0}, "water": [square, square], "polygon_count": 2,
+    }}]}
+    extents, _ = _run(monkeypatch, [_counts(**{"9": (3, 2)}), change], ["9"])
+    assert extents["9"].geometry["features"] == [square, square]
+    assert extents["9"].polygon_count == 2
+
+
+def test_cropland_dominated_extent_carries_the_paddy_caveat_without_changing_score():
+    paddy = SimpleNamespace(inundation_area_km2=100.0,
+                            geometry={"type": "FeatureCollection", "features": [],
+                                      "summary": {"inundation_cropland_km2": 95.0}})
+    town = SimpleNamespace(inundation_area_km2=100.0,
+                           geometry={"type": "FeatureCollection", "features": [],
+                                     "summary": {"inundation_cropland_km2": 10.0}})
+    assert "95%" in event_service.cropland_caveat(paddy)
+    assert "paddy" in event_service.cropland_caveat(paddy)
+    assert event_service.cropland_caveat(town) is None
+    # fx2 rows have no summary: no caveat, no error.
+    assert event_service.cropland_caveat(SimpleNamespace(inundation_area_km2=5.0, geometry=None)) is None
