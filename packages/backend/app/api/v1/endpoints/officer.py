@@ -545,7 +545,10 @@ async def list_officers(db: AsyncSession = Depends(get_db), _admin: User = Depen
 
 
 class AssignmentRequest(BaseModel):
-    region_ids: list[str] = Field(default_factory=list, max_length=20)
+    # At least one: an officer account always has a district, the same rule
+    # account creation (POST /auth/users) enforces. To take an account off
+    # district duty, change its role instead, which clears its assignments.
+    region_ids: list[str] = Field(min_length=1, max_length=20)
 
 
 @router.put("/admin/assignments/{user_id}")
