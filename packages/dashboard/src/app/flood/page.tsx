@@ -46,9 +46,10 @@ function SatelliteFloodPanel() {
           title="No flood extent has been computed"
           description={
             <>
-              Change detection runs for districts the flood engine flags, or on request for named
-              districts (operators: GEE daily ingestion workflow, mode <code>flood-extent</code>). Nothing
-              is shown until it has run, rather than sample polygons.
+              Change detection runs nightly for districts the flood engine flags or, until it has a
+              Sentinel-1 baseline, districts with heavy recent CHIRPS rainfall; operators can also name
+              districts (GEE daily ingestion workflow, mode <code>flood-extent</code>). Nothing is shown
+              until it has run, rather than sample polygons.
             </>
           }
         />
@@ -62,6 +63,20 @@ function SatelliteFloodPanel() {
                 <th scope="col" className="px-4 py-2 text-right font-semibold">New inundation km²</th>
                 <th scope="col" className="px-4 py-2 text-right font-semibold">Permanent water km²</th>
                 <th scope="col" className="px-4 py-2 text-right font-semibold">On low-lying ground</th>
+                <th
+                  scope="col"
+                  className="px-4 py-2 text-right font-semibold"
+                  title="Share of new water on ESA WorldCover cropland. In June–August, paddy irrigation can look like flooding to radar."
+                >
+                  On cropland
+                </th>
+                <th
+                  scope="col"
+                  className="px-4 py-2 text-right font-semibold"
+                  title="Share of new water that Sentinel-1 also saw in the same weeks of most of the previous five years, as seasonal paddy or irrigation does. Reported beside the flood, never subtracted from it."
+                >
+                  Recurs each season
+                </th>
                 <th scope="col" className="px-4 py-2 font-semibold">Severity</th>
               </tr>
             </thead>
@@ -70,6 +85,14 @@ function SatelliteFloodPanel() {
                 const share =
                   r.inundation_area_km2 && r.inundation_low_lying_km2 != null
                     ? `${Math.round((r.inundation_low_lying_km2 / r.inundation_area_km2) * 100)}%`
+                    : '–'
+                const cropShare =
+                  r.inundation_area_km2 && r.inundation_cropland_km2 != null
+                    ? `${Math.round((r.inundation_cropland_km2 / r.inundation_area_km2) * 100)}%`
+                    : '–'
+                const seasonalShare =
+                  r.inundation_area_km2 && r.inundation_seasonal_km2 != null
+                    ? `${Math.round((r.inundation_seasonal_km2 / r.inundation_area_km2) * 100)}%`
                     : '–'
                 const unassessable = r.status && r.status !== 'ok'
                 return (
@@ -80,7 +103,7 @@ function SatelliteFloodPanel() {
                     </td>
                     <td className="px-4 py-2 text-content-muted">{formatDay(r.observation_date)}</td>
                     {unassessable ? (
-                      <td colSpan={3} className="px-4 py-2 text-content-subtle">
+                      <td colSpan={5} className="px-4 py-2 text-content-subtle">
                         Not assessable: {STATUS_TEXT[r.status as string] ?? r.status}
                       </td>
                     ) : (
@@ -88,6 +111,8 @@ function SatelliteFloodPanel() {
                         <td className="gv-numeric px-4 py-2 text-right text-content">{area(r.inundation_area_km2)}</td>
                         <td className="gv-numeric px-4 py-2 text-right text-content-muted">{area(r.permanent_water_area_km2)}</td>
                         <td className="gv-numeric px-4 py-2 text-right text-content-muted">{share}</td>
+                        <td className="gv-numeric px-4 py-2 text-right text-content-muted">{cropShare}</td>
+                        <td className="gv-numeric px-4 py-2 text-right text-content-muted">{seasonalShare}</td>
                       </>
                     )}
                     <td className="px-4 py-2">
@@ -99,7 +124,9 @@ function SatelliteFloodPanel() {
             </tbody>
           </table>
           <p className="border-t border-line-subtle px-4 py-2 text-micro text-content-subtle">
-            Low-lying ground (SRTM) is context, not flood evidence.{' '}
+            Low-lying ground (SRTM) is context, not flood evidence. &ldquo;Recurs each season&rdquo; is
+            water also seen in the same weeks of earlier years (likely paddy or irrigation); it is shown,
+            not subtracted.{' '}
             <Link href="/geovision#map" className="font-medium text-brand hover:underline">
               View extents on the district map
             </Link>{' '}
