@@ -223,6 +223,17 @@ class IngestionPipeline:
         result.roi_source = roi.source
         result.roi_regions = len(roi)
 
+        # Close out runs a killed process left "running" (e.g. a cancelled
+        # GitHub job), so the run history and monitoring show what happened.
+        # Lock leases already stop such rows from blocking work; this only
+        # keeps the record honest. A failure here must not stop ingestion.
+        reap = getattr(self.store, "reap_abandoned_runs", None)
+        if reap is not None and not dry_run:
+            try:
+                await reap()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("could not reap abandoned runs: %s", type(exc).__name__)
+
         await self.store.start_run(run_id, mode, dry_run)
         logger.info(
             "run=%s mode=%s dry_run=%s regions=%d", run_id, mode, dry_run, len(roi)

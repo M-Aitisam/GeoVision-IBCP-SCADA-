@@ -12,11 +12,11 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.config import settings as core_settings
@@ -37,7 +37,11 @@ class IngestionSettings(BaseSettings):
     # --- Temporal window --------------------------------------------------
     GEE_HISTORICAL_START: date = date(2016, 1, 1)
     # A *requested* cutoff, not an assertion that any dataset reaches it.
-    GEE_TARGET_END: date = date(2026, 8, 19)
+    # Defaults to today (UTC) so a daily run always asks for the newest data.
+    # It used to be pinned to 2026-08-19, which made every daily run that did
+    # not override it (CLI, dashboard "run now") request nothing newer, and
+    # report success while the data stopped. Set it only to cap a backfill.
+    GEE_TARGET_END: date = Field(default_factory=lambda: datetime.now(timezone.utc).date())
     # Overlap re-queried on each daily run so late-published scenes are picked
     # up. Safe because writes are idempotent upserts.
     GEE_LOOKBACK_DAYS: int = 7

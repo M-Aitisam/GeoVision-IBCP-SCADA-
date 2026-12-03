@@ -30,6 +30,34 @@ Classification (project scope, configurable in BuildingDamageParameters):
     25 % ≤ change ≤ 50 %     PARTIAL
     change < 25 %            SAFE
 
+Two safeguards (bd2), both found on a real run
+----------------------------------------------
+The first real assessment (a 4.4 km² paddy-area inundation, 304 footprints)
+labelled 70% of buildings damaged. 61 of its 68 "destroyed" buildings had got
+BRIGHTER by about 2 dB, on footprints of about 7 pixels. Neither is evidence
+of destruction:
+
+* **Speckle.** A few-pixel footprint's mean σ⁰ varies by tens of percent
+  between composites with nothing changing. The run therefore also measures
+  CONTROL buildings in a ring just outside the flood area (same scenes,
+  same dates, not flooded). The 95th percentile of their change is the noise
+  floor. A flooded building whose change does not exceed it is SAFE
+  ("within the change unflooded buildings show") only when that floor is
+  below the PARTIAL cut; otherwise the sensor cannot tell a damaged building
+  from an intact one, and the verdict is INSUFFICIENT_DATA
+  (`change_below_detection_limit`). On the first real run the floor was
+  130%, so no building there can honestly be classified from Sentinel-1.
+  Too few controls → no floor, which is recorded on the assessment.
+* **Double bounce.** Water beside a standing wall forms a corner reflector
+  and RAISES backscatter, and that is the most common change next to new
+  flood water. A rise of at least the PARTIAL cut is therefore
+  INSUFFICIENT_DATA (reason `brightened_flood_double_bounce`), never
+  DESTROYED: a building cannot be reported destroyed merely for standing in
+  or next to a flood.
+
+The project's class cuts are unchanged; they now apply to darkening that
+exceeds the control noise.
+
 What is NOT classified, and why
 -------------------------------
 A building is INSUFFICIENT_DATA — never SAFE — when:
@@ -63,7 +91,7 @@ from typing import Any, Iterable, Optional
 
 from app.intelligence.flood import _registry_threshold
 
-BUILDING_DAMAGE_VERSION = "bd1"
+BUILDING_DAMAGE_VERSION = "bd2"
 
 DESTROYED = "DESTROYED"
 PARTIAL = "PARTIAL"
@@ -81,6 +109,16 @@ REASON_NO_PRE = "no_pre_flood_backscatter"
 REASON_NO_POST = "no_post_flood_backscatter"
 REASON_STILL_FLOODED = "still_inundated_post_flood"
 REASON_INVALID = "invalid_backscatter_value"
+REASON_BRIGHTENED = "brightened_flood_double_bounce"
+#: A SAFE verdict because the change is within control-building noise.
+REASON_WITHIN_NOISE = "within_unflooded_control_noise"
+#: Within noise, but the noise is larger than the PARTIAL cut, so a damaged
+#: building could look the same: no verdict either way.
+REASON_BELOW_DETECTION = "change_below_detection_limit"
+
+#: Controls needed before a noise floor is trusted, and the quantile used.
+MIN_CONTROL_BUILDINGS = 30
+NOISE_QUANTILE = 0.95
 
 
 @dataclass(frozen=True)
@@ -148,6 +186,29 @@ def backscatter_change_pct(pre_db: Optional[float], post_db: Optional[float]) ->
     return abs(to_linear(post_db) - pre) / pre * 100.0
 
 
+def signed_change_pct(pre_db: Optional[float], post_db: Optional[float]) -> Optional[float]:
+    """(σ⁰_post − σ⁰_pre) / σ⁰_pre × 100: positive = brighter after the flood."""
+    if pre_db is None or post_db is None or not (_finite(pre_db) and _finite(post_db)):
+        return None
+    pre = to_linear(pre_db)
+    return (to_linear(post_db) - pre) / pre * 100.0 if pre > 0 else None
+
+
+def noise_floor_pct(
+    control_changes: Iterable[Optional[float]],
+    *,
+    quantile: float = NOISE_QUANTILE,
+    min_controls: int = MIN_CONTROL_BUILDINGS,
+) -> Optional[float]:
+    """The `quantile` of |change| over unflooded control buildings, or None if too few."""
+    values = sorted(abs(v) for v in control_changes if v is not None and _finite(v))
+    if len(values) < min_controls:
+        return None
+    pos = quantile * (len(values) - 1)
+    lo, hi = int(math.floor(pos)), int(math.ceil(pos))
+    return round(values[lo] + (values[hi] - values[lo]) * (pos - lo), 2)
+
+
 def classify(change_pct: float, params: BuildingDamageParameters = DEFAULT_PARAMETERS) -> str:
     """Project scope: > destroyed → DESTROYED; partial..destroyed → PARTIAL; else SAFE."""
     if change_pct > params.destroyed_change_pct:
@@ -179,8 +240,13 @@ def assess_building(
     pixel_count: Optional[int],
     post_water_fraction: Optional[float] = None,
     params: BuildingDamageParameters = DEFAULT_PARAMETERS,
+    noise_floor: Optional[float] = None,
 ) -> BuildingResult:
-    """One footprint's verdict. Missing or unjudgeable data is never SAFE."""
+    """One footprint's verdict. Missing or unjudgeable data is never SAFE.
+
+    `noise_floor` is the control buildings' change quantile (noise_floor_pct);
+    None when it could not be measured.
+    """
     if not pixel_count or pixel_count < params.min_pixels:
         return BuildingResult(INSUFFICIENT_DATA, None, REASON_TOO_SMALL)
     if pre_db is None:
@@ -192,8 +258,15 @@ def assess_building(
     if post_water_fraction is not None and post_water_fraction > params.max_post_water_fraction:
         return BuildingResult(INSUFFICIENT_DATA, None, REASON_STILL_FLOODED)
     change = backscatter_change_pct(pre_db, post_db)
-    if change is None:
+    signed = signed_change_pct(pre_db, post_db)
+    if change is None or signed is None:
         return BuildingResult(INSUFFICIENT_DATA, None, REASON_INVALID)
+    if noise_floor is not None and change <= noise_floor:
+        if noise_floor >= params.partial_change_pct:
+            return BuildingResult(INSUFFICIENT_DATA, round(change, 2), REASON_BELOW_DETECTION)
+        return BuildingResult(SAFE, round(change, 2), REASON_WITHIN_NOISE)
+    if signed >= params.partial_change_pct:
+        return BuildingResult(INSUFFICIENT_DATA, round(change, 2), REASON_BRIGHTENED)
     return BuildingResult(classify(change, params), round(change, 2))
 
 

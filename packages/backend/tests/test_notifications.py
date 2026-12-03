@@ -707,3 +707,87 @@ def test_credential_material_is_never_echoed_in_an_error(monkeypatch):
 
 def test_provider_error_bodies_are_truncated_for_the_ledger():
     assert len(channels._truncate("x" * 5000)) <= 300
+
+
+# ===========================================================================
+# Module 9.7 completion: transient retries and delivery once configured
+# ===========================================================================
+
+
+@pytest.fixture(autouse=True)
+def _no_backoff_sleep(monkeypatch):
+    """Transient retries back off with real sleeps; tests need not wait."""
+    monkeypatch.setattr(channels, "TRANSIENT_BACKOFF_SECONDS", 0.0)
+    monkeypatch.setattr(channels, "MAX_RETRY_AFTER_SECONDS", 0.0)
+
+
+def _sequence_transport(monkeypatch, responses: list, calls: list):
+    """Serve `responses` in order (an exception instance is raised)."""
+    original_init = httpx.AsyncClient.__init__
+
+    def init(self, *args, **kwargs):
+        def handler(request: httpx.Request) -> httpx.Response:
+            item = responses[min(len(calls), len(responses) - 1)]
+            calls.append(str(request.url))
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", init)
+
+
+@pytest.fixture
+def sendgrid_configured(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "SENDGRID_API_KEY", "sg-test-key", raising=False)
+    monkeypatch.setattr(settings, "SENDGRID_FROM_EMAIL", "alerts@example.org", raising=False)
+
+
+async def test_transient_5xx_is_retried_then_delivered(monkeypatch, sendgrid_configured):
+    calls: list = []
+    _sequence_transport(monkeypatch, [httpx.Response(503), httpx.Response(202)], calls)
+    result = await channels.send_email(to_email="a@b.c", subject="s", text_body="t")
+    assert result.status == DELIVERY_SENT
+    assert result.detail["tries"] == 2 and len(calls) == 2
+
+
+async def test_rate_limit_that_persists_is_a_failure_after_bounded_tries(monkeypatch, sendgrid_configured):
+    calls: list = []
+    _sequence_transport(monkeypatch, [httpx.Response(429, headers={"Retry-After": "30"})], calls)
+    result = await channels.send_email(to_email="a@b.c", subject="s", text_body="t")
+    assert result.status == DELIVERY_FAILED
+    assert len(calls) == channels.TRANSIENT_ATTEMPTS
+    assert not result.permanent_failure  # the nightly cycle may try again
+
+
+async def test_permanent_rejection_is_not_retried(monkeypatch, sendgrid_configured):
+    calls: list = []
+    _sequence_transport(monkeypatch, [httpx.Response(400, text="bad address")], calls)
+    result = await channels.send_email(to_email="a@b.c", subject="s", text_body="t")
+    assert result.status == DELIVERY_FAILED and len(calls) == 1
+
+
+async def test_network_blip_is_retried(monkeypatch, sendgrid_configured):
+    calls: list = []
+    _sequence_transport(monkeypatch, [httpx.ConnectError("reset"), httpx.Response(202)], calls)
+    result = await channels.send_email(to_email="a@b.c", subject="s", text_body="t")
+    assert result.status == DELIVERY_SENT and len(calls) == 2
+
+
+def test_skipped_delivery_is_sent_once_the_channel_is_configured():
+    skipped = FakeLedgerRow(status=DELIVERY_SKIPPED, attempts=1)
+    assert not service._should_attempt(skipped, False)
+    assert service._should_attempt(skipped, True)
+
+
+def test_first_real_attempt_after_a_skip_counts_as_attempt_one():
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(status=DELIVERY_SKIPPED, attempts=1, error="x", detail=None, sent_at=None)
+    service._record(None, row, alert=None, channel=CHANNEL_EMAIL, recipient="a@b.c", user_id="u",
+                    result=channels.DeliveryResult(status=DELIVERY_FAILED, error="HTTP 503"))
+    assert (row.status, row.attempts) == (DELIVERY_FAILED, 1)

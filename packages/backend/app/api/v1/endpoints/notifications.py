@@ -18,12 +18,12 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, require_operator
+from app.core.deps import get_current_user, limiter, require_operator
 from app.databases.timestampdb.models import utcnow
 from app.databases.timestampdb.notifications import (
     CHANNELS,
@@ -396,3 +396,51 @@ async def alert_deliveries(
             for r in rows
         ],
     }
+
+
+@router.post("/test")
+@limiter.limit("3/minute")
+async def send_test_notification(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Send a clearly labelled test message to the caller, and only the caller.
+
+    Confirms end to end that SendGrid / FCM are configured and reachable.
+    Never addresses anyone else (the recipient is the authenticated user's own
+    email and active devices, not a request parameter), never touches the
+    alert ledger, and reports each channel's outcome, including "skipped"
+    with the missing setting named, rather than claiming success.
+    """
+    subject = "[TEST] GeoVision AI alert delivery check"
+    text_body = (
+        "This is a test message requested from the GeoVision AI dashboard to "
+        "confirm that alert delivery works. It is not an alert.\n\n"
+        + alert_rules.DISCLAIMER
+    )
+    outcomes: dict[str, Any] = {}
+    if not user.email:
+        outcomes["email"] = {"status": "skipped", "error": "your account has no email address"}
+    else:
+        r = await channels.send_email(to_email=user.email, subject=subject, text_body=text_body)
+        outcomes["email"] = {"status": r.status, "error": r.error, "tries": r.detail.get("tries")}
+
+    tokens = (
+        await db.execute(
+            select(DeviceToken.token).where(
+                DeviceToken.user_id == user.id, DeviceToken.is_active.is_(True)
+            )
+        )
+    ).scalars().all()
+    pushes = []
+    for token in tokens:
+        r = await channels.send_push(
+            token=token, title="GeoVision AI test", body="Alert delivery check (not an alert)",
+            data={"is_test": "true", "is_official_warning": "false"},
+        )
+        pushes.append({"status": r.status, "error": r.error})
+    outcomes["push"] = pushes or [{"status": "skipped", "error": "no active device registered"}]
+
+    delivered = outcomes["email"]["status"] == "sent" or any(p["status"] == "sent" for p in pushes)
+    return {"status": "success" if delivered else "not_delivered", "channels": outcomes}
