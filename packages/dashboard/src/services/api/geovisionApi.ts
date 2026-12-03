@@ -742,6 +742,13 @@ export interface FloodExtentRegion {
   /** SRTM low-lying ground: context, never flood evidence. */
   low_lying_area_km2?: number | null
   inundation_low_lying_km2?: number | null
+  /** fx3+: new water on ESA WorldCover cropland — context (paddy irrigation can look like flood). */
+  inundation_cropland_km2?: number | null
+  /** fx4+: new water that radar also saw in the same season in most earlier years (paddy-like). */
+  inundation_seasonal_km2?: number | null
+  inundation_seasonal_cropland_km2?: number | null
+  /** fx4+: new water whose same-season history had too few radar passes to judge. */
+  inundation_recurrence_unknown_km2?: number | null
   calculation_version?: string | null
 }
 
@@ -1223,6 +1230,13 @@ export interface FieldReport {
   reviewed_by: string | null
   reviewed_at: string | null
   review_notes: string | null
+  // Field officer dashboard (migration 0022); null on older reports.
+  report_kind?: 'field_report' | 'incident' | null
+  category?: string | null
+  title?: string | null
+  observed_at?: string | null
+  location_description?: string | null
+  updated_at?: string | null
 }
 
 export interface NewFieldReport {

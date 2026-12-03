@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   BarChartHorizontal,
   BrainCircuit,
+  ClipboardCheck,
   Building2,
   Cpu,
   Gauge,
@@ -34,7 +35,6 @@ import {
   Waves,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-
 import { roleSatisfies } from '@/lib/roles'
 import { pageAllowed, pageKeyForHref } from '@/lib/pagePermissions'
 
@@ -81,6 +81,15 @@ export const ADMIN_ITEMS: NavItem[] = [
     icon: Users,
     roles: ['admin'],
     description: 'Accounts, roles and teams',
+  },
+  {
+    // Ground reports from field officers, reviewed by operators and admins
+    // (POST /field/{id}/review is require_operator).
+    name: 'Field reports',
+    href: '/admin/field-reports',
+    icon: ClipboardCheck,
+    roles: ['admin', 'operator'],
+    description: 'Review field officer reports and incidents',
   },
   {
     name: 'Alert config',

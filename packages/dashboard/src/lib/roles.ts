@@ -80,3 +80,18 @@ export function canManageRoleOf(
   if (isSuperAdmin(actorRole)) return true
   return isAdmin(actorRole) && !isAdmin(targetRole)
 }
+
+/** The field officer role: confined server-side to the /officer API. */
+export const FIELD_OFFICER = 'field_officer'
+
+export function isFieldOfficer(role: string | null | undefined): boolean {
+  return role === FIELD_OFFICER
+}
+
+/**
+ * Where a role lands after signing in. Field officers have their own
+ * dashboard; everyone else keeps the existing one.
+ */
+export function homeFor(role: string | null | undefined): string {
+  return isFieldOfficer(role) ? '/officer' : '/dashboard'
+}

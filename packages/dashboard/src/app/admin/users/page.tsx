@@ -33,6 +33,7 @@ import { useUrlState } from '@/lib/urlState'
 import AdminNav from '../components/AdminNav'
 import CreateUserDialog from '../components/CreateUserDialog'
 import UserRoles from '../components/UserRoles'
+import OfficerAssignments from '../components/OfficerAssignments'
 
 const ACTIVE_OPTIONS = [
   { value: '', label: 'Any status' },
@@ -225,6 +226,8 @@ function Users() {
             restored unchanged. A restored account comes back disabled.
           </p>
         )}
+
+        <OfficerAssignments />
       </PageBody>
 
       <CreateUserDialog

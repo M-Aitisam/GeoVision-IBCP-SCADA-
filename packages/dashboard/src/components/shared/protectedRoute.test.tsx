@@ -33,6 +33,7 @@ vi.mock('@/hooks/usePagePermissions', () => ({
 }))
 
 import ProtectedRoute from './ProtectedRoute'
+import { visibleSections } from '@/components/shell/navigation'
 
 function renderAs(role: string, roles?: string[]) {
   currentUser = { role }
@@ -164,5 +165,41 @@ describe('ProtectedRoute page policy', () => {
     expect(screen.getByText('Access restricted')).toBeInTheDocument()
     expect(screen.getByText(/withheld this page/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /back to dashboard/i })).not.toBeInTheDocument()
+  })
+})
+
+// Field officers have their own console under /officer. Anywhere else they are
+// redirected there; the API refuses their token on those routes regardless.
+describe('ProtectedRoute field officer routing', () => {
+  it('sends a field officer away from pages not built for them', async () => {
+    pathname = '/geovision/'
+    renderAs('field_officer')
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/officer'))
+    expect(allowed()).toBe(false)
+  })
+
+  it('lets a field officer into officer pages', () => {
+    pathname = '/officer/'
+    renderAs('field_officer', ['field_officer'])
+
+    expect(allowed()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('keeps other roles out of officer pages', () => {
+    pathname = '/officer/'
+    renderAs('viewer', ['field_officer'])
+
+    expect(allowed()).toBe(false)
+    expect(screen.getByText('Access restricted')).toBeInTheDocument()
+  })
+
+  it('shows super_admin the administration menu, including field report review', () => {
+    const items = visibleSections('super_admin').flatMap((s) => s.items.map((i) => i.href))
+    expect(items).toContain('/admin/users')
+    expect(items).toContain('/admin/field-reports')
+    const viewer = visibleSections('viewer').flatMap((s) => s.items.map((i) => i.href))
+    expect(viewer).not.toContain('/admin/field-reports')
   })
 })

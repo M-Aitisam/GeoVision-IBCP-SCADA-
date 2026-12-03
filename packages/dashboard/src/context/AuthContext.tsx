@@ -21,6 +21,7 @@ import apiClient, {
   USER_KEY,
   writeSession,
 } from '@/utils/axios'
+import { homeFor } from '@/lib/roles'
 
 export interface User {
   id: string
@@ -117,7 +118,9 @@ function writeLastActivity(at: number): void {
  * honest answer to "where does this sign-in go".
  */
 function landingPathFor(user: User): string {
-  return user.must_change_password ? CHANGE_PASSWORD_PATH : '/dashboard'
+  // Otherwise field officers land on their own dashboard, everyone else on the
+  // main one.
+  return user.must_change_password ? CHANGE_PASSWORD_PATH : homeFor(user.role)
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {

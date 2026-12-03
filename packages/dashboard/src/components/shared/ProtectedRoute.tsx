@@ -7,7 +7,7 @@ import { Loader2, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useMyPages } from '@/hooks/usePagePermissions'
 import { pageAllowed, pageKeyForPath } from '@/lib/pagePermissions'
-import { roleSatisfies } from '@/lib/roles'
+import { FIELD_OFFICER, isFieldOfficer, roleSatisfies } from '@/lib/roles'
 import Button from '@/components/ui/Button'
 
 /**
@@ -51,6 +51,11 @@ export default function ProtectedRoute({
   // super_admin the "Access restricted" panel on every /admin route — the one
   // account that outranks everybody was the only one locked out.
   const roleAllowed = !roles || (user !== null && roleSatisfies(user.role, roles))
+  // A field officer reaching any page not built for them (the national
+  // dashboard, admin, GIS command) is sent to their own dashboard. The API
+  // refuses their token on those routes anyway; this saves them a page of 403s.
+  const officerElsewhere =
+    user !== null && isFieldOfficer(user.role) && !(roles ?? []).includes(FIELD_OFFICER)
 
   useEffect(() => {
     // Wait for session verification to finish, otherwise a page reload would
@@ -60,6 +65,10 @@ export default function ProtectedRoute({
       router.replace('/login')
       return
     }
+    if (officerElsewhere) {
+      router.replace('/officer')
+      return
+    }
     // A page the configured policy withholds is not an "Access restricted"
     // panel but a redirect: the page is not part of this role's console at
     // all, so explaining which roles may see it would disclose the policy to
@@ -67,7 +76,7 @@ export default function ProtectedRoute({
     if (!pagePermitted) {
       router.replace('/dashboard')
     }
-  }, [loading, isAuthenticated, pagePermitted, router])
+  }, [loading, isAuthenticated, officerElsewhere, pagePermitted, router])
 
   if (loading) {
     return (
@@ -80,7 +89,7 @@ export default function ProtectedRoute({
     )
   }
 
-  if (!isAuthenticated || !pagePermitted) {
+  if (!isAuthenticated || officerElsewhere || !pagePermitted) {
     // The effect above is already redirecting; render nothing meanwhile.
     return null
   }
