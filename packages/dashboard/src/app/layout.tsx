@@ -4,6 +4,8 @@ import { Plus_Jakarta_Sans } from 'next/font/google'
 import '../styles/tokens.css'
 import './globals.css'
 import '../styles/theme.css'
+import '../styles/motion.css'
+import RouteProgress from '@/components/motion/RouteProgress'
 import { AuthProvider } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
 import QueryProvider from '@/components/providers/QueryProvider'
@@ -26,8 +28,9 @@ const jakarta = Plus_Jakarta_Sans({
 })
 
 export const metadata: Metadata = {
-  title: 'IBCP-SCADA - Indus Basin Cyber-Physical System',
-  description: 'Unified Mega System for Flood Management, Water Distribution, and Agricultural Intelligence',
+  title: 'GeoVision AI — Satellite intelligence for Pakistan',
+  description:
+    'Satellite-powered drought forecasting, flood monitoring, agricultural intelligence and disaster risk assessment across 119 districts of Pakistan.',
 }
 
 export default function RootLayout({
@@ -42,6 +45,7 @@ export default function RootLayout({
           <QueryProvider>
             <AuthProvider>
               <ToastProvider>
+                <RouteProgress />
                 {/* Inside AuthProvider because it reads the session, and above
                     every page because a per-page gate is one forgotten wrapper
                     away from letting a reset account walk into a wall of

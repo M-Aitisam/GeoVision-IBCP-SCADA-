@@ -1,7 +1,14 @@
 // packages/dashboard/src/components/ui/Field.tsx
 'use client'
 
-import { forwardRef, useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
+import {
+  forwardRef,
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react'
 import { cn } from '@/lib/cn'
 
 const control =
@@ -74,4 +81,11 @@ export const Select = forwardRef<
   SelectHTMLAttributes<HTMLSelectElement>
 >(function Select({ className, ...props }, ref) {
   return <select ref={ref} className={cn(control, 'gv-select h-9 pr-8', className)} {...props} />
+})
+
+export const Textarea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function Textarea({ className, rows = 4, ...props }, ref) {
+  return <textarea ref={ref} rows={rows} className={cn(control, 'py-2 leading-relaxed', className)} {...props} />
 })

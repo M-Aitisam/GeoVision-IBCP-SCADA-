@@ -87,7 +87,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={t.id}
               role={t.kind === 'error' ? 'alert' : 'status'}
               className={cn(
-                'pointer-events-auto flex items-start gap-2.5 rounded border bg-surface-raised p-3 shadow-lg',
+                'gv-toast pointer-events-auto flex items-start gap-2.5 rounded border bg-surface-raised p-3 shadow-lg',
                 t.kind === 'error' ? 'border-sev-critical/40' : 'border-line'
               )}
             >

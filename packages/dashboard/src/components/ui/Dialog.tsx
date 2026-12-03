@@ -30,10 +30,10 @@ export function Modal({
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="fixed inset-0 z-modal bg-black/50" />
+        <RadixDialog.Overlay className="gv-overlay fixed inset-0 z-modal bg-black/50" />
         <RadixDialog.Content
           className={cn(
-            'fixed z-modal flex max-h-[90vh] flex-col rounded border border-line bg-surface shadow-xl focus:outline-none',
+            'gv-dialog fixed z-modal flex max-h-[90vh] flex-col rounded border border-line bg-surface shadow-xl focus:outline-none',
             // Bottom sheet on phones, centred dialog from sm up.
             'inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2',
             'w-full',
