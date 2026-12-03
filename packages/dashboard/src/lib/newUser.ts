@@ -29,7 +29,12 @@ export interface NewUserForm {
   full_name: string
   role: string
   team: string
+  /** The district a field officer is assigned to (region_id); '' for other roles. */
+  region_id: string
 }
+
+/** The role whose accounts work in an assigned district. */
+export const FIELD_OFFICER_ROLE = 'field_officer'
 
 export const EMPTY_NEW_USER: NewUserForm = {
   username: '',
@@ -41,6 +46,7 @@ export const EMPTY_NEW_USER: NewUserForm = {
   full_name: '',
   role: 'user',
   team: '',
+  region_id: '',
 }
 
 /** Same pattern the server enforces: 3–50 of letters, digits, _ . - */
@@ -163,6 +169,12 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
     errors.full_name = 'At most 255 characters.'
   }
 
+  // Mirrors create_user on the server, which refuses a field officer without
+  // a district: the officer dashboard would have nothing to show.
+  if (form.role === FIELD_OFFICER_ROLE && !form.region_id) {
+    errors.region_id = 'Assign a district to this field officer.'
+  }
+
   return errors
 }
 
@@ -178,5 +190,8 @@ export function toCreatePayload(form: NewUserForm) {
     full_name: form.full_name.trim() || null,
     role: form.role,
     team: form.team.trim() || null,
+    // Only a field officer carries a district; the server refuses one on any
+    // other role, so a stale selection is never sent.
+    region_id: form.role === FIELD_OFFICER_ROLE ? form.region_id || null : null,
   }
 }

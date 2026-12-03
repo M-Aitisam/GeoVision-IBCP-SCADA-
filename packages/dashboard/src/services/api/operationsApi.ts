@@ -373,6 +373,8 @@ export interface NewAdminUser {
   full_name: string | null
   role: string
   team: string | null
+  /** Required for role field_officer, refused for every other role. */
+  region_id?: string | null
 }
 
 export interface IngestionStatus {

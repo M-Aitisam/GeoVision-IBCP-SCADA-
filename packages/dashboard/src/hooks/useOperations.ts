@@ -238,7 +238,12 @@ export function useCreateUser() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (input: NewAdminUser) => adminApi.createUser(input),
-    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] })
+      // A new field officer arrives with its district: refresh the officer
+      // assignments panel too.
+      void client.invalidateQueries({ queryKey: ['admin', 'officers'] })
+    },
   })
 }
 
