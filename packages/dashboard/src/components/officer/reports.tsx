@@ -1,0 +1,444 @@
+// packages/dashboard/src/components/officer/reports.tsx
+'use client'
+
+// Field report and incident forms, the officer's list of what they submitted,
+// and the detail view with photos and review status.
+//
+// The report is saved first and photos are uploaded to it one by one
+// afterwards, so a failed photo (storage not configured, a dropped connection)
+// never costs the officer the report itself; the result says which photos did
+// not make it.
+import { Camera, Crosshair, ImageOff, Paperclip, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import Badge from '@/components/ui/Badge'
+import Button from '@/components/ui/Button'
+import { Modal } from '@/components/ui/Dialog'
+import { Field, Input, Select, Textarea } from '@/components/ui/Field'
+import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
+import { useToast } from '@/components/ui/Toast'
+import { useMyReports, useReport, useReportOptions, useSubmitReport } from '@/hooks/useOfficer'
+import {
+  PHOTO_TYPES,
+  districtName,
+  formatDate,
+  levelTone,
+  localNow,
+  validateReport,
+  type ReportDraft,
+  type ReportErrors,
+} from '@/lib/officer'
+import officerApi, {
+  CATEGORY_LABEL,
+  type OfficerDistrict,
+  type OfficerReport,
+  type ReportPhoto,
+} from '@/services/api/officerApi'
+import { apiErrorMessage } from '@/utils/axios'
+import { ReportStatus } from './parts'
+
+type Kind = 'field_report' | 'incident'
+
+function emptyDraft(regionId: string | null, kind: Kind): ReportDraft {
+  return {
+    region_id: regionId ?? '',
+    category: kind === 'incident' ? '' : '',
+    title: '',
+    description: '',
+    observed_at: localNow(),
+    location_description: '',
+    latitude: '',
+    longitude: '',
+    severity: '',
+    notes: '',
+  }
+}
+
+export function ReportForm({
+  kind,
+  districts,
+  defaultRegion,
+  onDone,
+}: {
+  kind: Kind
+  districts: OfficerDistrict[]
+  defaultRegion: string | null
+  onDone?: (report: OfficerReport) => void
+}) {
+  const toast = useToast()
+  const options = useReportOptions()
+  const submit = useSubmitReport()
+  const [draft, setDraft] = useState<ReportDraft>(() => emptyDraft(defaultRegion, kind))
+  const [photos, setPhotos] = useState<File[]>([])
+  const [errors, setErrors] = useState<ReportErrors>({})
+  const [locating, setLocating] = useState(false)
+  const assigned = districts.map((d) => d.region_id)
+  const photoCfg = options.data?.photo
+  const limits = { maxBytes: photoCfg?.max_bytes ?? 5 * 1024 * 1024, maxCount: photoCfg?.max_per_report ?? 5 }
+
+  useEffect(() => {
+    if (!draft.region_id && defaultRegion) setDraft((d) => ({ ...d, region_id: defaultRegion }))
+  }, [defaultRegion, draft.region_id])
+
+  const set = (key: keyof ReportDraft) => (e: { target: { value: string } }) =>
+    setDraft((d) => ({ ...d, [key]: e.target.value }))
+
+  const locate = () => {
+    if (!('geolocation' in navigator)) {
+      toast.error('Location unavailable', 'This browser cannot share a location.')
+      return
+    }
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setDraft((d) => ({
+          ...d,
+          latitude: pos.coords.latitude.toFixed(5),
+          longitude: pos.coords.longitude.toFixed(5),
+        }))
+        setLocating(false)
+      },
+      (err) => {
+        setLocating(false)
+        toast.error('Could not get your location', err.message)
+      },
+      { enableHighAccuracy: true, timeout: 15_000 }
+    )
+  }
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const found = validateReport(draft, assigned, photos, limits)
+    setErrors(found)
+    if (Object.keys(found).length) return
+    try {
+      const result = await submit.mutateAsync({
+        report: {
+          report_kind: kind,
+          category: draft.category,
+          title: draft.title.trim(),
+          description: draft.description.trim(),
+          region_id: draft.region_id,
+          observed_at: draft.observed_at ? new Date(draft.observed_at).toISOString() : null,
+          location_description: draft.location_description.trim() || null,
+          latitude: draft.latitude ? Number(draft.latitude) : null,
+          longitude: draft.longitude ? Number(draft.longitude) : null,
+          severity: draft.severity || null,
+          notes: draft.notes.trim() || null,
+        },
+        photos,
+      })
+      if (result.photoErrors.length) {
+        toast.error(
+          `${kind === 'incident' ? 'Incident' : 'Report'} saved, but some photos were not attached`,
+          result.photoErrors.join('; ')
+        )
+      } else {
+        toast.success(
+          kind === 'incident' ? 'Incident submitted' : 'Field report submitted',
+          `${result.report.report_id} is pending review.`
+        )
+      }
+      setDraft(emptyDraft(draft.region_id, kind))
+      setPhotos([])
+      onDone?.(result.report)
+    } catch (err) {
+      toast.error('Not submitted', apiErrorMessage(err))
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="District" required error={errors.region_id}>
+          {({ id, describedBy, invalid }) => (
+            <Select id={id} aria-describedby={describedBy} aria-invalid={invalid} value={draft.region_id} onChange={set('region_id')}>
+              {districts.map((d) => (
+                <option key={d.region_id} value={d.region_id}>{districtName(d)}</option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label={kind === 'incident' ? 'Incident type' : 'Category'} required error={errors.category}>
+          {({ id, describedBy, invalid }) => (
+            <Select id={id} aria-describedby={describedBy} aria-invalid={invalid} value={draft.category} onChange={set('category')}>
+              <option value="">Choose…</option>
+              {(options.data?.categories ?? Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }))).map((c) => (
+                <option key={c.value} value={c.value}>{c.label}</option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      </div>
+
+      <Field label="Title" required error={errors.title}>
+        {({ id, describedBy, invalid }) => (
+          <Input id={id} aria-describedby={describedBy} aria-invalid={invalid} value={draft.title} onChange={set('title')} maxLength={200}
+            placeholder={kind === 'incident' ? 'e.g. Embankment breach near village' : 'e.g. Wheat stress in canal tail area'} />
+        )}
+      </Field>
+
+      <Field label={kind === 'incident' ? 'What happened' : 'Observations'} required error={errors.description}
+        hint="What you saw, how widespread it is, and anything that does not match the satellite picture.">
+        {({ id, describedBy, invalid }) => (
+          <Textarea id={id} aria-describedby={describedBy} aria-invalid={invalid} value={draft.description} onChange={set('description')} maxLength={4000} rows={5} />
+        )}
+      </Field>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Observed at" error={errors.observed_at}>
+          {({ id, describedBy, invalid }) => (
+            <Input id={id} type="datetime-local" aria-describedby={describedBy} aria-invalid={invalid} value={draft.observed_at} onChange={set('observed_at')} max={localNow()} />
+          )}
+        </Field>
+        <Field label="Severity">
+          {({ id }) => (
+            <Select id={id} value={draft.severity} onChange={set('severity')}>
+              <option value="">Not assessed</option>
+              {(options.data?.severities ?? ['low', 'moderate', 'high', 'critical']).map((s) => (
+                <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      </div>
+
+      <Field label="Location details" hint="Village, road, canal or landmark.">
+        {({ id, describedBy }) => (
+          <Input id={id} aria-describedby={describedBy} value={draft.location_description} onChange={set('location_description')} maxLength={500} />
+        )}
+      </Field>
+
+      <div className="grid items-end gap-4 sm:grid-cols-[1fr_1fr_auto]">
+        <Field label="Latitude" error={errors.latitude}>
+          {({ id, describedBy, invalid }) => (
+            <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={draft.latitude} onChange={set('latitude')} placeholder="e.g. 30.1575" />
+          )}
+        </Field>
+        <Field label="Longitude" error={errors.longitude}>
+          {({ id, describedBy, invalid }) => (
+            <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={draft.longitude} onChange={set('longitude')} placeholder="e.g. 71.5249" />
+          )}
+        </Field>
+        <Button type="button" variant="secondary" onClick={locate} loading={locating}>
+          <Crosshair className="h-4 w-4" /> Use my location
+        </Button>
+      </div>
+
+      {kind === 'field_report' && (
+        <Field label="Additional notes">
+          {({ id }) => <Textarea id={id} value={draft.notes} onChange={set('notes')} maxLength={4000} rows={3} />}
+        </Field>
+      )}
+
+      <PhotoPicker
+        photos={photos}
+        onChange={setPhotos}
+        enabled={photoCfg?.enabled ?? false}
+        loading={options.isLoading}
+        error={errors.photos}
+        maxCount={limits.maxCount}
+      />
+
+      <div className="flex justify-end gap-2 border-t border-line-subtle pt-4">
+        <Button type="submit" loading={submit.isPending}>
+          {kind === 'incident' ? 'Submit incident' : 'Submit report'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function PhotoPicker({
+  photos,
+  onChange,
+  enabled,
+  loading,
+  error,
+  maxCount,
+}: {
+  photos: File[]
+  onChange: (files: File[]) => void
+  enabled: boolean
+  loading: boolean
+  error?: string
+  maxCount: number
+}) {
+  const previews = useMemo(() => photos.map((f) => ({ file: f, url: URL.createObjectURL(f) })), [photos])
+  useEffect(() => () => previews.forEach((p) => URL.revokeObjectURL(p.url)), [previews])
+
+  if (loading) return null
+  if (!enabled) {
+    return (
+      <p className="flex items-center gap-2 rounded border border-dashed border-line px-3 py-2 text-caption text-content-subtle">
+        <ImageOff className="h-4 w-4" aria-hidden="true" />
+        Photo upload is not configured on the server yet. Reports can still be submitted; describe what you saw in the text.
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-2">
+      <label className="inline-flex cursor-pointer items-center gap-2 rounded border border-line bg-surface-raised px-3 py-2 text-label font-medium hover:bg-surface-sunken">
+        <Camera className="h-4 w-4" aria-hidden="true" />
+        Attach photos
+        <input
+          type="file"
+          accept={PHOTO_TYPES.join(',')}
+          capture="environment"
+          multiple
+          className="sr-only"
+          onChange={(e) => {
+            const picked = Array.from(e.target.files ?? [])
+            onChange([...photos, ...picked].slice(0, maxCount))
+            e.target.value = ''
+          }}
+        />
+      </label>
+      <span className="ml-2 text-caption text-content-subtle">JPEG, PNG or WebP, up to {maxCount}.</span>
+      {error && <p className="text-caption text-sev-critical">{error}</p>}
+      {previews.length > 0 && (
+        <ul className="gv-stagger flex flex-wrap gap-2">
+          {previews.map((p, i) => (
+            <li key={p.url} className="relative">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.url} alt={p.file.name} className="h-20 w-20 rounded border border-line object-cover" />
+              <button
+                type="button"
+                aria-label={`Remove ${p.file.name}`}
+                onClick={() => onChange(photos.filter((_, j) => j !== i))}
+                className="absolute -right-1.5 -top-1.5 rounded-full bg-surface p-0.5 shadow ring-1 ring-line"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+export function ReportList({ kind, emptyText }: { kind: Kind; emptyText: string }) {
+  const reports = useMyReports(kind)
+  const [open, setOpen] = useState<string | null>(null)
+
+  if (reports.isLoading) return <PanelLoading rows={4} />
+  if (reports.isError) return <ErrorState message={apiErrorMessage(reports.error)} onRetry={() => reports.refetch()} />
+  const rows = reports.data?.reports ?? []
+  if (!rows.length) return <EmptyState title="Nothing submitted yet" description={emptyText} />
+
+  return (
+    <>
+      <ul className="gv-stagger divide-y divide-line-subtle">
+        {rows.map((r) => (
+          <li key={r.report_id}>
+            <button
+              onClick={() => setOpen(r.report_id)}
+              className="flex w-full flex-col gap-1 px-1 py-3 text-left transition-colors duration-gv hover:bg-surface-sunken sm:flex-row sm:items-center sm:justify-between"
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-label font-medium">{r.title || r.observation}</span>
+                <span className="text-caption text-content-subtle">
+                  {CATEGORY_LABEL[r.category ?? ''] ?? 'Report'} · {r.region_id} · submitted {formatDate(r.reported_at, true)}
+                  {r.photo_count ? (
+                    <span className="ml-1 inline-flex items-center gap-0.5"><Paperclip className="h-3 w-3" />{r.photo_count}</span>
+                  ) : null}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-2">
+                {r.severity && <Badge tone={levelTone(r.severity)}>{r.severity}</Badge>}
+                <ReportStatus status={r.verification_status} />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <ReportDetail reportId={open} onClose={() => setOpen(null)} />
+    </>
+  )
+}
+
+function PhotoThumb({ photo }: { photo: ReportPhoto }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let current: string | null = null
+    let cancelled = false
+    officerApi
+      .photoUrl(photo)
+      .then((u) => {
+        current = u
+        if (!cancelled) setUrl(u)
+      })
+      .catch(() => !cancelled && setFailed(true))
+    return () => {
+      cancelled = true
+      if (current) URL.revokeObjectURL(current)
+    }
+  }, [photo])
+  if (failed) return <span className="flex h-24 w-24 items-center justify-center rounded border border-dashed border-line text-micro text-content-subtle">unavailable</span>
+  if (!url) return <span className="gv-shimmer block h-24 w-24 rounded bg-surface-sunken" />
+  // eslint-disable-next-line @next/next/no-img-element
+  return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt="Field photo" className="h-24 w-24 rounded border border-line object-cover" /></a>
+}
+
+export function ReportDetail({
+  reportId,
+  onClose,
+  footer,
+}: {
+  reportId: string | null
+  onClose: () => void
+  /** Extra controls under the report (the admin review form). */
+  footer?: (report: OfficerReport) => ReactNode
+}) {
+  const q = useReport(reportId)
+  const r = q.data?.report
+  return (
+    <Modal open={!!reportId} onOpenChange={(o) => !o && onClose()} title={r?.title || reportId || 'Report'} description={r ? `${r.report_id} · ${r.region_id}` : undefined}>
+      <div className="space-y-4 p-4">
+        {q.isLoading || !r ? (
+          <PanelLoading rows={5} />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <ReportStatus status={r.verification_status} />
+              <Badge>{CATEGORY_LABEL[r.category ?? ''] ?? r.hazard_type ?? 'Report'}</Badge>
+              {r.severity && <Badge tone={levelTone(r.severity)}>{r.severity}</Badge>}
+            </div>
+            <dl className="grid gap-x-6 gap-y-2 text-caption sm:grid-cols-2">
+              <div><dt className="text-content-subtle">Submitted</dt><dd>{formatDate(r.reported_at, true)}</dd></div>
+              <div><dt className="text-content-subtle">Observed</dt><dd>{formatDate(r.observed_at, true)}</dd></div>
+              <div><dt className="text-content-subtle">Location</dt><dd>{r.location_description || '—'}</dd></div>
+              <div><dt className="text-content-subtle">Coordinates</dt><dd>{r.latitude != null ? `${r.latitude}, ${r.longitude}` : '—'}</dd></div>
+            </dl>
+            <div>
+              <h3 className="text-micro font-semibold uppercase tracking-wider text-content-subtle">Observations</h3>
+              <p className="mt-1 whitespace-pre-wrap text-sm">{r.observation}</p>
+              {r.notes && <p className="mt-2 whitespace-pre-wrap text-caption text-content-muted">{r.notes}</p>}
+            </div>
+            {r.photos && r.photos.length > 0 && (
+              <div>
+                <h3 className="text-micro font-semibold uppercase tracking-wider text-content-subtle">Photos</h3>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {r.photos.map((p) => <PhotoThumb key={p.id} photo={p} />)}
+                </div>
+              </div>
+            )}
+            <div className="rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">
+              <h3 className="font-semibold">Review</h3>
+              {r.reviewed_at ? (
+                <p className="mt-1">
+                  {r.reviewed_by} on {formatDate(r.reviewed_at, true)}
+                  {r.review_notes ? `: ${r.review_notes}` : ''}
+                </p>
+              ) : (
+                <p className="mt-1 text-content-subtle">Not reviewed yet. An operator or administrator will confirm or reject it.</p>
+              )}
+            </div>
+            {footer?.(r)}
+          </>
+        )}
+      </div>
+    </Modal>
+  )
+}

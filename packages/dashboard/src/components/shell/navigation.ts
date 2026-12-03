@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   BarChartHorizontal,
   BrainCircuit,
+  ClipboardCheck,
   Building2,
   Cpu,
   Gauge,
@@ -33,6 +34,7 @@ import {
   Waves,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { roleSatisfies } from '@/lib/roles'
 
 export interface NavItem {
   name: string
@@ -77,6 +79,15 @@ export const ADMIN_ITEMS: NavItem[] = [
     icon: Users,
     roles: ['admin'],
     description: 'Accounts, roles and teams',
+  },
+  {
+    // Ground reports from field officers, reviewed by operators and admins
+    // (POST /field/{id}/review is require_operator).
+    name: 'Field reports',
+    href: '/admin/field-reports',
+    icon: ClipboardCheck,
+    roles: ['admin', 'operator'],
+    description: 'Review field officer reports and incidents',
   },
   {
     name: 'Alert config',
@@ -337,7 +348,7 @@ export function visibleSections(role: string | null | undefined): NavSection[] {
   return NAV_SECTIONS.map((section) => ({
     ...section,
     items: section.items.filter(
-      (item) => !item.roles || item.roles.includes(normalised)
+      (item) => !item.roles || roleSatisfies(normalised, item.roles)
     ),
   })).filter((section) => section.items.length > 0)
 }
