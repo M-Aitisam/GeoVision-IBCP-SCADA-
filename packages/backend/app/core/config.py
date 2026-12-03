@@ -211,6 +211,18 @@ class Settings(BaseSettings):
     def push_configured(self) -> bool:
         return bool(self.FCM_PROJECT_ID and self.FCM_CREDENTIALS)
 
+    # Field report photographs go to the PRIVATE Supabase Storage bucket created
+    # by migration 0022. Server-side only: the service-role key must never reach
+    # the browser or the repository. Unset, photo upload answers 503 and says
+    # so; reports themselves still work.
+    SUPABASE_URL: Optional[str] = None  # https://<project-ref>.supabase.co
+    SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
+    FIELD_PHOTO_BUCKET: str = "field-report-photos"
+
+    @property
+    def photo_storage_configured(self) -> bool:
+        return bool(self.SUPABASE_URL and self.SUPABASE_SERVICE_ROLE_KEY)
+
     # Module 9.2 — drought index. See docs/module-9.2-drought-index.md.
     #
     # LST anomaly (°C, departure from the district's monthly climatology) that
