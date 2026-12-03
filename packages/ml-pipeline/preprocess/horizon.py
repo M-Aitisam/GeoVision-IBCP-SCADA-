@@ -114,12 +114,33 @@ def _next_days_sum(table: np.ndarray, horizon_days: int) -> np.ndarray:
     return csum[:, 1 + horizon_days: 367 + horizon_days] - csum[:, 1:367]
 
 
+def fit_climatology_tables(df: pd.DataFrame, fit_end: date) -> dict:
+    """The full (all training years) smoothed daily climatologies, for a saved
+    fit state. Serving rows are never in a training year, so they only ever
+    read these full tables; the leave-one-year-out tables are training-only."""
+    out: dict = {}
+    for column in ("drought_score", "rainfall_mm"):
+        regions, full, _ = _climatologies(df, column, fit_end, leave_one_year_out=False)
+        out[column] = {"regions": [str(r) for r in regions], "table": full.tolist()}
+    return out
+
+
+def _from_state(tables: dict, column: str):
+    entry = tables[column]
+    table = np.array(entry["table"], dtype="float64")
+    return pd.Index(entry["regions"]), table, {}
+
+
 def add_seasonal_expectation(df: pd.DataFrame, horizon_days: int, fit_end: date,
-                             leave_one_year_out: bool = True) -> pd.DataFrame:
+                             leave_one_year_out: bool = True,
+                             tables: dict | None = None) -> pd.DataFrame:
     doy = df["day_of_year"].to_numpy().astype(int)
     ahead = (doy - 1 + horizon_days) % 366 + 1
 
-    regions, full, per_year = _climatologies(df, "drought_score", fit_end, leave_one_year_out)
+    if tables is not None:
+        regions, full, per_year = _from_state(tables, "drought_score")
+    else:
+        regions, full, per_year = _climatologies(df, "drought_score", fit_end, leave_one_year_out)
     df["score_clim_now"] = _lookup(df, regions, full, per_year, doy)
     df["score_clim_ahead"] = _lookup(df, regions, full, per_year, ahead)
     df["score_clim_change"] = df["score_clim_ahead"] - df["score_clim_now"]
@@ -127,7 +148,10 @@ def add_seasonal_expectation(df: pd.DataFrame, horizon_days: int, fit_end: date,
 
     # Typical rainfall over the next `horizon` days, from the daily rainfall
     # climatology, read off at today's day of year.
-    regions, full, per_year = _climatologies(df, "rainfall_mm", fit_end, leave_one_year_out)
+    if tables is not None:
+        regions, full, per_year = _from_state(tables, "rainfall_mm")
+    else:
+        regions, full, per_year = _climatologies(df, "rainfall_mm", fit_end, leave_one_year_out)
     df["rain_clim_next"] = _lookup(
         df, regions, _next_days_sum(full, horizon_days),
         {yr: _next_days_sum(t, horizon_days) for yr, t in per_year.items()}, doy,
@@ -145,9 +169,11 @@ def add_rain_carryover(df: pd.DataFrame, spi_window_days: int, horizon_days: int
 
 def add_horizon_features(
     df: pd.DataFrame, *, horizon_days: int, spi_window_days: int, fit_end: date,
-    leave_one_year_out: bool = True,
+    leave_one_year_out: bool = True, tables: dict | None = None,
 ) -> pd.DataFrame:
+    """`tables` (fit_climatology_tables, from a saved fit state) replaces the
+    climatologies fitted from history; used only for rows after fit_end."""
     df = add_momentum(df)
-    df = add_seasonal_expectation(df, horizon_days, fit_end, leave_one_year_out)
+    df = add_seasonal_expectation(df, horizon_days, fit_end, leave_one_year_out, tables)
     df = add_rain_carryover(df, spi_window_days, horizon_days)
     return df

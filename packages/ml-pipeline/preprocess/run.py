@@ -87,7 +87,7 @@ def run_pipeline(
     step("6/8 features (lags, rolling, anomalies, SPI-3, temporal)")
     frame = features.build_features(
         daily, spi_window_days=config.spi_window_days, fit_end=config.fit_end,
-        spi_fit_end=config.spi_fit_end,
+        spi_fit_end=config.spi_fit_end, lst_drift_window_days=config.lst_drift_window_days,
     )
     if config.spi_fit_end and config.spi_fit_end > config.fit_end:
         log(f"  NOTE SPI fitted on rainfall up to {config.spi_fit_end} (beyond training end "
@@ -193,6 +193,9 @@ def parse_args(argv=None) -> PipelineConfig:
     parser.add_argument("--loyo-climatology", action=argparse.BooleanOptionalAction,
                         default=defaults.loyo_climatology,
                         help="Leave-one-year-out climatology features for training rows")
+    parser.add_argument("--lst-drift-window", type=int, default=defaults.lst_drift_window_days,
+                        help="Days of country-wide LST drift removed from the label's LST "
+                             "anomaly (0 = off, the pre-fix behaviour)")
     args = parser.parse_args(argv)
     if args.val_end <= args.train_end:
         parser.error("--val-end must be after --train-end")
@@ -207,6 +210,7 @@ def parse_args(argv=None) -> PipelineConfig:
         use_vci_for_ndvi=args.use_vci,
         loyo_climatology=args.loyo_climatology,
         spi_fit_end=args.spi_fit_end,
+        lst_drift_window_days=args.lst_drift_window,
     )
 
 

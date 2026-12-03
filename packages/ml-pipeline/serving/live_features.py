@@ -29,21 +29,39 @@ from preprocess import clean, features, horizon, pivot, target
 from preprocess.config import PipelineConfig
 
 
-def build_feature_frame(observations: pd.DataFrame, config: PipelineConfig) -> pd.DataFrame:
-    """Every region-day with every feature, labelled or not."""
+def build_feature_frame(
+    observations: pd.DataFrame, config: PipelineConfig, state: dict | None = None
+) -> pd.DataFrame:
+    """Every region-day with every feature, labelled or not.
+
+    With `state` (preprocess/fit_state.py, saved in the model artifact) the
+    training-period statistics are read rather than fitted, so `observations`
+    need only cover recent days; without it they are fitted from
+    `observations`, which must then reach back into the training years.
+    """
+    if state is not None:
+        from preprocess import fit_state
+
+        fit_state.validate(state, config)
     meta = pivot.region_metadata(observations)
     wide = pivot.to_wide(observations)
-    bounds = clean.fit_clip_bounds(wide, config.fit_end, config.clip_quantiles)
+    if state is None:
+        bounds = clean.fit_clip_bounds(wide, config.fit_end, config.clip_quantiles)
+    else:
+        bounds = {k: (lo, hi) for k, (lo, hi) in state["clip_bounds"].items()}
     wide = clean.apply_clip(wide, bounds)
     daily = clean.forward_fill(clean.reindex_daily(wide))
     frame = features.build_features(daily, spi_window_days=config.spi_window_days, fit_end=config.fit_end,
-                                    spi_fit_end=config.spi_fit_end)
+                                    spi_fit_end=config.spi_fit_end,
+                                    lst_drift_window_days=config.lst_drift_window_days,
+                                    state=state)
     frame = frame.merge(meta, left_on="region_id", right_index=True, how="left")
     frame = target.add_target(frame, config.horizon_days, use_vci=config.use_vci_for_ndvi,
                               fit_end=config.fit_end)
     return horizon.add_horizon_features(
         frame, horizon_days=config.horizon_days, spi_window_days=config.spi_window_days,
         fit_end=config.fit_end, leave_one_year_out=config.loyo_climatology,
+        tables=None if state is None else state["climatology"],
     )
 
 

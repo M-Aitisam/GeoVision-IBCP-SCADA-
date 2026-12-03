@@ -233,6 +233,26 @@ jobs:
           echo "Running: python -m app.ingestion.cli ${ARGS[*]}"
           python -m app.ingestion.cli "${ARGS[@]}" | tee "$GITHUB_STEP_SUMMARY"
 
+      # Module 9.3: nightly Sentinel-1 change detection. Without region ids the
+      # CLI examines the districts the flood engine flagged or, while the engine
+      # still lacks a multi-year Sentinel-1 baseline, the districts with heavy
+      # recent CHIRPS rainfall (bounded; see flood_extent.RAIN_SCREEN_*). Rain
+      # only picks where to look; SAR change decides. Runs before the analytics
+      # cascade so the flood stage scores tonight's extents. A failure here is
+      # reported but does not stop the cascade.
+      - name: Flood extent (screened districts)
+        if: always() && (github.event_name == 'schedule' || inputs.mode == 'daily')
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEE_PROJECT_ID: ${{ secrets.GEE_PROJECT_ID }}
+          GEE_SERVICE_ACCOUNT: ${{ secrets.GEE_SERVICE_ACCOUNT }}
+          GEE_PRIVATE_KEY: ${{ secrets.GEE_PRIVATE_KEY_BASE64 }}
+          GEE_ROI_PROVINCES: ${{ vars.GEE_ROI_PROVINCES }}
+        run: |
+          set -euo pipefail
+          python -m app.ingestion.cli flood-extent --date "$(date -u +%F)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       # Phase 32: the analytics cascade runs after ingestion, in the same job,
       # so a night's new observations are scored, baselined, turned into hazard
       # scores and evaluated for alerts before anyone looks at the dashboard.
