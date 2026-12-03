@@ -75,7 +75,7 @@ class User(Base):
         # silently locking that account out of everything. The same pattern
         # DroughtScore.severity already uses.
         CheckConstraint(
-            "role IN ('super_admin','admin','operator','user','viewer')",
+            "role IN ('super_admin','admin','operator','user','viewer','field_officer')",
             name="ck_user_role",
         ),
     )

@@ -15,6 +15,7 @@ from .endpoints import (
     ml_admin,
     ml_predict,
     notifications,
+    officer,
     soil,
 )
 
@@ -42,6 +43,9 @@ api_router.include_router(events.router, prefix="/events", tags=["Hazard Events"
 api_router.include_router(
     field_reports.router, prefix="/field", tags=["Field Verification"]
 )
+# Field officer dashboard: the only routes an officer's token reaches (see
+# app.core.deps.field_officer_may_call), every one scoped to assigned districts.
+api_router.include_router(officer.router, prefix="/officer", tags=["Field Officer"])
 api_router.include_router(flood.router, prefix="/flood", tags=["Flood SCADA"])
 api_router.include_router(soil.router, prefix="/soil", tags=["Soil Monitoring"])
 api_router.include_router(ml.router, prefix="/ml", tags=["ML Prediction"])

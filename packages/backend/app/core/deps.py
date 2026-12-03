@@ -74,6 +74,33 @@ PASSWORD_CHANGE_REQUIRED = HTTPException(
     ),
 )
 
+#: The field officer role. Officers work one or more assigned districts and
+#: reach the API only through the district-scoped /officer routes.
+FIELD_OFFICER = "field_officer"
+
+API_PREFIX = "/api/v1"
+#: Everything a field officer may call outside /officer: who am I, sign out,
+#: and change password (without it, an officer whose password an admin reset
+#: could never clear must_change_password). Every other route (admin, user
+#: management, the national map, ingestion, ML administration, alert
+#: actions, ...) answers 403 to an officer. This is
+#: deny-by-default on purpose: a route added later is closed to officers
+#: until someone decides otherwise, rather than open until someone notices.
+FIELD_OFFICER_PATHS = ("/auth/me", "/auth/logout", "/auth/change-password")
+FIELD_OFFICER_PREFIX = "/officer"
+
+
+def field_officer_may_call(path: str) -> bool:
+    """True when a field officer's token may be used on this request path."""
+    if path.startswith(API_PREFIX):
+        path = path[len(API_PREFIX):]
+    path = path.rstrip("/") or "/"
+    return (
+        path in FIELD_OFFICER_PATHS
+        or path == FIELD_OFFICER_PREFIX
+        or path.startswith(FIELD_OFFICER_PREFIX + "/")
+    )
+
 
 async def get_current_user(
     request: Request,
@@ -89,6 +116,10 @@ async def get_current_user(
     A soft-deleted account needs no check of its own here: deleting sets
     is_active False, so it is refused by the same branch that refuses a
     disabled one.
+
+    A field officer is confined to the /officer routes here, in the one
+    dependency every authenticated route shares, so hiding links in the
+    dashboard is never what keeps an officer out of the national views.
     """
     try:
         payload = decode_access_token(token)
@@ -114,6 +145,11 @@ async def get_current_user(
         if path not in PASSWORD_CHANGE_ALLOWED_PATHS:
             raise PASSWORD_CHANGE_REQUIRED
 
+    if user.role == FIELD_OFFICER and not field_officer_may_call(request.url.path):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Field officer accounts can only use the field officer dashboard",
+        )
     return user
 
 
@@ -142,3 +178,4 @@ def require_roles(*roles: str) -> Callable:
 require_operator = require_roles("super_admin", "admin", "operator")
 require_admin = require_roles("super_admin", "admin")
 require_super_admin = require_roles("super_admin")
+require_field_officer = require_roles(FIELD_OFFICER)
