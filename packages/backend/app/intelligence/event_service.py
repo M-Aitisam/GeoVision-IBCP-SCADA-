@@ -166,6 +166,43 @@ EXTENT_MAX_AGE_DAYS = 12
 #: multi-year climatology, so it is reported as lower than a baseline score.
 PIXEL_CHANGE_CONFIDENCE = 0.5
 
+#: Above this share of new water on cropland, the flood reason says that
+#: irrigation (rice paddy) may account for part of the detection.
+CROPLAND_CAVEAT_SHARE = 0.5
+
+
+def cropland_caveat(extent: Any) -> Optional[str]:
+    """The paddy-irrigation caveat for an fx3 extent, or None.
+
+    Reads the summary stored with the polygons (flood_extent fx3). It never
+    changes the score: SAR cannot separate a flooded paddy from a flood, so
+    the reader is told rather than the number being quietly discounted.
+    """
+    geometry = getattr(extent, "geometry", None)
+    summary = (geometry.get("summary") or {}) if isinstance(geometry, dict) else {}
+    crop = summary.get("inundation_cropland_km2")
+    total = getattr(extent, "inundation_area_km2", None)
+    seasonal = summary.get("inundation_seasonal_km2")
+    if total and seasonal is not None:
+        # fx4: recurrence evidence, not just land cover.
+        seasonal_crop = summary.get("inundation_seasonal_cropland_km2") or 0.0
+        if seasonal / total < CROPLAND_CAVEAT_SHARE:
+            return None
+        return (
+            f"{seasonal / total:.0%} of the new water also appeared in the same season in most "
+            f"earlier years ({seasonal_crop / total:.0%} on cropland), as seasonal paddy or "
+            "irrigation does; the rest is unusual for the season. Field confirmation is advised."
+        )
+    if not crop or not total:
+        return None
+    share = crop / total
+    if share < CROPLAND_CAVEAT_SHARE:
+        return None
+    return (
+        f"{share:.0%} of the new water lies on cropland; irrigated paddy can look "
+        "like flooding to radar, so field confirmation is advised."
+    )
+
 
 def _flood_row(
     region_id: str,
@@ -326,6 +363,9 @@ async def detect_floods(
             f"({extent.pre_window_start}..{extent.pre_window_end} vs to "
             f"{extent.observation_date}; no multi-year baseline): {assessment.reason}"
         )
+        caveat = cropland_caveat(extent)
+        if caveat:
+            assessment.reason = f"{assessment.reason} {caveat}"
         rows[region_id] = _flood_row(
             region_id,
             reference_date,

@@ -447,6 +447,9 @@ async def compute_hazards(
 
     # Previous cycle's levels, for persistence counting.
     previous = await _previous_levels(db, reference_date)
+    # Flood and building damage are written earlier in the same cycle by
+    # their own stages (STAGE_FLOOD, STAGE_DAMAGE run before STAGE_HAZARDS).
+    event_hazards = await _stored_event_hazards(db, reference_date)
 
     rows_out: list[dict[str, Any]] = []
     for region_id, metrics in by_region.items():
@@ -478,17 +481,24 @@ async def compute_hazards(
             lst_day_z=z("lst_day_c"), lst_night_z=z("lst_night_c"),
             lst_day_value=val("lst_day_c"), baseline_years=years, data_quality=quality,
         )
-        fused = hazard_engine.multi_hazard(
-            {
-                hazard_engine.HAZARD_DROUGHT: drought,
-                hazard_engine.HAZARD_CROP: crop,
-                hazard_engine.HAZARD_HEAT: heat,
-                # Flood requires SAR change detection against a pre-event
-                # baseline; not computed here, and excluded rather than
-                # defaulted to zero so the fusion renormalises honestly.
-                hazard_engine.HAZARD_FLOOD: None,
-            }
-        )
+        components = {
+            hazard_engine.HAZARD_DROUGHT: drought,
+            hazard_engine.HAZARD_CROP: crop,
+            hazard_engine.HAZARD_HEAT: heat,
+            # Flood and damage come from their own stages' stored scores. A
+            # district they did not assess gets None: excluded and the weights
+            # renormalised, never defaulted to zero risk.
+            hazard_engine.HAZARD_FLOOD: event_hazards.get((region_id, hazard_engine.HAZARD_FLOOD)),
+            hazard_engine.HAZARD_DAMAGE: event_hazards.get((region_id, hazard_engine.HAZARD_DAMAGE)),
+        }
+        weights = hazard_engine.fusion_weights(components)
+        fused = hazard_engine.multi_hazard(components, weights=weights)
+        coverage = hazard_engine.fusion_coverage(components, weights)
+        if fused.score is not None and coverage["missing"]:
+            fused.reason = (
+                f"{fused.reason} Not assessed this cycle: "
+                f"{', '.join(h.replace('_', ' ') for h in coverage['missing'])}."
+            )
 
         for outcome in (drought, crop, heat, fused):
             prior_level, prior_streak = previous.get((region_id, outcome.hazard), (None, 0))
@@ -501,7 +511,11 @@ async def compute_hazards(
                     "score": None if outcome.score is None else round(outcome.score, 1),
                     "level": outcome.level,
                     "confidence": outcome.confidence,
-                    "contributors": {"items": [c.to_json() for c in outcome.contributors]},
+                    "contributors": (
+                        {"items": [c.to_json() for c in outcome.contributors], "coverage": coverage}
+                        if outcome is fused
+                        else {"items": [c.to_json() for c in outcome.contributors]}
+                    ),
                     "primary_driver": outcome.primary_driver,
                     "reason": outcome.reason,
                     "previous_level": prior_level,
@@ -526,6 +540,38 @@ async def compute_hazards(
     }
     logger.info("hazards: %s", result.details)
     return result
+
+
+async def _stored_event_hazards(
+    db: AsyncSession, reference_date: date
+) -> dict[tuple[str, str], "hazard_engine.HazardResult"]:
+    """This cycle's scored flood and building-damage results, per region.
+
+    Only rows with status 'ok' and a score are returned: an INSUFFICIENT_DATA
+    flood row means "not checked", which the fusion must treat as missing.
+    """
+    rows = (
+        await db.execute(
+            select(HazardScore).where(
+                HazardScore.reference_date == reference_date,
+                HazardScore.hazard.in_((hazard_engine.HAZARD_FLOOD, hazard_engine.HAZARD_DAMAGE)),
+                HazardScore.score.isnot(None),
+                HazardScore.status == "ok",
+            )
+        )
+    ).scalars().all()
+    return {
+        (r.region_id, r.hazard): hazard_engine.HazardResult(
+            hazard=r.hazard,
+            score=float(r.score),
+            level=r.level,
+            confidence=r.confidence,
+            primary_driver=r.primary_driver,
+            reason=r.reason or "",
+            status=r.status,
+        )
+        for r in rows
+    }
 
 
 async def _previous_levels(

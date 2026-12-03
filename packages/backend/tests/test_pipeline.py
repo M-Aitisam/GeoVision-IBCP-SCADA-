@@ -96,7 +96,11 @@ def narrow_settings(start: date = date(2026, 8, 1)):
     Without this, a cold-start daily run legitimately spans 2016..2026 and the
     stub replays its canned records once per chunk, obscuring what is asserted.
     """
-    return ingestion_settings.model_copy(update={"GEE_HISTORICAL_START": start})
+    return ingestion_settings.model_copy(update={"GEE_HISTORICAL_START": start, "GEE_TARGET_END": CUTOFF})
+
+
+#: The requested cutoff these tests are written against (the default is today).
+CUTOFF = date(2026, 8, 19)
 
 
 def build(store, narrow: bool = True, **kwargs) -> IngestionPipeline:
@@ -107,7 +111,7 @@ def build(store, narrow: bool = True, **kwargs) -> IngestionPipeline:
         client=FakeClient(),
         roi=roi,
         extractor=stub,
-        settings=narrow_settings() if narrow else ingestion_settings,
+        settings=narrow_settings() if narrow else ingestion_settings.model_copy(update={"GEE_TARGET_END": CUTOFF}),
     )
 
 
@@ -476,3 +480,41 @@ async def test_losing_the_lease_mid_run_stops_early_and_keeps_progress(store):
     # Exactly one chunk got through before the lease was lost.
     assert outcome.chunks_processed == 1
     assert store.rows, "records from the completed chunk must survive"
+
+
+# --- stale run reconciliation ----------------------------------------------
+
+
+class _ReapingStore:
+    """Wraps the test store and records whether the pipeline reaped first."""
+
+    def __init__(self, inner, fail=False):
+        self._inner = inner
+        self.reaped = 0
+        self.fail = fail
+
+    async def reap_abandoned_runs(self):
+        if self.fail:
+            raise RuntimeError("db hiccup")
+        self.reaped += 1
+        return 0
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+@pytest.mark.asyncio
+async def test_run_reaps_abandoned_runs_before_starting(store):
+    wrapped = _ReapingStore(store)
+    records = {name: records_for(name) for name in DATASETS}
+    result = await build(wrapped, records_by_dataset=records).run(mode="daily", today=date(2026, 8, 21))
+    assert wrapped.reaped == 1
+    assert result.status == STATUS_SUCCESS
+
+
+@pytest.mark.asyncio
+async def test_a_failing_reap_does_not_stop_ingestion(store):
+    wrapped = _ReapingStore(store, fail=True)
+    records = {name: records_for(name) for name in DATASETS}
+    result = await build(wrapped, records_by_dataset=records).run(mode="daily", today=date(2026, 8, 21))
+    assert result.status == STATUS_SUCCESS

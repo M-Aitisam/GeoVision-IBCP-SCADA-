@@ -636,6 +636,38 @@ def multi_hazard(
     )
 
 
+def fusion_weights(components: dict[str, Optional[HazardResult]]) -> dict[str, float]:
+    """The weight set a region's fusion uses.
+
+    Building damage joins the index only where it was actually assessed for
+    this cycle (a scored result); everywhere else the default four-hazard set
+    applies, so an unassessed impact never drags the index down.
+    """
+    damage = components.get(HAZARD_DAMAGE)
+    if damage is not None and damage.score is not None:
+        return MULTI_HAZARD_WEIGHTS_WITH_DAMAGE
+    return MULTI_HAZARD_WEIGHTS
+
+
+def fusion_coverage(
+    components: dict[str, Optional[HazardResult]], weights: dict[str, float]
+) -> dict[str, Any]:
+    """Which hazards fed the fused index and which were missing.
+
+    `complete` is true only when every weighted hazard was scored. A partial
+    index is still useful, but a reader must be able to tell that, for
+    example, flood was not assessed rather than assessed as zero.
+    """
+    assessed = [h for h in weights if components.get(h) is not None and components[h].score is not None]
+    missing = [h for h in weights if h not in assessed]
+    return {
+        "assessed": assessed,
+        "missing": missing,
+        "complete": not missing,
+        "weight_coverage": round(sum(weights[h] for h in assessed) / sum(weights.values()), 3),
+    }
+
+
 def explain(result: HazardResult) -> dict[str, Any]:
     """Phase 14 — the "why is this region at risk?" payload.
 

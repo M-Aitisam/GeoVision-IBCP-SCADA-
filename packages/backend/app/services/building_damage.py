@@ -132,6 +132,8 @@ class Extraction:
     post_scenes: int
     buildings_in_area: int
     features: list[dict] = field(default_factory=list)
+    #: Unflooded buildings just outside the flood area, measured the same way.
+    controls: list[dict] = field(default_factory=list)
 
 
 def _extract(
@@ -205,7 +207,48 @@ def _extract(
         description=f"measure {min(result.buildings_in_area, params.max_buildings)} footprints",
     )
     result.features = (payload or {}).get("features", [])
+
+    # Control buildings: a ring CONTROL_RING_INNER_M..CONTROL_RING_OUTER_M
+    # outside the (buffered) flood area, same scenes. Their change is what
+    # speckle and season alone produce; see engine.noise_floor_pct.
+    ring = area.buffer(CONTROL_RING_OUTER_M).difference(area.buffer(CONTROL_RING_INNER_M), 10)
+    controls = ee.FeatureCollection(footprints_asset).filterBounds(ring).limit(MAX_CONTROL_BUILDINGS).map(
+        lambda f: ee.Feature(f.geometry(), {})
+    )
+    measured_controls = stack.reduceRegions(
+        collection=controls,
+        reducer=ee.Reducer.mean().combine(ee.Reducer.count(), sharedInputs=True),
+        scale=10,
+    )
+    try:
+        control_payload = client.with_retry(
+            lambda: measured_controls.select(["pre_mean", "post_mean", "pre_count", "post_count", "water_mean"],
+                                             None, False).getInfo(),
+            description="measure control footprints outside the flood",
+        )
+        result.controls = [f.get("properties") or {} for f in (control_payload or {}).get("features", [])]
+    except Exception as exc:  # noqa: BLE001 - no floor is recorded, never invented
+        logger.warning("control footprints could not be measured: %s", type(exc).__name__)
     return result
+
+
+#: Control ring around the flood area, metres beyond its buffered edge.
+CONTROL_RING_INNER_M = 500.0
+CONTROL_RING_OUTER_M = 3000.0
+MAX_CONTROL_BUILDINGS = 500
+
+
+def control_noise_floor(controls: list[dict], params: engine.BuildingDamageParameters) -> tuple[Optional[float], int]:
+    """Noise floor from measured control buildings (dry, enough pixels), and how many counted."""
+    changes = []
+    for props in controls:
+        pixels = min(int(props.get("pre_count") or 0), int(props.get("post_count") or 0))
+        water = props.get("water_mean")
+        if pixels < params.min_pixels or (isinstance(water, (int, float)) and water > 0):
+            continue
+        changes.append(engine.signed_change_pct(_db(props.get("pre_mean")), _db(props.get("post_mean"))))
+    usable = [c for c in changes if c is not None]
+    return engine.noise_floor_pct(usable), len(usable)
 
 
 async def _flood_extent(
@@ -296,6 +339,10 @@ async def run_assessment(
             raise AssessmentError(STATUS_NO_BUILDINGS, "no building footprints inside the flood area")
 
         source = app_settings.BUILDING_FOOTPRINTS_SOURCE
+        noise_floor, n_controls = control_noise_floor(extraction.controls, params)
+        row.parameters = {**(row.parameters or {}), "control_buildings": n_controls,
+                          "noise_floor_change_pct": noise_floor,
+                          "noise_quantile": engine.NOISE_QUANTILE}
         clean, invalid = clean_polygons(extraction.features)
         row.invalid_geometries = invalid
         counts = engine.DamageCounts()
@@ -313,7 +360,7 @@ async def run_assessment(
             verdict = engine.assess_building(
                 pre_db=pre_db, post_db=post_db, pixel_count=pixels,
                 post_water_fraction=water if isinstance(water, (int, float)) else None,
-                params=params,
+                params=params, noise_floor=noise_floor,
             )
             counts.add(verdict.classification, verdict.reason)
             buildings.append({
@@ -331,10 +378,15 @@ async def run_assessment(
         _apply_counts(row, counts)
         truncated = extraction.buildings_in_area > params.max_buildings
         row.status = STATUS_PARTIAL if truncated else STATUS_OK
-        row.status_detail = (
-            f"assessed {len(buildings)} of {extraction.buildings_in_area} footprints in the flood "
-            f"area (cap {params.max_buildings})" if truncated else None
-        )
+        notes = []
+        if truncated:
+            notes.append(f"assessed {len(buildings)} of {extraction.buildings_in_area} footprints in the "
+                         f"flood area (cap {params.max_buildings})")
+        if noise_floor is None:
+            notes.append(f"only {n_controls} usable unflooded control buildings (need "
+                         f"{engine.MIN_CONTROL_BUILDINGS}); no speckle noise floor was applied, so "
+                         "PARTIAL/DESTROYED verdicts are less certain")
+        row.status_detail = "; ".join(notes) or None
     except AssessmentError as exc:
         row.status, row.status_detail = exc.status, exc.detail
 

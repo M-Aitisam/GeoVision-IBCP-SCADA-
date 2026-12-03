@@ -65,12 +65,22 @@ from app.databases.timestampdb.events import FloodExtent
 from app.ingestion.config import IngestionSettings, ingestion_settings
 from app.ingestion.extractor import Extractor
 from app.ingestion.gee_client import EarthEngineClient
-from app.ingestion.registry import DATASETS, DerivedSpec
+from app.ingestion.registry import DATASETS, FUTURE_DATASETS, DerivedSpec
 from app.intelligence import flood as flood_engine
 
 logger = logging.getLogger(__name__)
 
-EXTENT_VERSION = "fx2"
+# fx3 (over fx2): permanent water also includes JRC Global Surface Water, new
+# inundation must show a real backscatter DROP, and specks below the minimum
+# mapping unit are removed.
+# fx4 (over fx3): same-season recurrence. New water that Sentinel-1 also saw
+# in the same calendar window in most earlier years is reported as SEASONAL
+# (on cropland: most likely paddy or irrigation), apart from water that is
+# unusual for the season. Detection and the hazard score are unchanged: a
+# district whose river floods every monsoon is still flooded, so seasonal
+# water is labelled, never subtracted. Older rows stay readable; the version
+# says which rule produced each one.
+EXTENT_VERSION = "fx4"
 
 # ---------------------------------------------------------------------------
 # Parameters — documented here, not scattered through the code.
@@ -103,6 +113,54 @@ LOW_LYING_RADIUS_M = 2000.0
 #: VECTOR_SCALE_M (1 km² is 100 cells) for progression phases.
 MIN_INUNDATION_KM2 = 1.0
 
+#: JRC Global Surface Water (1984-2021) occurrence, in percent of valid
+#: observations, at or above which a pixel is PERMANENT water. A 30-day
+#: Sentinel-1 reference alone misses rivers that happened to be low that month
+#: and so redraws the riverbed as "new" flood; JRC fixes that from 38 years of
+#: Landsat. 80 % is the conventional "permanent" cut for this layer.
+JRC_PERMANENT_OCCURRENCE_PCT = 80
+
+#: New inundation must be darker than the pre-flood reference by at least
+#: this much (dB), as well as below the water cut. A pixel hovering at -14.8 dB
+#: before and -15.2 dB after crosses the threshold on speckle alone; a real
+#: land-to-water transition drops several dB. 3 dB is the usual SAR
+#: change-detection margin (a halving of backscattered power).
+MIN_BACKSCATTER_DROP_DB = 3.0
+
+#: Minimum mapping unit: connected clusters smaller than this many pixels at
+#: VECTOR_SCALE_M (4 px = 4 ha at 100 m) are dropped as residual speckle.
+MIN_CLUSTER_PIXELS = 4
+
+#: Rainfall screening, used when the flood engine has flagged nothing (it
+#: needs a multi-year Sentinel-1 baseline that does not exist yet). Rain does
+#: not detect anything: it only chooses which districts get the SAR change
+#: test, and the SAR result alone decides whether there is flood.
+#: ESA WorldCover 10 m land cover; class 40 is cropland. Used for context
+#: only: in Punjab's rice belt, paddy transplanting (June-July) floods fields
+#: and Sentinel-1 cannot tell that from a flood. How much new water lies on
+#: cropland is reported beside every extent; it is never subtracted.
+WORLDCOVER_ASSET = "ESA/WorldCover/v200"
+WORLDCOVER_CROPLAND = 40
+
+#: fx4 same-season recurrence: the during window shifted back 1..N years.
+#: Sentinel-1 IW coverage of Pakistan is continuous from 2015 (S1A); 2014
+#: had too few passes to judge a season.
+RECURRENCE_YEARS = 5
+RECURRENCE_EARLIEST = date(2015, 1, 1)
+#: Share of those same-season passes in which the pixel was water, at or
+#: above which this event's new water is "seasonal" rather than unusual.
+RECURRENCE_MIN_SHARE = 0.6
+#: Passes needed before recurrence is judged at all; with fewer the pixel's
+#: recurrence is "unknown" and is reported as such.
+RECURRENCE_MIN_PASSES = 4
+
+RAIN_SCREEN_WINDOW_DAYS = 10
+#: How far back the wettest spell is searched. CHIRPS arrives weeks late, and
+#: flood water can stand for weeks after the rain that caused it.
+RAIN_SCREEN_LOOKBACK_DAYS = 30
+RAIN_SCREEN_MIN_MM = 75.0
+RAIN_SCREEN_MAX_DISTRICTS = 15
+
 STATUS_OK = "ok"
 STATUS_NO_PRE = "no_pre_reference"
 STATUS_NO_DURING = "no_during_scenes"
@@ -114,6 +172,30 @@ DEFAULT_SEVERITIES = (
     flood_engine.MAJOR,
     flood_engine.SEVERE,
 )
+
+
+def recurrence_windows(
+    windows: "ChangeWindows",
+    years: int = RECURRENCE_YEARS,
+    earliest: date = RECURRENCE_EARLIEST,
+) -> list[tuple[date, date]]:
+    """The during window in each of the previous `years` years (inclusive ends).
+
+    29 February maps to 28 February. Years starting before `earliest` (no
+    usable Sentinel-1 record) are left out rather than treated as dry.
+    """
+    def back(d: date, k: int) -> date:
+        try:
+            return d.replace(year=d.year - k)
+        except ValueError:  # 29 Feb in a non-leap year
+            return d.replace(year=d.year - k, day=28)
+
+    out = []
+    for k in range(1, max(0, years) + 1):
+        start, end = back(windows.during_start, k), back(windows.during_end, k)
+        if start >= earliest:
+            out.append((start, end))
+    return out
 
 
 class ExtentUnavailable(RuntimeError):
@@ -268,6 +350,13 @@ class RegionExtent:
     inundation_area_km2: Optional[float] = None
     low_lying_area_km2: Optional[float] = None
     inundation_low_lying_km2: Optional[float] = None
+    inundation_cropland_km2: Optional[float] = None
+    #: fx4: new water that recurs in the same season (and the part of it on
+    #: cropland), and new water whose recurrence could not be judged.
+    inundation_seasonal_km2: Optional[float] = None
+    inundation_seasonal_cropland_km2: Optional[float] = None
+    inundation_recurrence_unknown_km2: Optional[float] = None
+    recurrence_years: int = 0
     polygon_count: int = 0
     pre_scene_count: int = 0
     during_scene_count: int = 0
@@ -285,6 +374,11 @@ class RegionExtent:
             "inundation_area_km2": self.inundation_area_km2,
             "low_lying_area_km2": self.low_lying_area_km2,
             "inundation_low_lying_km2": self.inundation_low_lying_km2,
+            "inundation_cropland_km2": self.inundation_cropland_km2,
+            "inundation_seasonal_km2": self.inundation_seasonal_km2,
+            "inundation_seasonal_cropland_km2": self.inundation_seasonal_cropland_km2,
+            "inundation_recurrence_unknown_km2": self.inundation_recurrence_unknown_km2,
+            "recurrence_years": self.recurrence_years,
             "polygon_count": self.polygon_count,
             "pre_scene_count": self.pre_scene_count,
             "during_scene_count": self.during_scene_count,
@@ -403,19 +497,63 @@ def _vectorise(
     )
     pre_water = reference.lt(spec.threshold).And(flat)
     during_water = event.lt(spec.threshold).And(flat)
-    inundation = during_water.And(pre_water.Not())
+    # Permanent water: wet in this reference OR wet in most of JRC's 38-year
+    # record. `occurrence` is masked where water was never seen, so unmask(0).
+    jrc_permanent = (
+        ee.Image(FUTURE_DATASETS["global_surface_water"].asset_id)
+        .select("occurrence")
+        .unmask(0)
+        .gte(JRC_PERMANENT_OCCURRENCE_PCT)
+    )
+    permanent = pre_water.Or(jrc_permanent)
+    # S1_GRD in Earth Engine is already in dB, so a difference is a dB change.
+    darkened = event.subtract(reference).lte(-MIN_BACKSCATTER_DROP_DB)
+    candidate = during_water.And(permanent.Not()).And(darkened)
+    # Minimum mapping unit: drop isolated specks the speckle filter left.
+    inundation = candidate.And(
+        candidate.selfMask().connectedPixelCount(MIN_CLUSTER_PIXELS * 4, True)
+        .gte(MIN_CLUSTER_PIXELS)
+        .unmask(0)
+    )
     low_lying = srtm.subtract(
         srtm.focal_min(LOW_LYING_RADIUS_M, "circle", "meters")
     ).lte(LOW_LYING_RELATIVE_M)
 
+    cropland = (
+        ee.ImageCollection(WORLDCOVER_ASSET).first().select("Map").eq(WORLDCOVER_CROPLAND)
+    )
+
+    # fx4: same-season recurrence. Every Sentinel-1 pass in this calendar
+    # window in earlier years, each speckle-filtered and thresholded like the
+    # event; `share` is the fraction of those passes that saw water.
+    past_windows = recurrence_windows(windows)
+    if past_windows:
+        past = scenes(*past_windows[0])
+        for start, end in past_windows[1:]:
+            past = past.merge(scenes(start, end))
+        wet = past.map(lambda im: despeckle(im).lt(spec.threshold).rename("wet"))
+        has_past = past.size().gt(0)
+        passes = ee.Image(ee.Algorithms.If(has_past, wet.count(), ee.Image(0))).unmask(0)
+        share = ee.Image(ee.Algorithms.If(has_past, wet.mean(), ee.Image(0))).unmask(0)
+        judged = passes.gte(RECURRENCE_MIN_PASSES)
+        seasonal = share.gte(RECURRENCE_MIN_SHARE).And(judged)
+    else:
+        share = ee.Image(0)
+        judged = ee.Image(0)
+        seasonal = ee.Image(0)
     km2 = ee.Image.pixelArea().divide(1e6)
     areas = ee.Image.cat([
         km2.updateMask(during_water).rename("water"),
-        km2.updateMask(pre_water).rename("permanent"),
+        km2.updateMask(permanent).rename("permanent"),
         km2.updateMask(inundation).rename("inundation"),
         km2.updateMask(low_lying).rename("low_lying"),
         km2.updateMask(inundation.And(low_lying)).rename("inundation_low"),
+        km2.updateMask(inundation.And(cropland)).rename("inundation_crop"),
+        km2.updateMask(inundation.And(seasonal)).rename("inundation_seasonal"),
+        km2.updateMask(inundation.And(seasonal).And(cropland)).rename("inundation_seasonal_crop"),
+        km2.updateMask(inundation.And(judged.Not())).rename("inundation_recurrence_unknown"),
     ])
+    share_band = share.rename("share")
     inundation_mask = inundation.selfMask()
     targets = regions.filter(ee.Filter.inList(s.GEE_ROI_ID_PROPERTY, _gee_ids(assessable)))
 
@@ -433,11 +571,25 @@ def _vectorise(
                 {"area_km2": f.geometry().area(maxError=SIMPLIFY_METRES).divide(1e6)}
             )
         )
+        # fx4: each polygon carries the mean same-season water share of its
+        # pixels, so the map can tell recurring (paddy-like) water from new.
+        vectors = vectors.limit(MAX_POLYGONS, "area_km2", False).map(
+            lambda f: f.set("seasonal_share", share_band.reduceRegion(
+                reducer=ee.Reducer.mean(), geometry=f.geometry(), scale=VECTOR_SCALE_M,
+                maxPixels=1e8, bestEffort=True,
+            ).get("share"))
+        )
         return ee.Feature(None, {
             "region_id": ee.Algorithms.String(feature.get(s.GEE_ROI_ID_PROPERTY)),
             "areas": sums,
-            "water": vectors.limit(MAX_POLYGONS, "area_km2", False),
-            "polygon_count": vectors.size(),
+            # An ee.List, not the FeatureCollection itself: a collection held as
+            # a feature PROPERTY serialises through getInfo() as an empty
+            # {type, columns} stub, which silently dropped every polygon.
+            "water": vectors.toList(MAX_POLYGONS),
+            "polygon_count": inundation_mask.reduceToVectors(
+                geometry=geom, scale=VECTOR_SCALE_M, geometryType="polygon",
+                eightConnected=True, maxPixels=1e9, bestEffort=True,
+            ).size(),
         })
 
     payload = client.with_retry(
@@ -456,7 +608,18 @@ def _vectorise(
             continue
         sums = props.get("areas") or {}
         water_fc = props.get("water") or {}
-        raw = water_fc.get("features", []) if isinstance(water_fc, dict) else []
+        if isinstance(water_fc, list):
+            raw = water_fc
+        elif isinstance(water_fc, dict):
+            raw = water_fc.get("features", [])
+        else:
+            raw = []
+        if count_polygons := int(props.get("polygon_count") or 0):
+            if not raw:
+                # Polygons were counted but none came back: report it instead of
+                # storing an "assessed, nothing found" row that hides a fault.
+                logger.warning("flood extent %s: %d polygon(s) counted, none returned",
+                               region_id, count_polygons)
         polygons, dropped = clean_polygons(raw)
         count = int(props.get("polygon_count") or len(raw))
         extent.geometry = {"type": "FeatureCollection", "features": polygons} if polygons else None
@@ -468,6 +631,30 @@ def _vectorise(
         extent.inundation_area_km2 = _round(sums.get("inundation"))
         extent.low_lying_area_km2 = _round(sums.get("low_lying"))
         extent.inundation_low_lying_km2 = _round(sums.get("inundation_low"))
+        extent.inundation_cropland_km2 = _round(sums.get("inundation_crop"))
+        extent.recurrence_years = len(past_windows)
+        if past_windows:
+            extent.inundation_seasonal_km2 = _round(sums.get("inundation_seasonal"))
+            extent.inundation_seasonal_cropland_km2 = _round(sums.get("inundation_seasonal_crop"))
+            extent.inundation_recurrence_unknown_km2 = _round(sums.get("inundation_recurrence_unknown"))
+        if extent.geometry is not None:
+            # GeoJSON foreign member: carried with the polygons it describes,
+            # ignored by map libraries, and needs no new column.
+            extent.geometry["summary"] = {
+                "inundation_cropland_km2": extent.inundation_cropland_km2,
+                "inundation_seasonal_km2": extent.inundation_seasonal_km2,
+                "inundation_seasonal_cropland_km2": extent.inundation_seasonal_cropland_km2,
+                "inundation_recurrence_unknown_km2": extent.inundation_recurrence_unknown_km2,
+                "cropland_source": f"{WORLDCOVER_ASSET} class {WORLDCOVER_CROPLAND}",
+                "method": {
+                    "jrc_permanent_occurrence_pct": JRC_PERMANENT_OCCURRENCE_PCT,
+                    "min_backscatter_drop_db": MIN_BACKSCATTER_DROP_DB,
+                    "min_cluster_pixels": MIN_CLUSTER_PIXELS,
+                    "recurrence_windows": [[a.isoformat(), b.isoformat()] for a, b in past_windows],
+                    "recurrence_min_share": RECURRENCE_MIN_SHARE,
+                    "recurrence_min_passes": RECURRENCE_MIN_PASSES,
+                },
+            }
     return extents
 
 
@@ -570,6 +757,85 @@ async def vectorise_and_store(
     return result
 
 
+def select_rain_candidates(
+    totals: dict[str, Optional[float]],
+    *,
+    min_mm: float = RAIN_SCREEN_MIN_MM,
+    limit: int = RAIN_SCREEN_MAX_DISTRICTS,
+) -> list[str]:
+    """Districts whose recent rainfall warrants a SAR look, wettest first.
+
+    Bounded by `limit` so one wet week cannot launch 119 Earth Engine jobs.
+    Ties break on region id so the choice is reproducible.
+    """
+    wet = [(rid, mm) for rid, mm in totals.items() if mm is not None and mm >= min_mm]
+    wet.sort(key=lambda t: (-t[1], t[0]))
+    return [rid for rid, _ in wet[: max(0, limit)]]
+
+
+def wettest_spells(
+    daily: dict[str, dict[date, float]], *, window_days: int = RAIN_SCREEN_WINDOW_DAYS
+) -> dict[str, tuple[float, date]]:
+    """Per district, the largest `window_days` rainfall sum and the day it began.
+
+    Missing days count as no observation, not as zero rain: a window is summed
+    over the days that exist. Every window start present in the data is tried.
+    """
+    out: dict[str, tuple[float, date]] = {}
+    span = timedelta(days=window_days - 1)
+    for region_id, by_day in daily.items():
+        days = sorted(by_day)
+        best: Optional[tuple[float, date]] = None
+        for start in days:
+            total = sum(v for d, v in by_day.items() if start <= d <= start + span)
+            if best is None or total > best[0]:
+                best = (total, start)
+        if best is not None:
+            out[region_id] = best
+    return out
+
+
+async def rainfall_totals(
+    db: AsyncSession,
+    end: date,
+    days: int = RAIN_SCREEN_WINDOW_DAYS,
+    lookback_days: int = RAIN_SCREEN_LOOKBACK_DAYS,
+) -> tuple[dict[str, float], Optional[date], dict[str, date]]:
+    """Wettest `days`-day CHIRPS spell per district within `lookback_days` of `end`.
+
+    CHIRPS reaches the database weeks late, so a window ending today is
+    usually empty; the lookback lets the screen see the most recent rain that
+    has actually arrived. Returns (spell totals, newest CHIRPS day seen, spell
+    start per district). Newest is None when there is no rainfall data at all:
+    "no data" is reported as such, never as "no rain".
+    """
+    from app.databases.timestampdb.models import SatelliteObservation as Obs
+
+    start = end - timedelta(days=lookback_days - 1)
+    rows = (
+        await db.execute(
+            select(Obs.region_id, Obs.observation_date, Obs.value).where(
+                Obs.dataset == "chirps",
+                Obs.metric == "rainfall_mm",
+                Obs.value.isnot(None),
+                Obs.observation_date >= start,
+                Obs.observation_date <= end,
+            )
+        )
+    ).all()
+    daily: dict[str, dict[date, float]] = {}
+    for region_id, day, value in rows:
+        bucket = daily.setdefault(str(region_id), {})
+        bucket[day] = bucket.get(day, 0.0) + float(value)
+    spells = wettest_spells(daily, window_days=days)
+    newest = max((r[1] for r in rows), default=None)
+    return (
+        {rid: total for rid, (total, _) in spells.items()},
+        newest,
+        {rid: onset for rid, (_, onset) in spells.items()},
+    )
+
+
 class NoTargets(LookupError):
     """Nothing to assess: no flood cycle yet and no districts named."""
 
@@ -604,6 +870,7 @@ async def detect_for_date(
     from app.intelligence.events import RESOLVED
 
     explicit = [r.strip() for r in (region_ids or []) if r and r.strip()]
+    rain_onset: Optional[date] = None
     target = reference_date
     if target is None:
         if explicit:
@@ -617,7 +884,10 @@ async def detect_for_date(
                 select(func.max(HazardScore.reference_date)).where(HazardScore.hazard == "flood")
             )
     if target is None:
-        raise NoTargets("no flood scores have been computed; run a cycle first, or pass region_id")
+        # No flood score has ever been computed (the engine needs a Sentinel-1
+        # baseline that does not exist yet). Rainfall screening can still pick
+        # districts to examine, so run for today rather than refusing.
+        target = datetime.now(timezone.utc).date()
 
     scores = {
         r.region_id: r
@@ -642,14 +912,48 @@ async def detect_for_date(
         if unknown:
             raise UnknownRegions(unknown)
         chosen = explicit
+        selection: dict[str, Any] = {"method": "explicit"}
     else:
         chosen = [rid for rid, s in scores.items() if s.level in DEFAULT_SEVERITIES]
+        selection = {"method": "flood_engine"}
+        if not chosen:
+            totals, newest_rain, spell_start = await rainfall_totals(db, target)
+            chosen = select_rain_candidates(totals)
+            # One shared onset (the earliest spell start among the chosen
+            # districts) keeps this to a single Earth Engine job, and ends the
+            # pre-flood reference before any of the rain began.
+            if chosen:
+                rain_onset = min(spell_start[r] for r in chosen)
+            selection = {
+                "method": "rainfall_screen",
+                "window_days": RAIN_SCREEN_WINDOW_DAYS,
+                "lookback_days": RAIN_SCREEN_LOOKBACK_DAYS,
+                "min_rain_mm": RAIN_SCREEN_MIN_MM,
+                "max_districts": RAIN_SCREEN_MAX_DISTRICTS,
+                "districts_with_rainfall_data": len(totals),
+                "newest_rainfall_date": newest_rain.isoformat() if newest_rain else None,
+                "rain_mm": {rid: round(totals[rid], 1) for rid in chosen},
+                "rain_onset": rain_onset.isoformat() if chosen else None,
+            }
 
     if not chosen:
+        if selection["method"] == "rainfall_screen" and not selection["districts_with_rainfall_data"]:
+            detail = (
+                f"no flood severity flagged and no CHIRPS rainfall in the {RAIN_SCREEN_LOOKBACK_DAYS} "
+                f"days to {target.isoformat()}, so no district could be screened (rainfall data "
+                "unavailable, not 'no rain'); pass region_id to choose districts"
+            )
+        else:
+            detail = (
+                "no district reached a flood severity, and none had "
+                f">= {RAIN_SCREEN_MIN_MM:.0f} mm of rain in any {RAIN_SCREEN_WINDOW_DAYS}-day spell "
+                f"of the last {RAIN_SCREEN_LOOKBACK_DAYS} days; pass region_id to choose districts"
+            )
         return {
             "reference_date": target.isoformat(),
             "regions_requested": 0,
-            "detail": "no district reached a flood severity worth assessing; pass region_id to choose districts",
+            "selection": selection,
+            "detail": detail,
         }
 
     def target_row(rid: str) -> tuple[str, Optional[str], Optional[float]]:
@@ -670,10 +974,11 @@ async def detect_for_date(
     ).scalars().all()
     event_for = {e.region_id: e for e in events}
 
+    default_onset = rain_onset if selection["method"] == "rainfall_screen" else None
     groups: dict[Optional[date], list[str]] = {}
     for rid in chosen:
         event = event_for.get(rid)
-        groups.setdefault(event.first_detected_at if event else None, []).append(rid)
+        groups.setdefault(event.first_detected_at if event else default_onset, []).append(rid)
 
     merged: dict[str, Any] = {}
     for onset, rids in groups.items():
@@ -697,7 +1002,12 @@ async def detect_for_date(
         merged["regions_empty"] += payload["regions_empty"]
         merged["regions_unassessable"].update(payload["regions_unassessable"])
         merged["failures"].update(payload["failures"])
-    return {"reference_date": target.isoformat(), "explicit_regions": bool(explicit), **merged}
+    return {
+        "reference_date": target.isoformat(),
+        "explicit_regions": bool(explicit),
+        "selection": selection,
+        **merged,
+    }
 
 
 async def latest_extents(

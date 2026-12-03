@@ -46,6 +46,14 @@ FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 # delivering to many recipients must not be able to hang on one of them.
 REQUEST_TIMEOUT_SECONDS = 15.0
 
+# Transient failures (network errors, timeouts, HTTP 429 and 5xx) are retried
+# within the same send, briefly: the nightly cycle retries a failed row again
+# later, so this only absorbs a momentary blip without waiting a whole day.
+TRANSIENT_ATTEMPTS = 3
+TRANSIENT_BACKOFF_SECONDS = 1.0
+MAX_RETRY_AFTER_SECONDS = 10.0
+TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+
 STATUS_SENT = "sent"
 STATUS_FAILED = "failed"
 STATUS_SKIPPED = "skipped"
@@ -70,6 +78,37 @@ class DeliveryResult:
 
 def _skipped(reason: str) -> DeliveryResult:
     return DeliveryResult(status=STATUS_SKIPPED, error=reason)
+
+
+async def _post_with_retry(
+    url: str, *, json_body: dict[str, Any], headers: dict[str, str]
+) -> tuple[httpx.Response, int]:
+    """POST, retrying transient failures; returns the last response and attempts.
+
+    A network error on the final attempt propagates (httpx.HTTPError) for the
+    caller to record. The headers carry credentials and are never logged.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+                response = await client.post(url, json=json_body, headers=headers)
+        except httpx.HTTPError as exc:
+            if attempt >= TRANSIENT_ATTEMPTS:
+                raise
+            logger.info("delivery attempt %d failed (%s); retrying", attempt, type(exc).__name__)
+            await asyncio.sleep(TRANSIENT_BACKOFF_SECONDS * 2 ** (attempt - 1))
+            continue
+        if response.status_code not in TRANSIENT_HTTP_STATUS or attempt >= TRANSIENT_ATTEMPTS:
+            return response, attempt
+        wait = TRANSIENT_BACKOFF_SECONDS * 2 ** (attempt - 1)
+        try:
+            wait = max(wait, float(response.headers.get("Retry-After", 0)))
+        except ValueError:
+            pass
+        logger.info("delivery attempt %d got HTTP %d; retrying", attempt, response.status_code)
+        await asyncio.sleep(min(wait, MAX_RETRY_AFTER_SECONDS))
 
 
 # ---------------------------------------------------------------------------
@@ -106,18 +145,19 @@ async def send_email(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                SENDGRID_URL,
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {settings.SENDGRID_API_KEY}",
-                    "Content-Type": "application/json",
-                },
-            )
+        response, tries = await _post_with_retry(
+            SENDGRID_URL,
+            json_body=payload,
+            headers={
+                "Authorization": f"Bearer {settings.SENDGRID_API_KEY}",
+                "Content-Type": "application/json",
+            },
+        )
     except httpx.HTTPError as exc:
         return DeliveryResult(
-            status=STATUS_FAILED, error=f"{type(exc).__name__}: {exc}"
+            status=STATUS_FAILED,
+            error=f"{type(exc).__name__}: {exc}",
+            detail={"tries": TRANSIENT_ATTEMPTS},
         )
 
     if response.status_code in (200, 202):
@@ -125,6 +165,7 @@ async def send_email(
             status=STATUS_SENT,
             detail={
                 "http_status": response.status_code,
+                "tries": tries,
                 # SendGrid's own id for the batch, for support tickets.
                 "message_id": response.headers.get("X-Message-Id"),
             },
@@ -136,7 +177,7 @@ async def send_email(
     return DeliveryResult(
         status=STATUS_FAILED,
         error=f"SendGrid HTTP {response.status_code}: {_truncate(response.text)}",
-        detail={"http_status": response.status_code},
+        detail={"http_status": response.status_code, "tries": tries},
         permanent_failure=permanent,
     )
 
@@ -245,18 +286,19 @@ async def send_push(
 
     url = FCM_URL_TEMPLATE.format(project=settings.FCM_PROJECT_ID)
     try:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                url,
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {access_token}",
-                    "Content-Type": "application/json",
-                },
-            )
+        response, tries = await _post_with_retry(
+            url,
+            json_body=payload,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+        )
     except httpx.HTTPError as exc:
         return DeliveryResult(
-            status=STATUS_FAILED, error=f"{type(exc).__name__}: {exc}"
+            status=STATUS_FAILED,
+            error=f"{type(exc).__name__}: {exc}",
+            detail={"tries": TRANSIENT_ATTEMPTS},
         )
 
     if response.status_code == 200:
@@ -265,7 +307,7 @@ async def send_push(
             name = response.json().get("name")
         except ValueError:
             pass
-        return DeliveryResult(status=STATUS_SENT, detail={"message_name": name})
+        return DeliveryResult(status=STATUS_SENT, detail={"message_name": name, "tries": tries})
 
     # UNREGISTERED (404) means the app was uninstalled or the token rotated;
     # INVALID_ARGUMENT (400) means the token is malformed. Both are permanent
@@ -278,7 +320,7 @@ async def send_push(
     return DeliveryResult(
         status=STATUS_FAILED,
         error=f"FCM HTTP {response.status_code}: {_truncate(response.text)}",
-        detail={"http_status": response.status_code, "fcm_error": fcm_error},
+        detail={"http_status": response.status_code, "fcm_error": fcm_error, "tries": tries},
         permanent_failure=permanent,
     )
 

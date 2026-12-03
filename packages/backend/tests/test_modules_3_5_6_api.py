@@ -171,11 +171,18 @@ def test_vectorising_is_restricted_to_operators(client):
     assert client.post("/api/v1/intelligence/flood/extent").status_code == 403
 
 
-def test_vectorising_without_a_cycle_is_a_conflict_not_a_crash(client):
+def test_vectorising_without_a_cycle_screens_by_rainfall_not_a_crash(client):
+    # Before fx3 this was a 409 ("run a cycle first"), which meant no flood map
+    # could ever be produced while the flood engine lacked a Sentinel-1
+    # baseline. Now rainfall screening picks districts; with no rainfall data
+    # it says so and assesses nothing rather than guessing.
     _as(_user("operator"))
     response = client.post("/api/v1/intelligence/flood/extent")
-    assert response.status_code == 409
-    assert "run a cycle first" in response.json()["detail"]
+    assert response.status_code == 202
+    body = response.json()
+    assert body["regions_requested"] == 0
+    assert body["selection"]["method"] == "rainfall_screen"
+    assert "rainfall data unavailable" in body["detail"]
 
 
 def test_the_extent_mask_matches_the_severity_mask():
@@ -288,3 +295,38 @@ def test_hazard_coverage_reports_gaps_without_inventing_scores(client):
         assert h["latest_scored_cycle"] is None
         assert all(i["latest_observation"] is None for i in h["inputs"])
     assert body["ingestion"]["last_daily_success"] is None
+
+
+# --- Module 9.7: test send goes to the caller only ---------------------------
+
+
+def test_test_notification_goes_only_to_the_caller(client, monkeypatch):
+    from app.services.notifications import channels
+
+    sent_to: list = []
+
+    async def fake_email(*, to_email, subject, text_body, html_body=None):
+        sent_to.append(to_email)
+        return channels.DeliveryResult(status="sent", detail={"tries": 1})
+
+    monkeypatch.setattr(channels, "send_email", fake_email)
+    _as(_user("user"))
+    r = client.post("/api/v1/notifications/test", json={"to": "someone-else@example.org"})
+    assert r.status_code == 200, r.text
+    assert sent_to == ["user@example.org"]
+    body = r.json()
+    assert body["status"] == "success"
+    assert body["channels"]["push"][0]["status"] == "skipped"
+
+
+def test_test_notification_reports_an_unconfigured_channel(client, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "SENDGRID_API_KEY", None, raising=False)
+    _as(_user("user"))
+    r = client.post("/api/v1/notifications/test")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "not_delivered"
+    assert body["channels"]["email"]["status"] == "skipped"
+    assert "SENDGRID_API_KEY" in body["channels"]["email"]["error"]

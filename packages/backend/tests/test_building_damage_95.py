@@ -88,7 +88,7 @@ def test_missing_or_unjudgeable_data_is_never_safe(kwargs, reason):
 
 
 def test_a_measurable_building_is_classified():
-    r = bd.assess_building(pre_db=-8.0, post_db=_db_for_change(-8.0, 60), pixel_count=6, post_water_fraction=0.0)
+    r = bd.assess_building(pre_db=-8.0, post_db=_db_for_change(-8.0, -60), pixel_count=6, post_water_fraction=0.0)
     assert (r.classification, r.change_pct) == (bd.DESTROYED, pytest.approx(60.0, abs=0.01))
 
 
@@ -210,8 +210,8 @@ def test_earth_engine_failure_is_failed_never_safe(monkeypatch):
 
 def test_buildings_are_classified_persisted_and_counted(monkeypatch):
     feats = [
-        _building(68.100, -8.0, _db_for_change(-8.0, 70)),                 # DESTROYED
-        _building(68.101, -8.0, _db_for_change(-8.0, 30)),                 # PARTIAL
+        _building(68.100, -8.0, _db_for_change(-8.0, -70)),                # DESTROYED (darkened)
+        _building(68.101, -8.0, _db_for_change(-8.0, -30)),                # PARTIAL (darkened)
         _building(68.102, -8.0, _db_for_change(-8.0, 5)),                  # SAFE
         _building(68.103, -8.0, -8.0, pixels=1),                           # too small
         _building(68.104, -8.0, -21.0, water=0.95),                        # still flooded
@@ -368,3 +368,55 @@ def test_assessing_and_status_are_operator_only(client):
 def test_reads_require_sign_in():
     app.dependency_overrides.clear()
     assert TestClient(app).get(f"{BASE}/summary").status_code == 401
+
+
+
+# --- bd2 safeguards (found on the first real run) ---------------------------
+
+
+def test_brightening_beside_flood_water_is_never_destroyed():
+    """Water beside a standing wall raises backscatter (double bounce)."""
+    r = bd.assess_building(pre_db=-8.0, post_db=_db_for_change(-8.0, 80), pixel_count=6, post_water_fraction=0.0)
+    assert r.classification == bd.INSUFFICIENT_DATA and r.reason == bd.REASON_BRIGHTENED
+
+
+def test_change_within_control_noise_is_safe():
+    r = bd.assess_building(pre_db=-8.0, post_db=_db_for_change(-8.0, -15), pixel_count=6,
+                           post_water_fraction=0.0, noise_floor=20.0)
+    assert (r.classification, r.reason) == (bd.SAFE, bd.REASON_WITHIN_NOISE)
+
+
+def test_darkening_beyond_noise_is_damage():
+    r = bd.assess_building(pre_db=-8.0, post_db=_db_for_change(-8.0, -70), pixel_count=6,
+                           post_water_fraction=0.0, noise_floor=40.0)
+    assert r.classification == bd.DESTROYED
+
+
+def test_noise_floor_needs_enough_controls():
+    assert bd.noise_floor_pct([10.0] * (bd.MIN_CONTROL_BUILDINGS - 1)) is None
+    floor = bd.noise_floor_pct([float(i) for i in range(101)])
+    assert floor == pytest.approx(95.0)
+    assert bd.noise_floor_pct([-50.0, 50.0] * 20) == 50.0  # magnitude, both directions
+
+
+def test_control_floor_ignores_wet_and_tiny_controls():
+    lin = lambda db: 10 ** (db / 10)  # noqa: E731
+    dry = {"pre_mean": lin(-8.0), "post_mean": lin(-8.0) * 1.2, "pre_count": 5, "post_count": 5, "water_mean": 0}
+    wet = {**dry, "water_mean": 0.4, "post_mean": lin(-8.0) * 3}
+    tiny = {**dry, "pre_count": 1, "post_mean": lin(-8.0) * 3}
+    floor, n = service.control_noise_floor([dry] * 40 + [wet] * 10 + [tiny] * 10, bd.DEFAULT_PARAMETERS)
+    assert n == 40 and floor == pytest.approx(20.0, abs=0.05)
+
+
+def test_missing_controls_are_stated_on_the_assessment(monkeypatch):
+    feats = [_building(68.100, -8.0, _db_for_change(-8.0, -70))]
+    row, _ = _run(monkeypatch, extent=_extent(), extraction=service.Extraction(5, 3, 1, feats))
+    assert "no speckle noise floor" in row.status_detail
+    assert row.parameters["noise_floor_change_pct"] is None
+
+
+def test_noise_above_the_partial_cut_gives_no_verdict_not_safe():
+    """When intact buildings already change more than the damage cuts, 'no change' proves nothing."""
+    r = bd.assess_building(pre_db=-8.0, post_db=_db_for_change(-8.0, -10), pixel_count=6,
+                           post_water_fraction=0.0, noise_floor=130.0)
+    assert (r.classification, r.reason) == (bd.INSUFFICIENT_DATA, bd.REASON_BELOW_DETECTION)
