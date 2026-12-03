@@ -11,6 +11,7 @@
 // form uses. It is never stored in component state beyond the open dialog,
 // never written to the URL, and never logged.
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import Button from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Dialog'
@@ -19,14 +20,22 @@ import { useToast } from '@/components/ui/Toast'
 import { useCreateUser } from '@/hooks/useOperations'
 import {
   EMPTY_NEW_USER,
+  FIELD_OFFICER_ROLE,
   toCreatePayload,
   validateNewUser,
   type NewUserForm,
   type SignInMethod,
 } from '@/lib/newUser'
+import { officerApi } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
+import DistrictPicker, { districtLabel } from './DistrictPicker'
 
 const TEAMS = ['', 'geovision', 'flood', 'soil']
+
+/** Role values are identifiers; the dropdown shows them as words. */
+function roleLabel(role: string): string {
+  return role === FIELD_OFFICER_ROLE ? 'field officer' : role.replace(/_/g, ' ')
+}
 
 export default function CreateUserDialog({
   open,
@@ -46,6 +55,18 @@ export default function CreateUserDialog({
 
   const errors = validateNewUser(form)
   const showErrors = submitted ? errors : {}
+  const isOfficer = form.role === FIELD_OFFICER_ROLE
+
+  // The same query (and cache) the officer assignments panel uses. Only
+  // fetched once Field Officer is chosen.
+  const districts = useQuery({
+    queryKey: ['admin', 'all-districts'],
+    queryFn: officerApi.allDistricts,
+    staleTime: 3_600_000,
+    enabled: open && isOfficer,
+  })
+  const districtRows = districts.data?.districts ?? []
+  const chosenDistrict = districtRows.find((d) => d.region_id === form.region_id)
 
   function set(patch: Partial<NewUserForm>) {
     setForm((prev) => ({ ...prev, ...patch }))
@@ -65,7 +86,9 @@ export default function CreateUserDialog({
       const created = await create.mutateAsync(toCreatePayload(form))
       toast.success(
         'Account created',
-        `${created.username} can sign in as ${created.role}.`
+        chosenDistrict
+          ? `${created.username} can sign in as a field officer for ${districtLabel(chosenDistrict)}.`
+          : `${created.username} can sign in as ${roleLabel(created.role)}.`
       )
       close()
     } catch (error) {
@@ -175,10 +198,15 @@ export default function CreateUserDialog({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Role">
             {({ id }) => (
-              <Select id={id} value={form.role} onChange={(e) => set({ role: e.target.value })}>
+              <Select
+                id={id}
+                value={form.role}
+                // Leaving Field Officer drops the district: no other role has one.
+                onChange={(e) => set({ role: e.target.value, region_id: '' })}
+              >
                 {roles.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {roleLabel(r)}
                   </option>
                 ))}
               </Select>
@@ -196,6 +224,32 @@ export default function CreateUserDialog({
             )}
           </Field>
         </div>
+        {isOfficer && (
+          <Field
+            label="Assign District"
+            required
+            error={showErrors.region_id}
+            hint={
+              chosenDistrict
+                ? `This officer will see data and alerts for ${districtLabel(chosenDistrict)} only.`
+                : 'Type to search, or open the list to browse. The officer sees only this district.'
+            }
+          >
+            {({ id, describedBy, invalid }) => (
+              <DistrictPicker
+                id={id}
+                describedBy={describedBy}
+                invalid={invalid}
+                districts={districtRows}
+                value={form.region_id}
+                onChange={(regionId) => set({ region_id: regionId })}
+                loading={districts.isLoading}
+                error={districts.isError ? `Could not load districts: ${apiErrorMessage(districts.error)}` : null}
+                onRetry={() => void districts.refetch()}
+              />
+            )}
+          </Field>
+        )}
         {form.role === 'admin' && (
           <p role="alert" className="text-caption text-sev-high">
             An administrator can read the audit log, change any role and disable any account.

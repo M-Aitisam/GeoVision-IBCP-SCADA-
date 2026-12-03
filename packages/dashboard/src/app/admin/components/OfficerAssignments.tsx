@@ -63,10 +63,12 @@ function AssignDialog({ officer, onClose }: { officer: OfficerAccount | null; on
       description="The officer sees data and files reports only for the districts ticked here."
       footer={
         <div className="flex items-center justify-between gap-2">
-          <span className="text-caption text-content-subtle">{picked.size} selected (max 20)</span>
+          <span className={picked.size === 0 ? 'text-caption text-sev-critical' : 'text-caption text-content-subtle'}>
+            {picked.size === 0 ? 'Select at least one district' : `${picked.size} selected (max 20)`}
+          </span>
           <div className="flex gap-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button onClick={() => save.mutate()} loading={save.isPending} disabled={picked.size > 20}>Save</Button>
+            <Button onClick={() => save.mutate()} loading={save.isPending} disabled={picked.size === 0 || picked.size > 20}>Save</Button>
           </div>
         </div>
       }
@@ -118,7 +120,7 @@ export default function OfficerAssignments() {
     <Panel flush>
       <PanelHeader
         title={<span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4" /> Field officer districts</span>}
-        subtitle='Create the account above with role "field_officer", then assign its districts here.'
+        subtitle="A field officer gets its district when the account is created. Change an officer's districts here."
       />
       {officers.isLoading ? (
         <PanelLoading rows={3} />
@@ -138,7 +140,7 @@ export default function OfficerAssignments() {
                   {o.districts.length ? o.districts.map((d) => d.district ?? d.region_id).join(', ') : 'No district assigned: this officer sees no data yet'}
                 </span>
               </span>
-              <Button size="sm" variant="secondary" onClick={() => setEditing(o)}>Assign districts</Button>
+              <Button size="sm" variant="secondary" onClick={() => setEditing(o)}>{o.districts.length ? 'Change districts' : 'Assign districts'}</Button>
             </li>
           ))}
         </ul>

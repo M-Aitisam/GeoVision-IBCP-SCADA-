@@ -18,6 +18,7 @@ import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
 import { adminApi, type AuditLogResponse } from '@/services/api/operationsApi'
 import { mlAdminApi, type MlOverview } from '@/services/api/mlAdminApi'
 import { intelligenceApi } from '@/services/api/geovisionApi'
+import { officerApi } from '@/services/api/officerApi'
 import { countByRole, filterUsers } from '@/lib/adminUsers'
 import { EMPTY_NEW_USER, toCreatePayload, validateNewUser } from '@/lib/newUser'
 import type { AdminUser } from '@/services/api/operationsApi'
@@ -610,6 +611,114 @@ describe('users page', () => {
         })
       )
     )
+  })
+
+  describe('field officer with a district', () => {
+    const DISTRICTS = [
+      { region_id: '23666', district: 'Lahore District', province: 'Punjab' },
+      { region_id: '23600', district: 'Islamabad District', province: 'Islamabad Capital Territory' },
+      { region_id: '23701', district: 'Karachi South', province: 'Sindh' },
+      // A duplicate row must not appear twice in the list.
+      { region_id: '23666', district: 'Lahore District', province: 'Punjab' },
+    ]
+
+    async function openDialog() {
+      vi.spyOn(adminApi, 'users').mockResolvedValue({
+        ...usersResponse(),
+        roles: ['admin', 'field_officer', 'operator', 'user', 'viewer'],
+      })
+      vi.spyOn(officerApi, 'officers').mockResolvedValue({ officers: [] })
+      const districts = vi.spyOn(officerApi, 'allDistricts').mockResolvedValue({ districts: DISTRICTS })
+      const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
+        ...USERS[1],
+        id: '11',
+        username: 'officer1',
+        role: 'field_officer',
+      })
+      wrap(<UsersPage />)
+      await screen.findByRole('table')
+      await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+      const dialog = within(await screen.findByRole('dialog'))
+      await userEvent.type(dialog.getByLabelText(/Username/), 'officer1')
+      await userEvent.type(dialog.getByLabelText(/Email/), 'officer1@example.org')
+      return { dialog, create, districts }
+    }
+
+    it('shows Assign District only for the field officer role', async () => {
+      const { dialog, districts } = await openDialog()
+      expect(dialog.queryByLabelText(/Assign District/)).not.toBeInTheDocument()
+      expect(districts).not.toHaveBeenCalled()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
+      expect(await dialog.findByRole('combobox', { name: /Assign District/ })).toBeInTheDocument()
+      expect(dialog.getByRole('option', { name: 'field officer' })).toBeInTheDocument()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'operator')
+      expect(dialog.queryByLabelText(/Assign District/)).not.toBeInTheDocument()
+    })
+
+    it('refuses to create a field officer without a district', async () => {
+      const { dialog, create } = await openDialog()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
+      await dialog.findByRole('combobox', { name: /Assign District/ })
+      await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+      expect(await dialog.findByText('Assign a district to this field officer.')).toBeInTheDocument()
+      expect(create).not.toHaveBeenCalled()
+    })
+
+    it('finds a district by name and sends its id with the account', async () => {
+      const { dialog, create } = await openDialog()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
+      const search = await dialog.findByRole('combobox', { name: /Assign District/ })
+      await userEvent.type(search, 'islam')
+      const options = dialog.getAllByRole('option', { name: /District|South/ })
+      expect(options.map((o) => o.textContent)).toEqual(['Islamabad DistrictIslamabad Capital Territory'])
+      await userEvent.click(options[0])
+      // Shown clearly before the account is created.
+      expect(dialog.getByText('Islamabad District')).toBeInTheDocument()
+      expect(dialog.getByText(/will see data and alerts for Islamabad District only/)).toBeInTheDocument()
+      await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({ username: 'officer1', role: 'field_officer', region_id: '23600' })
+        )
+      )
+    })
+
+    it('browses the whole list, once per district, and picks with the keyboard', async () => {
+      const { dialog, create } = await openDialog()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
+      await dialog.findByRole('combobox', { name: /Assign District/ })
+      await userEvent.click(dialog.getByRole('button', { name: 'Browse all districts' }))
+      const list = dialog.getByRole('listbox', { name: 'Districts' })
+      expect(within(list).getAllByRole('option').map((o) => o.firstChild?.textContent)).toEqual([
+        'Islamabad District',
+        'Karachi South',
+        'Lahore District',
+      ])
+      await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+      expect(dialog.getByText('Lahore District')).toBeInTheDocument()
+      await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+      await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ region_id: '23666' })))
+    })
+
+    it('drops the district when the role changes away from field officer', async () => {
+      const { dialog, create } = await openDialog()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
+      await userEvent.type(await dialog.findByRole('combobox', { name: /Assign District/ }), 'lahore{Enter}')
+      expect(dialog.getByText('Lahore District')).toBeInTheDocument()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'viewer')
+      await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ role: 'viewer', region_id: null }))
+      )
+    })
+
+    it('says so when the district list cannot be loaded', async () => {
+      const { dialog, districts } = await openDialog()
+      districts.mockRejectedValue(new Error('offline'))
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
+      expect(await dialog.findByText(/Could not load districts/)).toBeInTheDocument()
+      expect(dialog.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    })
   })
 
   it('does not call the API when the form is invalid', async () => {

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import captcha
 from app.core.config import settings
-from app.core.deps import get_current_user, limiter, require_admin
+from app.core.deps import FIELD_OFFICER, get_current_user, limiter, require_admin
 from app.core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     BCRYPT_MAX_BYTES,
@@ -27,9 +27,11 @@ from app.core.security import (
     get_password_hash,
     verify_password,
 )
+from app.databases.timestampdb.events import RegionGeometryStats
+from app.databases.timestampdb.field import OfficerDistrict
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
-from app.db.models import ExchangeCode, LoginEvent, OAuthState, User
+from app.db.models import ExchangeCode, LoginEvent, OAuthState, User, _new_uuid
 from app.services.notifications.channels import send_email
 
 logger = logging.getLogger(__name__)
@@ -208,6 +210,15 @@ class CreateUserRequest(RegisterRequest):
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
     role: str = DEFAULT_ROLE
     team: Optional[str] = None
+    # The district a field officer account works in (a gv_region_geometry_stats
+    # region_id). Required for role field_officer and refused for every other
+    # role; the endpoint checks it, since the rule depends on `role`.
+    region_id: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("region_id")
+    @classmethod
+    def _blank_region_is_none(cls, v: Optional[str]) -> Optional[str]:
+        return (v or "").strip() or None
 
     @field_validator("role")
     @classmethod
@@ -624,12 +635,38 @@ async def create_user(
             detail="Only a super administrator may create an administrator account",
         )
 
+    # A field officer is only useful with a district: without one the officer
+    # dashboard has nothing to show and every district endpoint refuses them.
+    # So the account and its first assignment are created together, or not at
+    # all. Other roles have no district, and accepting one would leave an
+    # assignment row the officer checks never read.
+    district = None
+    if payload.role == FIELD_OFFICER:
+        if payload.region_id is None:
+            raise HTTPException(
+                status_code=422, detail="Assign a district to the field officer account"
+            )
+        district = await db.get(RegionGeometryStats, payload.region_id)
+        if district is None:
+            raise HTTPException(
+                status_code=422, detail=f"unknown district: {payload.region_id}"
+            )
+    elif payload.region_id is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="A district can only be assigned to a field officer account",
+        )
+
     if await db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(status_code=400, detail="Username already exists")
     if await db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=400, detail="Email already registered")
 
     user = User(
+        # Set here rather than left to the column default, which is applied at
+        # INSERT: the audit row and the district assignment below both need the
+        # id before the flush.
+        id=_new_uuid(),
         username=payload.username,
         email=payload.email,
         full_name=payload.full_name,
@@ -663,16 +700,38 @@ async def create_user(
                 # trail shows whether the admin handed out a password or
                 # authorised a Google address.
                 "sign_in": "password" if payload.password else "google",
+                "region_id": payload.region_id,
             },
         )
     )
+    if district is not None:
+        # Flushed first so the assignment's foreign key finds the user row.
+        try:
+            await db.flush()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(status_code=400, detail="Username or email already exists")
+        db.add(
+            OfficerDistrict(
+                user_id=user.id,
+                region_id=district.region_id,
+                assigned_by=_admin.username,
+                assigned_at=_utcnow(),
+            )
+        )
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=400, detail="Username or email already exists")
     await db.refresh(user)
-    return {**_public_user(user), "is_active": user.is_active}
+    body = {**_public_user(user), "is_active": user.is_active}
+    if district is not None:
+        body["districts"] = [
+            {"region_id": district.region_id, "district": district.district,
+             "province": district.province}
+        ]
+    return body
 
 
 @router.put("/users/{user_id}/status")
@@ -802,6 +861,17 @@ async def assign_role(
     user.role = payload.role
     user.team = payload.team
 
+    # Leaving the field officer role ends the district assignment: a row left
+    # behind would silently grant those districts again if the account were
+    # ever made an officer once more.
+    cleared: list[str] = []
+    if previous_role == FIELD_OFFICER and payload.role != FIELD_OFFICER:
+        cleared = sorted((await db.execute(
+            select(OfficerDistrict.region_id).where(OfficerDistrict.user_id == user_id)
+        )).scalars().all())
+        if cleared:
+            await db.execute(delete(OfficerDistrict).where(OfficerDistrict.user_id == user_id))
+
     # Granting or removing a privilege is the action an audit trail exists for.
     # It was the only privileged mutation in the API that recorded nothing, which
     # made the audit log actively misleading about user administration.
@@ -818,6 +888,7 @@ async def assign_role(
                 "to_role": payload.role,
                 "from_team": previous_team,
                 "to_team": payload.team,
+                **({"cleared_districts": cleared} if cleared else {}),
             },
         )
     )

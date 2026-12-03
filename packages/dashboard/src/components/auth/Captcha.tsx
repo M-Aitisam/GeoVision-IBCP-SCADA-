@@ -19,6 +19,7 @@ import {
   useState,
 } from 'react'
 import { RefreshCw } from 'lucide-react'
+import { isAxiosError } from 'axios'
 import apiClient from '@/utils/axios'
 import { cn } from '@/lib/cn'
 
@@ -48,6 +49,31 @@ interface CaptchaProps {
 
 // Renew a little before the server-side expiry so a code never dies on submit.
 const RENEW_MARGIN_S = 15
+// One quiet retry covers a serverless cold start or a dropped connection.
+const RETRY_DELAY_MS = 1500
+
+/** Why a code could not be fetched, in words the user can act on. */
+export function captchaLoadError(error: unknown): { message: string; retry: boolean } {
+  const status = isAxiosError(error) ? error.response?.status : undefined
+  if (status === 429) {
+    return {
+      message: 'Too many new codes were requested. Wait a minute, then use the refresh button.',
+      retry: false,
+    }
+  }
+  if (status === undefined) {
+    return {
+      message: 'The server could not be reached. Check your connection, then use the refresh button.',
+      retry: true,
+    }
+  }
+  return {
+    message: 'The server could not create a code. Use the refresh button to try again.',
+    retry: status >= 500,
+  }
+}
+
+const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
 
 const Captcha = forwardRef<CaptchaHandle, CaptchaProps>(function Captcha(
   { onChange, labelClassName, inputClassName },
@@ -57,7 +83,7 @@ const Captcha = forwardRef<CaptchaHandle, CaptchaProps>(function Captcha(
   const [challenge, setChallenge] = useState<Challenge | null>(null)
   const [answer, setAnswer] = useState('')
   const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
   const requestRef = useRef(0)
@@ -67,16 +93,24 @@ const Captcha = forwardRef<CaptchaHandle, CaptchaProps>(function Captcha(
     // must not overwrite a newer one.
     const request = ++requestRef.current
     setLoading(true)
-    setLoadError(false)
+    setLoadError(null)
     setAnswer('')
     onChangeRef.current(null)
     try {
-      const { data } = await apiClient.get<Challenge>('/auth/captcha')
+      let data: Challenge
+      try {
+        ;({ data } = await apiClient.get<Challenge>('/auth/captcha'))
+      } catch (first) {
+        if (!captchaLoadError(first).retry || request !== requestRef.current) throw first
+        await wait(RETRY_DELAY_MS)
+        if (request !== requestRef.current) return
+        ;({ data } = await apiClient.get<Challenge>('/auth/captcha'))
+      }
       if (request === requestRef.current) setChallenge(data)
-    } catch {
+    } catch (error) {
       if (request === requestRef.current) {
         setChallenge(null)
-        setLoadError(true)
+        setLoadError(captchaLoadError(error).message)
       }
     } finally {
       if (request === requestRef.current) setLoading(false)
@@ -175,7 +209,7 @@ const Captcha = forwardRef<CaptchaHandle, CaptchaProps>(function Captcha(
       />
       {loadError && (
         <p role="alert" className="text-caption text-sev-critical">
-          The security code could not be loaded. Use the refresh button to try again.
+          The security code could not be loaded. {loadError}
         </p>
       )}
     </div>

@@ -4,6 +4,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AxiosError, AxiosHeaders } from 'axios'
 import apiClient from '@/utils/axios'
 import Captcha, { type CaptchaHandle } from './Captcha'
 
@@ -65,10 +66,49 @@ describe('Captcha', () => {
   })
 
   it('explains a load failure and never reports a value', async () => {
-    vi.spyOn(apiClient, 'get').mockRejectedValue(new Error('offline'))
+    const get = vi.spyOn(apiClient, 'get').mockRejectedValue(new Error('offline'))
     const onChange = vi.fn()
     render(<Captcha onChange={onChange} />)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be loaded/i)
+    // One quiet retry first, then the error with its cause.
+    const alert = await screen.findByRole('alert', {}, { timeout: 4000 })
+    expect(alert).toHaveTextContent(/could not be loaded/i)
+    expect(alert).toHaveTextContent(/could not be reached/i)
+    expect(get).toHaveBeenCalledTimes(2)
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ id: expect.anything() }))
+  })
+
+  it('recovers on its own from one dropped request', async () => {
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockRejectedValueOnce(new Error('cold start'))
+      .mockResolvedValueOnce(challenge('c9'))
+    render(<Captcha onChange={vi.fn()} />)
+    const img = await screen.findByRole('img', { name: /security code/i }, { timeout: 4000 })
+    expect(img).toHaveAttribute('src', 'data:image/svg+xml;base64,c9')
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not retry when rate limited, and says to wait', async () => {
+    const tooMany = new AxiosError('429', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 429,
+      statusText: 'Too Many Requests',
+      data: {},
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    })
+    const get = vi.spyOn(apiClient, 'get').mockRejectedValue(tooMany)
+    render(<Captcha onChange={vi.fn()} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/wait a minute/i)
+    expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables refresh while a code is loading, so clicks cannot pile up', async () => {
+    let release: (v: unknown) => void = () => {}
+    vi.spyOn(apiClient, 'get').mockReturnValue(new Promise((r) => (release = r)) as never)
+    render(<Captcha onChange={vi.fn()} />)
+    expect(screen.getByRole('button', { name: /new security code/i })).toBeDisabled()
+    await act(async () => release(challenge('c1')))
+    await waitFor(() => expect(screen.getByRole('button', { name: /new security code/i })).toBeEnabled())
   })
 })
