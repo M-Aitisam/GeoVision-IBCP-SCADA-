@@ -34,3 +34,31 @@ export function canManageRoleOf(
   if (isSuperAdmin(actorRole)) return true
   return isAdmin(actorRole) && !isAdmin(targetRole)
 }
+
+/** The field officer role: confined server-side to the /officer API. */
+export const FIELD_OFFICER = 'field_officer'
+
+export function isFieldOfficer(role: string | null | undefined): boolean {
+  return role === FIELD_OFFICER
+}
+
+/**
+ * Where a role lands after signing in. Field officers have their own
+ * dashboard; everyone else keeps the existing one.
+ */
+export function homeFor(role: string | null | undefined): string {
+  return isFieldOfficer(role) ? '/officer' : '/dashboard'
+}
+
+/**
+ * Whether `role` meets a list of allowed roles, with the hierarchy the backend
+ * applies: super_admin reaches everything admin can (require_admin and
+ * require_operator both include it). Page guards and the sidebar list 'admin';
+ * without this the seeded super_admin account could not open the very pages
+ * it exists to administer.
+ */
+export function roleSatisfies(role: string | null | undefined, allowed: readonly string[]): boolean {
+  if (!role) return false
+  if (allowed.includes(role)) return true
+  return role === 'super_admin' && allowed.includes('admin')
+}

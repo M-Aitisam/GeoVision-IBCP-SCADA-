@@ -33,6 +33,7 @@ import { useUrlState } from '@/lib/urlState'
 import AdminNav from '../components/AdminNav'
 import CreateUserDialog from '../components/CreateUserDialog'
 import UserRoles from '../components/UserRoles'
+import OfficerAssignments from '../components/OfficerAssignments'
 
 const ACTIVE_OPTIONS = [
   { value: '', label: 'Any status' },
@@ -183,6 +184,8 @@ function Users() {
         </FilterBar>
 
         <UserRoles rows={filtered} />
+
+        <OfficerAssignments />
 
         <p className="text-caption text-content-subtle">
           Password resets are not available: the backend has no reset endpoint, so a forgotten

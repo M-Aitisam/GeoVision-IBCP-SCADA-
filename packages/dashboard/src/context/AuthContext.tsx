@@ -17,6 +17,7 @@ import apiClient, {
   TOKEN_KEY,
   USER_KEY,
 } from '@/utils/axios'
+import { homeFor } from '@/lib/roles'
 
 export interface User {
   id: string
@@ -122,7 +123,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       writeSession(data.access_token, data.user)
       setUser(data.user)
-      router.push('/dashboard')
+      // Field officers land on their own dashboard, everyone else on the main one.
+      router.push(homeFor(data.user?.role))
     },
     [router]
   )
@@ -131,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (token: string, userData: User) => {
       writeSession(token, userData)
       setUser(userData)
-      router.push('/dashboard')
+      router.push(homeFor(userData?.role))
     },
     [router]
   )

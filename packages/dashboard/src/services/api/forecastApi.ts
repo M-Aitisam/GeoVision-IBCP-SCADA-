@@ -1,6 +1,6 @@
 // packages/dashboard/src/services/api/forecastApi.ts
 //
-// Typed client for the 14-day drought forecast (/ml/predict*, /ml/models).
+// Typed client for the drought forecast (/ml/predict*, /ml/models).
 //
 // The backend stores one forecast per district per day (daily batch job) and
 // re-runs the model live for a single district. Every field below is the

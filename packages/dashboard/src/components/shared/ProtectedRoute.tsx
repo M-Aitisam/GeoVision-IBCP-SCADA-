@@ -5,6 +5,7 @@ import { useEffect, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
+import { FIELD_OFFICER, isFieldOfficer, roleSatisfies } from '@/lib/roles'
 import Button from '@/components/ui/Button'
 
 /**
@@ -25,7 +26,12 @@ export default function ProtectedRoute({
   const { isAuthenticated, loading, user } = useAuth()
   const router = useRouter()
 
-  const roleAllowed = !roles || (user !== null && roles.includes(user.role))
+  const roleAllowed = !roles || (user !== null && roleSatisfies(user.role, roles))
+  // A field officer reaching any page not built for them (the national
+  // dashboard, admin, GIS command) is sent to their own dashboard. The API
+  // refuses their token on those routes anyway; this saves them a page of 403s.
+  const officerElsewhere =
+    user !== null && isFieldOfficer(user.role) && !(roles ?? []).includes(FIELD_OFFICER)
 
   useEffect(() => {
     // Wait for session verification to finish, otherwise a page reload would
@@ -33,8 +39,10 @@ export default function ProtectedRoute({
     if (loading) return
     if (!isAuthenticated) {
       router.replace('/login')
+    } else if (officerElsewhere) {
+      router.replace('/officer')
     }
-  }, [loading, isAuthenticated, router])
+  }, [loading, isAuthenticated, officerElsewhere, router])
 
   if (loading) {
     return (
@@ -47,7 +55,7 @@ export default function ProtectedRoute({
     )
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || officerElsewhere) {
     // The effect above is already redirecting; render nothing meanwhile.
     return null
   }

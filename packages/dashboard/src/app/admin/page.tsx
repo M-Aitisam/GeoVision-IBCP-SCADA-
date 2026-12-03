@@ -70,7 +70,7 @@ function AdminOverview() {
             subtitle="Live counts from the accounts, alert, registry and pipeline endpoints"
           />
           <PanelBody>
-            <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="gv-stagger grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6">
               <Metric
                 label="Accounts"
                 value={admin ? users.data?.count ?? null : null}
