@@ -1,7 +1,7 @@
 // packages/dashboard/src/components/forecast/DistrictPredictionsMap.tsx
 'use client'
 
-// District choropleth of the 14-day forecast class, on the shared map
+// District choropleth of the forecast class, on the shared map
 // infrastructure (Leaflet, backend GAUL boundaries). Grey = no forecast stored
 // for that district, never a guessed class.
 import type { FeatureCollection } from 'geojson'
@@ -9,7 +9,7 @@ import { useMemo } from 'react'
 
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import { SeverityLegend } from '@/components/ui/SeverityBadge'
-import { forecastStyleKey, pct } from '@/lib/forecast'
+import { forecastStyleKey, horizonText, pct } from '@/lib/forecast'
 import { severityColour, STEP_COLOURS } from '@/lib/severity'
 import { DROUGHT_CLASSES, type ForecastSummary } from '@/services/api/forecastApi'
 
@@ -28,6 +28,7 @@ export default function DistrictPredictionsMap({
   // district's class or forecast date does, not just when the district count
   // does: the daily run returns the same 119 districts with new classes.
   const styleKey = useMemo(() => forecastStyleKey(forecasts), [forecasts])
+  const horizon = horizonText(forecasts.values().next().value?.horizon_days)
   return (
     <div className="relative h-[clamp(22rem,58vh,40rem)] overflow-hidden rounded border border-line">
       <ChoroplethMapLazy
@@ -46,11 +47,11 @@ export default function DistrictPredictionsMap({
         selectedId={selectedId}
         onSelect={(id) => onSelect(id)}
         styleKey={styleKey}
-        ariaLabel="14-day drought forecast by district"
+        ariaLabel={horizon ? `${horizon} drought forecast by district` : 'Drought forecast by district'}
       />
       <div className="absolute bottom-3 left-3 z-[400] rounded border border-line bg-surface/95 p-2.5 shadow-sm">
         <SeverityLegend
-          title="Forecast class (14 days)"
+          title={horizon ? `Forecast class (${horizon})` : 'Forecast class'}
           items={[
             ...DROUGHT_CLASSES.map((c) => ({ label: c, colour: severityColour(c) })),
             { label: 'No forecast', colour: STEP_COLOURS.unknown },

@@ -1,7 +1,7 @@
 // packages/dashboard/src/components/forecast/DroughtPrediction.tsx
 'use client'
 
-// One district's 14-day forecast: today's class, the forecast class, the
+// One district's forecast: today's class, the forecast class, the
 // probability of each class, confidence and provenance. The class, the
 // probabilities and the dates are the backend's. `inference: live` means the
 // API re-ran the model on the stored inputs for this request.

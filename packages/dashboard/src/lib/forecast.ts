@@ -59,3 +59,13 @@ export function districtName(f: Pick<ForecastSummary, 'district' | 'region_id'>)
 export function pct(v: number | null | undefined, digits = 0): string {
   return v === null || v === undefined ? '–' : `${(v * 100).toFixed(digits)}%`
 }
+
+/**
+ * "7 days" for a horizon the API reported, or null when it reported none. The
+ * horizon is the model's, so pages read it from the API rather than writing a
+ * number in: it moved from 14 to 7 days with the CatBoost retrain.
+ */
+export function horizonText(days: number | null | undefined): string | null {
+  if (days === null || days === undefined) return null
+  return `${days} day${days === 1 ? '' : 's'}`
+}
