@@ -34,10 +34,10 @@ export default function Sheet({
     <RadixDialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <RadixDialog.Portal>
         {/* Light scrim: the page behind is still context the user is reading. */}
-        <RadixDialog.Overlay className="fixed inset-0 z-modal bg-black/25" />
+        <RadixDialog.Overlay className="gv-overlay fixed inset-0 z-modal bg-black/25" />
         <RadixDialog.Content
           className={cn(
-            'fixed z-modal flex flex-col border-line bg-surface shadow-xl focus:outline-none',
+            'gv-sheet fixed z-modal flex flex-col border-line bg-surface shadow-xl focus:outline-none',
             // Phone: bottom sheet, most of the height, map still peeking above.
             'inset-x-0 bottom-0 max-h-[88vh] rounded-t-lg border-t',
             // Tablet and up: full-height right drawer.

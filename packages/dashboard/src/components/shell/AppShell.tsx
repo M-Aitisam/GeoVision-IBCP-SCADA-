@@ -240,13 +240,14 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
           <button
             aria-label="Close navigation"
             onClick={() => setMobileOpen(false)}
-            className="absolute inset-0 bg-black/60"
+            className="gv-overlay absolute inset-0 bg-black/60"
+            data-state="open"
           />
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="absolute inset-y-0 left-0 flex w-sidebar flex-col border-r border-line bg-surface shadow-lg"
+            className="gv-drawer-left absolute inset-y-0 left-0 flex w-sidebar flex-col border-r border-line bg-surface shadow-lg"
           >
             <div className="flex h-header shrink-0 items-center justify-between border-b border-line px-3">
               <span className="text-sm font-semibold">GeoVision</span>

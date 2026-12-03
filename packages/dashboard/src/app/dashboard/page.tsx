@@ -135,7 +135,7 @@ function DashboardContent() {
             </>
           }
           footer={
-            <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+            <div className="gv-stagger grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               <HeroStat
                 icon={MapPin}
                 label="Districts monitored"
@@ -278,7 +278,7 @@ function DashboardContent() {
               Connection state shown per module
             </p>
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="gv-stagger grid gap-4 md:grid-cols-3">
             {DESTINATIONS.map((d) => (
               <ModuleCard key={d.name} {...d} />
             ))}

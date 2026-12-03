@@ -11,7 +11,8 @@ import { cn } from '@/lib/cn'
 const button = cva(
   [
     'inline-flex items-center justify-center gap-2 whitespace-nowrap',
-    'font-medium transition-colors duration-gv ease-gv',
+    // gv-press: a 2% press-in on click (styles/motion.css); off under reduced motion.
+    'gv-press font-medium transition-colors duration-gv ease-gv',
     'disabled:pointer-events-none disabled:opacity-50',
     // The global :focus-visible ring in tokens.css covers keyboard focus.
   ].join(' '),

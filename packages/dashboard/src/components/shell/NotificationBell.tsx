@@ -86,7 +86,7 @@ export default function NotificationBell() {
         <div
           role="dialog"
           aria-label="Recent alerts"
-          className="absolute right-0 top-full z-modal mt-1.5 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-line bg-surface shadow-lg"
+          className="gv-menu absolute right-0 top-full z-modal mt-1.5 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-line bg-surface shadow-lg"
         >
           <div className="flex items-baseline justify-between gap-3 border-b border-line-subtle px-3.5 py-2.5">
             <h2 className="text-label font-semibold uppercase tracking-wider text-content-muted">
