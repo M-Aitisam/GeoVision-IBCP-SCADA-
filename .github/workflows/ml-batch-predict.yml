@@ -6,6 +6,12 @@
 # database the backend reads. It builds each district's feature row with the
 # training pipeline's own code, predicts with the exported model
 # (packages/backend/app/services/ml/artifacts/), and upserts gv_predictions.
+#
+# Needs only the database and the committed artifact: the artifact carries the
+# training-period statistics (`fit_state`), so no observation history file from
+# any one machine is read. The run fails (red) when no forecast could be made or
+# the written rows cannot be read back; it warns (yellow annotation) when the
+# satellite inputs are stale, rather than looking like a fresh success.
 # It also scores earlier forecasts whose target date has been observed. The API
 # (/api/v1/ml/predict*) and the dashboard's Forecasts page read those rows.
 #
@@ -52,7 +58,20 @@ jobs:
       - name: Predict and store
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python -m serving.batch_predict --source db ${{ inputs.dry_run && '--dry-run' || '' }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          ARGS=(--source db)
+          if [ "${IN_DRY_RUN:-false}" = "true" ]; then ARGS+=(--dry-run); fi
+          status=0
+          python -m serving.batch_predict "${ARGS[@]}" | tee run.log || status=$?
+          {
+            echo "### Daily forecast"
+            echo '```json'
+            grep '^RESULT ' run.log | sed 's/^RESULT //' || echo '{"status": "crashed", "detail": "no RESULT line; see the log"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Keep the run's predictions
         if: always()

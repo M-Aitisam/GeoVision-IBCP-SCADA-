@@ -38,12 +38,16 @@ ARTIFACT = BACKEND_ML / "artifacts" / "drought_catboost_v2.json"
 MODEL_FAMILY = "drought-catboost-v2"
 
 
-def model_version(features: list[str], trees: list[dict]) -> str:
+def model_version(features: list[str], trees: list[dict], decision_rule: dict | None = None) -> str:
     """Family name plus a content hash: any change to the features or trees gives a
     new version. Stored forecasts are matched to the model by this version, so rows
     written by an older export are never fed to a model with a different feature
     list. 28 characters, inside gv_model_versions.model_version (32)."""
-    digest = hashlib.sha1(json.dumps({"features": features, "trees": trees}, sort_keys=True).encode()).hexdigest()
+    body = {"features": features, "trees": trees}
+    if decision_rule:
+        # A different served decision rule is a different served model.
+        body["decision_rule"] = decision_rule
+    digest = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()
     return f"{MODEL_FAMILY}-{digest[:8]}"
 EXT = PACKAGE_DIR / "results" / "after_fix_extended"
 

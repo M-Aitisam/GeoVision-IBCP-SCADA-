@@ -94,6 +94,71 @@ def _thom_gamma(nonzero: np.ndarray) -> tuple[float, float] | None:
     return float(alpha), mean / float(alpha)
 
 
+def _rain_totals(df: pd.DataFrame, window_days: int) -> np.ndarray:
+    return _by_region(df, "rainfall_mm").transform(
+        lambda s: s.rolling(window_days, min_periods=window_days).sum()
+    ).to_numpy()
+
+
+def state_key(region_id, period) -> str:
+    """Key of a per-(region, period) fitted statistic in a saved fit state."""
+    return f"{region_id}|{int(period)}"
+
+
+def fit_spi_params(df: pd.DataFrame, window_days: int, fit_end: date) -> dict[str, list[float]]:
+    """Gamma parameters per (region, calendar month), from training-period totals.
+
+    {state_key(region, month): [alpha, beta, n, n_zero]}. Groups that fail
+    the SPI guards are absent, and absent groups score NaN, exactly as when
+    they are fitted inline.
+    """
+    values = _rain_totals(df, window_days)
+    in_fit = (df["observation_date"] <= pd.Timestamp(fit_end)).to_numpy()
+    years = df["observation_date"].dt.year.to_numpy()
+    months = df["observation_date"].dt.month
+
+    params: dict[str, list[float]] = {}
+    for (region_id, month), idx in df.groupby([df["region_id"], months], sort=False).indices.items():
+        x = values[idx]
+        ref_mask = in_fit[idx] & ~np.isnan(x)
+        ref = x[ref_mask]
+        if len(np.unique(years[idx][ref_mask])) < SPI_MIN_YEARS:
+            continue
+        nonzero = ref[ref > 0]
+        if len(nonzero) < SPI_MIN_NONZERO:
+            continue
+        fitted = _thom_gamma(nonzero)
+        if fitted is None:
+            continue
+        alpha, beta = fitted
+        params[state_key(region_id, month)] = [alpha, beta, float(len(ref)), float(len(ref) - len(nonzero))]
+    return params
+
+
+def apply_spi(df: pd.DataFrame, window_days: int, params: dict[str, list[float]]) -> pd.Series:
+    """Score every day against fitted (region, month) gamma parameters."""
+    values = _rain_totals(df, window_days)
+    months = df["observation_date"].dt.month
+
+    spi = np.full(len(df), np.nan)
+    for (region_id, month), idx in df.groupby([df["region_id"], months], sort=False).indices.items():
+        fitted = params.get(state_key(region_id, month))
+        if fitted is None:
+            continue
+        alpha, beta, n, n_zero = fitted
+        q = n_zero / n
+
+        current = values[idx]
+        valid = ~np.isnan(current)
+        prob = np.full(len(current), np.nan)
+        wet = valid & (current > 0)
+        prob[wet] = q + (1.0 - q) * gamma.cdf(current[wet], alpha, scale=beta)
+        prob[valid & (current <= 0)] = (n_zero + 1) / (2.0 * (n + 1))
+        prob = np.clip(prob, _SPI_PROB_EPS, 1.0 - _SPI_PROB_EPS)
+        spi[idx] = norm.ppf(prob)
+    return pd.Series(spi, index=df.index, name="spi_3month")
+
+
 def compute_spi(df: pd.DataFrame, window_days: int, fit_end: date) -> pd.Series:
     """SPI on a rolling `window_days` rainfall total (McKee et al. 1993).
 
@@ -103,40 +168,7 @@ def compute_spi(df: pd.DataFrame, window_days: int, fit_end: date) -> pd.Series:
     probability (n_zero + 1) / (2(n + 1)), as in the backend, so a district
     that is always dry in May does not score as wet.
     """
-    totals = _by_region(df, "rainfall_mm").transform(
-        lambda s: s.rolling(window_days, min_periods=window_days).sum()
-    )
-    values = totals.to_numpy()
-    in_fit = (df["observation_date"] <= pd.Timestamp(fit_end)).to_numpy()
-    years = df["observation_date"].dt.year.to_numpy()
-    months = df["observation_date"].dt.month
-
-    spi = np.full(len(df), np.nan)
-    for _, idx in df.groupby([df["region_id"], months], sort=False).indices.items():
-        x = values[idx]
-        ref_mask = in_fit[idx] & ~np.isnan(x)
-        ref = x[ref_mask]
-        if len(np.unique(years[idx][ref_mask])) < SPI_MIN_YEARS:
-            continue
-        nonzero = ref[ref > 0]
-        if len(nonzero) < SPI_MIN_NONZERO:
-            continue
-        params = _thom_gamma(nonzero)
-        if params is None:
-            continue
-        alpha, beta = params
-        n, n_zero = len(ref), len(ref) - len(nonzero)
-        q = n_zero / n
-
-        current = x
-        valid = ~np.isnan(current)
-        prob = np.full(len(current), np.nan)
-        wet = valid & (current > 0)
-        prob[wet] = q + (1.0 - q) * gamma.cdf(current[wet], alpha, scale=beta)
-        prob[valid & (current <= 0)] = (n_zero + 1) / (2.0 * (n + 1))
-        prob = np.clip(prob, _SPI_PROB_EPS, 1.0 - _SPI_PROB_EPS)
-        spi[idx] = norm.ppf(prob)
-    return pd.Series(spi, index=df.index, name="spi_3month")
+    return apply_spi(df, window_days, fit_spi_params(df, window_days, fit_end))
 
 
 def lst_shared_drift(dates: pd.Series, anomaly: pd.Series, window_days: int) -> pd.Series:
@@ -161,8 +193,16 @@ def lst_shared_drift(dates: pd.Series, anomaly: pd.Series, window_days: int) -> 
     return pd.Series(drift.reindex(dates).to_numpy(), index=anomaly.index)
 
 
+def fit_lst_climatology(df: pd.DataFrame, fit_end: date) -> dict[str, float]:
+    """Training-period mean day LST per (region, calendar month)."""
+    fit = df[df["observation_date"] <= pd.Timestamp(fit_end)]
+    clim = fit.groupby(["region_id", fit["observation_date"].dt.month])["lst_day_c"].mean()
+    return {state_key(r, m): float(v) for (r, m), v in clim.items() if pd.notna(v)}
+
+
 def add_lst_climatology_anomaly(
-    df: pd.DataFrame, fit_end: date, drift_window_days: int | None = None
+    df: pd.DataFrame, fit_end: date, drift_window_days: int | None = None,
+    climatology: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """LST day minus that region's training-period mean for the same month,
     minus the shared drift (lst_shared_drift).
@@ -174,11 +214,11 @@ def add_lst_climatology_anomaly(
     """
     window = LST_DRIFT_WINDOW_DAYS if drift_window_days is None else drift_window_days
     month = df["observation_date"].dt.month
-    fit = df[df["observation_date"] <= pd.Timestamp(fit_end)]
-    clim = fit.groupby(["region_id", fit["observation_date"].dt.month])["lst_day_c"].mean()
-    clim.index = clim.index.set_names(["region_id", "month"])
-    keys = pd.MultiIndex.from_arrays([df["region_id"], month], names=["region_id", "month"])
-    raw = pd.Series(df["lst_day_c"].to_numpy() - clim.reindex(keys).to_numpy(), index=df.index)
+    if climatology is None:
+        climatology = fit_lst_climatology(df, fit_end)
+    keys = [state_key(r, m) for r, m in zip(df["region_id"].to_numpy(), month.to_numpy())]
+    clim = np.array([climatology.get(k, np.nan) for k in keys], dtype="float64")
+    raw = pd.Series(df["lst_day_c"].to_numpy() - clim, index=df.index)
     if window > 0:
         raw = raw - lst_shared_drift(df["observation_date"], raw, window)
     df["lst_clim_anomaly"] = raw.to_numpy()
@@ -187,8 +227,10 @@ def add_lst_climatology_anomaly(
 
 def build_features(
     daily: pd.DataFrame, *, spi_window_days: int, fit_end: date, spi_fit_end: date | None = None,
-    lst_drift_window_days: int = LST_DRIFT_WINDOW_DAYS,
+    lst_drift_window_days: int = LST_DRIFT_WINDOW_DAYS, state: dict | None = None,
 ) -> pd.DataFrame:
+    """`state` (preprocess/fit_state.py) supplies the fitted SPI parameters and
+    LST climatology instead of refitting them, so serving needs no history."""
     df = daily.reset_index().sort_values(["region_id", "observation_date"], ignore_index=True)
     df = add_temporal(df)
     df = add_lags(df)
@@ -197,6 +239,11 @@ def build_features(
     # SPI may be fitted on a longer record than the other statistics when the
     # training years alone are too short for its gamma fit (PipelineConfig.
     # spi_fit_end). Only the rainfall distribution is shared, never a label.
-    df["spi_3month"] = compute_spi(df, spi_window_days, spi_fit_end or fit_end)
-    df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days)
+    if state is None:
+        df["spi_3month"] = compute_spi(df, spi_window_days, spi_fit_end or fit_end)
+        df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days)
+    else:
+        df["spi_3month"] = apply_spi(df, spi_window_days, state["spi"])
+        df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days,
+                                         state["lst_climatology"])
     return df
