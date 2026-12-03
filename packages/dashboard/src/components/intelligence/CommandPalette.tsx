@@ -210,10 +210,10 @@ function PaletteContent({ setOpen }: { setOpen: (open: boolean) => void }) {
 
   return (
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="fixed inset-0 z-modal bg-black/40" />
+        <RadixDialog.Overlay className="gv-overlay fixed inset-0 z-modal bg-black/40" />
         <RadixDialog.Content
           onKeyDown={onKeyDown}
-          className="fixed inset-x-3 top-[10vh] z-modal mx-auto flex max-h-[75vh] max-w-xl flex-col overflow-hidden rounded border border-line bg-surface shadow-xl focus:outline-none"
+          className="gv-dialog fixed inset-x-3 top-[10vh] z-modal mx-auto flex max-h-[75vh] max-w-xl flex-col overflow-hidden rounded border border-line bg-surface shadow-xl focus:outline-none"
         >
           <RadixDialog.Title className="sr-only">Search and commands</RadixDialog.Title>
           <RadixDialog.Description className="sr-only">

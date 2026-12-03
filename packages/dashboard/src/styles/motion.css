@@ -1,0 +1,272 @@
+/* packages/dashboard/src/styles/motion.css
+ *
+ * The site's motion vocabulary. Small on purpose: content fades in, panels
+ * settle, overlays scale from 97%, drawers slide. Nothing loops, bounces or
+ * moves while someone is reading.
+ *
+ * Two rules keep it from breaking the operational UI:
+ *
+ * 1. Page and section wrappers animate OPACITY ONLY. A transform on a wrapper
+ *    makes it the containing block for every position:fixed descendant, which
+ *    would drag modals, drawers and Leaflet's panes along with it for the
+ *    length of the animation.
+ * 2. Overlays animate the individual `scale` / `translate` properties, never
+ *    `transform`, so they compose with the Tailwind translate classes that
+ *    centre a dialog instead of overwriting them.
+ *
+ * Everything here is switched off under prefers-reduced-motion (bottom).
+ */
+
+:root {
+  --gv-motion-fast: 140ms;
+  --gv-motion: 220ms;
+  --gv-motion-slow: 420ms;
+  --gv-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --gv-motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* ---- Page transitions ---------------------------------------------------- */
+
+@keyframes gv-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes gv-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Applied by app/template.tsx, which React re-mounts on every navigation. */
+.gv-page {
+  animation: gv-fade-in var(--gv-motion-slow) var(--gv-motion-ease) both;
+}
+
+/* A section whose content is swapped by a filter or tab: keyed by the filter
+ * so the new content fades in rather than snapping. */
+.gv-swap {
+  animation: gv-fade-in var(--gv-motion) var(--gv-motion-ease) both;
+}
+
+/* ---- Content entrance ------------------------------------------------------ */
+
+@keyframes gv-enter {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.gv-enter {
+  animation: gv-enter var(--gv-motion-slow) var(--gv-motion-ease) both;
+}
+
+/* Children of a grid enter one after another. Capped at eight steps: a ninth
+ * card waiting 400 ms to appear is a delay, not a flourish. */
+.gv-stagger > * {
+  animation: gv-enter var(--gv-motion-slow) var(--gv-motion-ease) both;
+}
+.gv-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.gv-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.gv-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.gv-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.gv-stagger > *:nth-child(6) { animation-delay: 200ms; }
+.gv-stagger > *:nth-child(7) { animation-delay: 240ms; }
+.gv-stagger > *:nth-child(n + 8) { animation-delay: 280ms; }
+
+/* Landing-page sections revealed on scroll (components/motion/Reveal.tsx). */
+.gv-reveal {
+  opacity: 0;
+  translate: 0 18px;
+  transition:
+    opacity var(--gv-motion-slow) var(--gv-motion-ease),
+    translate var(--gv-motion-slow) var(--gv-motion-ease);
+}
+.gv-reveal[data-visible='true'] {
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* ---- Interaction ------------------------------------------------------------ */
+
+/* Interactive cards: a 2 px lift and the raised shadow. Static panels holding
+ * data do not get this; a hover effect on something unclickable lies. */
+.gv-lift {
+  transition:
+    translate var(--gv-motion) var(--gv-motion-ease),
+    box-shadow var(--gv-motion) var(--gv-motion-ease),
+    border-color var(--gv-motion) var(--gv-motion-ease);
+}
+.gv-lift:hover {
+  translate: 0 -2px;
+  box-shadow: var(--gv-shadow);
+  border-color: hsl(var(--gv-border-strong));
+}
+
+/* Buttons press in slightly. */
+.gv-press {
+  transition:
+    scale var(--gv-motion-fast) var(--gv-motion-ease),
+    background-color var(--gv-motion) var(--gv-motion-ease),
+    color var(--gv-motion) var(--gv-motion-ease),
+    border-color var(--gv-motion) var(--gv-motion-ease);
+}
+.gv-press:active:not(:disabled) {
+  scale: 0.98;
+}
+
+/* ---- Overlays (Radix sets data-state; it waits for the exit animation) ------- */
+
+@keyframes gv-pop-in {
+  from { opacity: 0; scale: 0.97; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes gv-pop-out {
+  from { opacity: 1; scale: 1; }
+  to { opacity: 0; scale: 0.97; }
+}
+@keyframes gv-sheet-in {
+  from { translate: 0 24px; opacity: 0; }
+  to { translate: 0 0; opacity: 1; }
+}
+@keyframes gv-slide-in-left {
+  from { translate: -100% 0; }
+  to { translate: 0 0; }
+}
+@keyframes gv-slide-in-right {
+  from { translate: 24px 0; opacity: 0; }
+  to { translate: 0 0; opacity: 1; }
+}
+@keyframes gv-drop-in {
+  from { opacity: 0; translate: 0 -4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes gv-toast-in {
+  from { opacity: 0; translate: 0 8px; scale: 0.98; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+.gv-overlay[data-state='open'] {
+  animation: gv-fade-in var(--gv-motion) var(--gv-motion-ease) both;
+}
+.gv-overlay[data-state='closed'] {
+  animation: gv-fade-out var(--gv-motion-fast) var(--gv-motion-ease-in) both;
+}
+
+.gv-dialog[data-state='open'] {
+  animation: gv-sheet-in var(--gv-motion) var(--gv-motion-ease) both;
+}
+.gv-dialog[data-state='closed'] {
+  animation: gv-fade-out var(--gv-motion-fast) var(--gv-motion-ease-in) both;
+}
+@media (min-width: 640px) {
+  .gv-dialog[data-state='open'] {
+    animation-name: gv-pop-in;
+  }
+  .gv-dialog[data-state='closed'] {
+    animation-name: gv-pop-out;
+  }
+}
+
+/* Dropdown menus and popovers (Radix or hand-rolled with .gv-menu). */
+.gv-menu,
+.gv-menu[data-state='open'] {
+  animation: gv-drop-in var(--gv-motion-fast) var(--gv-motion-ease) both;
+}
+.gv-menu[data-state='closed'] {
+  animation: gv-fade-out var(--gv-motion-fast) var(--gv-motion-ease-in) both;
+}
+
+.gv-drawer-left {
+  animation: gv-slide-in-left var(--gv-motion) var(--gv-motion-ease) both;
+}
+.gv-panel-right {
+  animation: gv-slide-in-right var(--gv-motion) var(--gv-motion-ease) both;
+}
+.gv-toast {
+  animation: gv-toast-in var(--gv-motion) var(--gv-motion-ease) both;
+}
+
+/* ---- Loading ---------------------------------------------------------------- */
+
+/* The bar under the header while a route loads. */
+@keyframes gv-progress {
+  0% { scale: 0 1; }
+  60% { scale: 0.7 1; }
+  100% { scale: 0.92 1; }
+}
+.gv-route-progress {
+  transform-origin: left center;
+  scale: 0 1;
+}
+.gv-route-progress[data-state='loading'] {
+  animation: gv-progress 2.4s var(--gv-motion-ease) forwards;
+}
+.gv-route-progress[data-state='done'] {
+  scale: 1 1;
+  opacity: 0;
+  transition:
+    scale var(--gv-motion) var(--gv-motion-ease),
+    opacity var(--gv-motion-slow) var(--gv-motion-ease) var(--gv-motion);
+}
+
+/* Skeleton shimmer: a highlight crossing the block, gentler than a pulse. */
+@keyframes gv-shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+.gv-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    hsl(var(--gv-text) / 0.06) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: gv-shimmer 1.6s linear infinite;
+}
+
+/* ---- Reduced motion ----------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .gv-page,
+  .gv-swap,
+  .gv-enter,
+  .gv-stagger > *,
+  .gv-overlay,
+  .gv-dialog,
+  .gv-menu,
+  .gv-drawer-left,
+  .gv-panel-right,
+  .gv-toast,
+  .gv-shimmer,
+  .gv-route-progress {
+    animation: none !important;
+  }
+  .gv-reveal {
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+  .gv-lift:hover,
+  .gv-press:active:not(:disabled) {
+    translate: none;
+    scale: none;
+  }
+}
+
+/* Side sheets: a bottom sheet on phones, a right-hand drawer from sm up. */
+.gv-sheet[data-state='open'] {
+  animation: gv-sheet-in var(--gv-motion) var(--gv-motion-ease) both;
+}
+.gv-sheet[data-state='closed'] {
+  animation: gv-fade-out var(--gv-motion-fast) var(--gv-motion-ease-in) both;
+}
+@media (min-width: 640px) {
+  .gv-sheet[data-state='open'] {
+    animation-name: gv-slide-in-right;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gv-sheet {
+    animation: none !important;
+  }
+}

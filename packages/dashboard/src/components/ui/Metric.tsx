@@ -1,6 +1,9 @@
 // packages/dashboard/src/components/ui/Metric.tsx
+'use client'
+
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import CountUp from '@/components/motion/CountUp'
 
 export interface MetricProps {
   label: string
@@ -27,17 +30,19 @@ export default function Metric({
   className,
 }: MetricProps) {
   const missing = value === null || value === undefined || value === ''
-  const display =
-    missing
-      ? NO_VALUE
-      : typeof value === 'number'
-        ? // Integers are counts: grouped, never "6.00". Fractions keep four
-          // significant-ish digits, since indices sit in 0-1 and must stay
-          // readable in the same grid as counts in the thousands.
-          Number.isInteger(value) || Math.abs(value) >= 100
-          ? Math.round(value).toLocaleString('en-US')
-          : value.toFixed(2)
-        : value
+  // Integers are counts: grouped, never "6.00". Fractions keep four
+  // significant-ish digits, since indices sit in 0-1 and must stay readable in
+  // the same grid as counts in the thousands.
+  const integral = typeof value === 'number' && (Number.isInteger(value) || Math.abs(value) >= 100)
+  const format = (n: number) => (integral ? Math.round(n).toLocaleString('en-US') : n.toFixed(2))
+  const display = missing ? (
+    NO_VALUE
+  ) : typeof value === 'number' ? (
+    // Counts up once when the figure first appears (off under reduced motion).
+    <CountUp value={value} format={format} />
+  ) : (
+    value
+  )
 
   // A delta is only meaningful when there is a value to compare against.
   const showDelta = !missing && delta !== null && delta !== undefined && delta !== 0
