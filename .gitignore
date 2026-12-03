@@ -103,3 +103,6 @@ packages/ml-pipeline/catboost_info/
 ibcp_*.zip
 ibcp_export_*.zip
 ibcp_final_*.zip
+# Google service-account keys (never commit; pass by path via GEE_PRIVATE_KEY)
+gee-backfill-*.json
+*-service-account*.json

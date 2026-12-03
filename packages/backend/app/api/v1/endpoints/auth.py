@@ -44,12 +44,14 @@ router = APIRouter()
 # (scripts/create_admin.py --role super_admin). It exists because every admin
 # being able to mint another admin is not a hierarchy: there was no account
 # that could not be created, demoted or disabled by its own peers.
-VALID_ROLES = {"super_admin", "admin", "operator", "user", "viewer"}
+VALID_ROLES = {"super_admin", "admin", "operator", "user", "viewer", "field_officer"}
 # The tiers that may reach administrative routes at all.
 ADMIN_ROLES = frozenset({"super_admin", "admin"})
 # What a plain `admin` may hand out. Deliberately excludes both admin tiers:
 # promoting someone to your own level is a super_admin decision.
-ADMIN_GRANTABLE_ROLES = frozenset({"operator", "user", "viewer"})
+# field_officer included: provisioning officers for their districts is routine
+# administration (assignments: PUT /officer/admin/assignments/{user_id}).
+ADMIN_GRANTABLE_ROLES = frozenset({"operator", "user", "viewer", "field_officer"})
 VALID_TEAMS = {"geovision", "flood", "soil"}
 DEFAULT_ROLE = "user"
 
