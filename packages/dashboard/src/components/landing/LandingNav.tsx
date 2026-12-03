@@ -7,21 +7,23 @@
 // unreadable over the lighter sections below.
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Menu, X } from 'lucide-react'
+import { Menu, Satellite, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useAuth } from '@/context/AuthContext'
+import { homeFor } from '@/lib/roles'
 
 const LINKS = [
-  { label: 'Capabilities', href: '#capabilities' },
-  { label: 'Pipeline', href: '#pipeline' },
-  { label: 'Data sources', href: '#sources' },
-  { label: 'Coverage', href: '#coverage' },
+  { label: 'Home', href: '#top' },
+  { label: 'About', href: '#about' },
+  { label: 'Features', href: '#features' },
+  { label: 'Technology', href: '#technology' },
+  { label: 'Contact', href: '#contact' },
 ]
 
 export default function LandingNav() {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, user } = useAuth()
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24)
@@ -45,12 +47,12 @@ export default function LandingNav() {
         <Link href="/" className="flex items-center gap-2">
           <span
             aria-hidden="true"
-            className="flex h-7 w-7 items-center justify-center rounded-sm bg-brand text-[11px] font-bold text-brand-fg"
+            className="flex h-7 w-7 items-center justify-center rounded-sm bg-gradient-to-br from-brand to-accent text-white ring-1 ring-inset ring-white/20"
           >
-            GV
+            <Satellite className="h-3.5 w-3.5" />
           </span>
           <span className="text-sm font-semibold tracking-tight text-white">
-            GeoVision<span className="text-white/40"> / PIDAS</span>
+            GeoVision<span className="text-[hsl(var(--gv-accent))]"> AI</span>
           </span>
         </Link>
 
@@ -68,10 +70,10 @@ export default function LandingNav() {
 
         <div className="ml-auto flex items-center gap-2 md:ml-0">
           <Link
-            href={isAuthenticated ? '/dashboard' : '/login'}
-            className="rounded bg-white px-3.5 py-1.5 text-label font-semibold text-[hsl(var(--gv-overlay))] transition-colors duration-gv hover:bg-white/90"
+            href={isAuthenticated ? homeFor(user?.role) : '/login'}
+            className="gv-press rounded bg-white px-3.5 py-1.5 text-label font-semibold text-[hsl(var(--gv-overlay))] transition-colors duration-gv hover:bg-white/90"
           >
-            {isAuthenticated ? 'Open console' : 'Sign in'}
+            {isAuthenticated ? 'Open dashboard' : 'Login'}
           </Link>
           <button
             type="button"
@@ -88,7 +90,7 @@ export default function LandingNav() {
       {open && (
         <nav
           aria-label="Sections"
-          className="border-t border-white/10 bg-[hsl(var(--gv-overlay)/0.97)] px-4 py-2 md:hidden"
+          className="gv-menu border-t border-white/10 bg-[hsl(var(--gv-overlay)/0.97)] px-4 py-2 md:hidden"
         >
           {LINKS.map((link) => (
             <a
