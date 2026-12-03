@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -45,7 +45,9 @@ def settings(**overrides) -> IngestionSettings:
 def test_default_window_matches_the_specified_range():
     s = settings()
     assert s.GEE_HISTORICAL_START == date(2016, 1, 1)
-    assert s.GEE_TARGET_END == date(2026, 8, 19)
+    # Daily ingestion asks for data up to today unless a cutoff is set.
+    assert s.GEE_TARGET_END == datetime.now(timezone.utc).date()
+    assert settings(GEE_TARGET_END=date(2026, 8, 19)).GEE_TARGET_END == date(2026, 8, 19)
     assert s.GEE_LOOKBACK_DAYS == 7
     assert s.GEE_CLOUD_THRESHOLD == 20.0
 
