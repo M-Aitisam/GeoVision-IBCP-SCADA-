@@ -16,6 +16,7 @@ from app.databases.timestampdb.events import (
     FloodExtent,
     RegionGeometryStats,
 )
+from app.databases.timestampdb.field import AlertRead, FieldReportPhoto, OfficerDistrict
 from app.databases.timestampdb.intelligence import (
     Alert,
     AuditLog,
@@ -49,6 +50,9 @@ from app.databases.timestampdb.repository import (
 )
 
 __all__ = [
+    "AlertRead",
+    "FieldReportPhoto",
+    "OfficerDistrict",
     "AlertHistory",
     "EventObservation",
     "FieldReport",

@@ -297,6 +297,19 @@ class FieldReport(Base):
     )
     review_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # Field officer dashboard (migration 0022). All nullable, so reports
+    # submitted through the older POST /field route stay valid as they are.
+    # report_kind: "field_report" (a planned observation visit) or "incident"
+    # (something newly seen that needs attention).
+    report_kind: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    title: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    # When the officer saw it, which can be hours before they submit.
+    observed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    location_description: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    # The submitting account's id; reported_by keeps the username for display.
+    reporter_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -305,6 +318,7 @@ class FieldReport(Base):
     )
 
     __table_args__ = (
+        Index("ix_field_report_reporter", "reporter_user_id", "reported_at"),
         Index("ix_field_report_alert", "alert_id"),
         Index("ix_field_report_event", "event_id"),
         Index("ix_field_report_region", "region_id", "reported_at"),

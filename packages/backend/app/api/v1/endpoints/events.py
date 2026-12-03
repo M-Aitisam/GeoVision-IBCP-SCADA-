@@ -555,4 +555,10 @@ def _report_json(r: FieldReport) -> dict[str, Any]:
         "reviewed_by": r.reviewed_by,
         "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
         "review_notes": r.review_notes,
+        "report_kind": r.report_kind,
+        "category": r.category,
+        "title": r.title,
+        "observed_at": r.observed_at.isoformat() if r.observed_at else None,
+        "location_description": r.location_description,
+        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
     }

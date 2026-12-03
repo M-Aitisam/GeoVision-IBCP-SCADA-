@@ -52,6 +52,11 @@ DEFAULT_LOCK_LEASE_SECONDS = 300
 # CI job timeout, not to match the lock lease.
 STRANDED_BACKFILL_SECONDS = 2400
 
+# A run still "running" this long after it started, holding no live lock, was
+# killed (CI cancellation/timeout); the longest CI ingestion job is 6 h. A run
+# reaped by mistake corrects itself, because finish_run writes its status.
+ABANDONED_RUN_SECONDS = 6 * 3600
+
 # Rows per INSERT ... ON CONFLICT statement. Keeps parameter counts well under
 # the Postgres 65535-bind limit given ~30 columns per row.
 UPSERT_BATCH_SIZE = 500
@@ -354,7 +359,7 @@ class TimestampRepository:
         )
         return list(rows.scalars().all())
 
-    async def reap_abandoned_runs(self) -> int:
+    async def reap_abandoned_runs(self, older_than_seconds: int = ABANDONED_RUN_SECONDS) -> int:
         """Close out runs left `running` by a process that died.
 
         A run is abandoned when it is still marked running, started long enough
@@ -362,7 +367,7 @@ class TimestampRepository:
         keeps the ingestion history honest instead of showing a phantom job
         forever — which is exactly the state this database was found in.
         """
-        cutoff = utcnow() - timedelta(seconds=DEFAULT_LOCK_LEASE_SECONDS)
+        cutoff = utcnow() - timedelta(seconds=max(older_than_seconds, DEFAULT_LOCK_LEASE_SECONDS))
         live = select(IngestionLock.run_id).where(IngestionLock.expires_at > utcnow())
         stmt = (
             sa_update(IngestionRun)
