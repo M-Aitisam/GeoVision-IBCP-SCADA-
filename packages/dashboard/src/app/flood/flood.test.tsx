@@ -47,6 +47,7 @@ describe('Flood page — satellite flood detection', () => {
           region_id: '2', district: 'Large', province: 'Punjab', observation_date: '2026-08-30',
           severity: 'MAJOR', water_area_km2: 400, new_water_area_km2: 320, polygon_count: 40,
           status: 'ok', inundation_area_km2: 300, permanent_water_area_km2: 100, inundation_low_lying_km2: 240,
+          inundation_seasonal_km2: 75,
         },
         {
           region_id: '3', district: 'Uncovered', province: 'Balochistan', observation_date: '2026-08-30',
@@ -60,6 +61,8 @@ describe('Flood page — satellite flood detection', () => {
     expect(within(rows[0]).getByText('Large')).toBeInTheDocument()
     expect(within(rows[0]).getByText('300')).toBeInTheDocument()
     expect(within(rows[0]).getByText('80%')).toBeInTheDocument()
+    // fx4: the share of new water that recurs each season is shown beside it.
+    expect(within(rows[0]).getByText('25%')).toBeInTheDocument()
     expect(within(rows[1]).getByText('Small')).toBeInTheDocument()
     expect(within(rows[2]).getByText(/Not assessable: No pre-flood pass/)).toBeInTheDocument()
   })

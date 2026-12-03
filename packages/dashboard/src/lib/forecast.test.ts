@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ForecastSummary } from '@/services/api/forecastApi'
-import { classIndex, districtName, forecastStyleKey, outlook, pct, priorityOrder, probabilityRows } from './forecast'
+import { classIndex, districtName, forecastStyleKey, horizonText, outlook, pct, priorityOrder, probabilityRows } from './forecast'
 
 const row = (over: Partial<ForecastSummary>): ForecastSummary => ({
   region_id: '1',
@@ -68,5 +68,18 @@ describe('forecast helpers', () => {
     expect(districtName(row({}))).toBe('Quetta')
     expect(pct(0.634)).toBe('63%')
     expect(pct(null)).toBe('–')
+  })
+})
+
+describe('horizonText', () => {
+  it('renders the horizon the API reported', () => {
+    expect(horizonText(7)).toBe('7 days')
+    expect(horizonText(14)).toBe('14 days')
+    expect(horizonText(1)).toBe('1 day')
+  })
+
+  it('returns null when no horizon was reported', () => {
+    expect(horizonText(null)).toBeNull()
+    expect(horizonText(undefined)).toBeNull()
   })
 })
