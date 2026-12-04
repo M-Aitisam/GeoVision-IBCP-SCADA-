@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,10 +40,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.databases.timestampdb.events import RegionGeometryStats
 from app.databases.timestampdb.intelligence import MetricBaseline
+from app.databases.timestampdb.models import HistoryObservation as History
 from app.databases.timestampdb.models import SatelliteObservation as Observation
 from app.db.database import AsyncSessionLocal
 from app.db.models import DroughtScore
-from app.intelligence.baselines import BASELINE_VERSION, PERIOD_MONTH
+from app.intelligence.baselines import BASELINE_VERSION, PERIOD_MONTH, shared_drift
 from app.intelligence.quality import STATUS_UNUSABLE
 from app.services.features.drought_service import DroughtService
 
@@ -284,19 +285,30 @@ async def _rainfall_windows(
     query covers the current window and every prior year's matching window.
     Values are first averaged per (district, day), so a duplicated source
     image could never double-count a day.
+
+    Years before the live table come from gv_history_observations (the
+    archived CHIRPS days, already quality-filtered); a day the live table
+    holds is never also taken from there.
     """
     dataset, metric = RAIN_SOURCE
-    first = await db.scalar(
+    live_first = await db.scalar(
         select(func.min(Observation.observation_date)).where(_usable(dataset, metric))
     )
-    if first is None:
+    history_first = await db.scalar(
+        select(func.min(History.observation_date)).where(
+            History.dataset == dataset, History.metric == metric
+        )
+    )
+    known = [d for d in (live_first, history_first) if d is not None]
+    if not known:
         return {}, score_date.year
+    first = min(known)
 
     windows = {
         year: calendar_window(score_date, year, days)
         for year in range(first.year, score_date.year + 1)
     }
-    daily = (
+    live = (
         select(
             Observation.region_id.label("region_id"),
             Observation.observation_date.label("day"),
@@ -309,7 +321,22 @@ async def _rainfall_windows(
         )
         .group_by(Observation.region_id, Observation.observation_date)
     )
-    rows = (await db.execute(daily)).all()
+    archived = select(
+        History.region_id.label("region_id"),
+        History.observation_date.label("day"),
+        History.value.label("mm"),
+    ).where(
+        History.dataset == dataset,
+        History.metric == metric,
+        History.region_id.in_(region_ids),
+        or_(*(History.observation_date.between(s, e) for s, e in windows.values())),
+        ~exists().where(
+            _usable(dataset, metric),
+            Observation.region_id == History.region_id,
+            Observation.observation_date == History.observation_date,
+        ),
+    )
+    rows = (await db.execute(union_all(live, archived))).all()
 
     per_region: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
@@ -367,16 +394,7 @@ def lst_drift(
     out rather than guessed. Returns 0.0, no correction, when the window
     spans fewer than LST_DRIFT_MIN_DAYS: too short to call anything a drift.
     """
-    anomalies, dates = [], []
-    for region_id, value, observed in composites:
-        baseline = baselines.get((region_id, observed.month))
-        if baseline is None or not baseline.is_sufficient or baseline.mean_value is None:
-            continue
-        anomalies.append(value - baseline.mean_value)
-        dates.append(observed)
-    if not anomalies or (max(dates) - min(dates)).days + 1 < LST_DRIFT_MIN_DAYS:
-        return 0.0
-    return sum(anomalies) / len(anomalies)
+    return shared_drift(composites, baselines, min_days=LST_DRIFT_MIN_DAYS)
 
 
 def _score_region(

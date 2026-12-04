@@ -32,11 +32,12 @@ from app.api.v1.endpoints import geovision as geovision_api
 from app.api.v1.endpoints import intelligence as intelligence_api
 from app.api.v1.endpoints import ml_predict as ml_api
 from app.api.v1.endpoints.events import _report_json
+from app.core.config import settings
 from app.core.deps import FIELD_OFFICER, get_current_user, require_admin, require_field_officer
 from app.databases.timestampdb.events import FieldReport, RegionGeometryStats
 from app.databases.timestampdb.field import AlertRead, FieldReportPhoto, OfficerDistrict
 from app.databases.timestampdb.intelligence import Alert, AuditLog
-from app.databases.timestampdb.models import SatelliteObservation, utcnow
+from app.databases.timestampdb.models import HistoryObservation, SatelliteObservation, utcnow
 from app.db.database import get_db
 from app.db.models import User
 from app.services import field_photos
@@ -150,6 +151,60 @@ async def _optional(call) -> tuple[Optional[dict], Optional[str]]:
         raise
 
 
+async def _drought_score(db: AsyncSession, user: User, region_id: str) -> tuple[Optional[dict], Optional[str]]:
+    """The latest weekly Drought Score, or the concrete reason there is none.
+
+    The weekly score is SPI-based: it compares the district's rainfall with the
+    same calendar window in at least DROUGHT_SPI_MIN_YEARS earlier years. When
+    no score is stored, saying "not computed yet" hides the actual blocker, so
+    the note states what rainfall record this district really has.
+    """
+    score, note = await _optional(drought_api.get_drought_score(region_id, db, user))
+    if score is not None:
+        return score, None
+    first, last = (await db.execute(
+        select(func.min(SatelliteObservation.observation_date), func.max(SatelliteObservation.observation_date))
+        .where(SatelliteObservation.region_id == region_id, SatelliteObservation.dataset == "chirps",
+               SatelliteObservation.metric == "rainfall_mm")
+    )).one()
+    # Years before the live table are kept in gv_history_observations.
+    archived = await db.scalar(
+        select(func.min(HistoryObservation.observation_date))
+        .where(HistoryObservation.region_id == region_id, HistoryObservation.dataset == "chirps",
+               HistoryObservation.metric == "rainfall_mm")
+    )
+    if archived is not None:
+        first = archived if first is None else min(first, archived)
+        last = last or archived
+    need = settings.DROUGHT_SPI_MIN_YEARS
+    if first is None:
+        return None, f"No weekly drought index: it needs at least {need} years of daily rainfall, and none is stored for this district."
+    span = (last - first).days / 365.25
+    if span < need:
+        return None, (
+            f"No weekly drought index: it compares rainfall with at least {need} earlier years, "
+            f"and this district's stored rainfall covers {first.isoformat()} to {last.isoformat()} "
+            f"(about {span:.1f} years). The vegetation-and-temperature drought score above is computed instead."
+        )
+    return None, note
+
+
+def _flood_note(flood: dict, datasets: list[dict[str, Any]]) -> Optional[str]:
+    """Why no flood extent is shown, in terms an officer can act on.
+
+    The flood endpoint's own note is written for operators (which endpoint or
+    CLI command to run); an officer needs to know what has not happened and
+    since when the radar it depends on has been received.
+    """
+    if flood.get("regions"):
+        return flood.get("detail")
+    radar = next((d.get("latest_observation") for d in datasets if d.get("dataset") == "sentinel1"), None)
+    when = (f"Sentinel-1 radar for this district was last received on {radar}." if radar
+            else "No Sentinel-1 radar has been received for this district.")
+    return ("No radar flood check has been run for this district, so no flood extent can be shown. "
+            "Flood extents are mapped from Sentinel-1 radar change detection. " + when)
+
+
 async def _latest_by_dataset(db: AsyncSession, region_id: str) -> list[dict[str, Any]]:
     rows = (await db.execute(
         select(SatelliteObservation.dataset, func.max(SatelliteObservation.observation_date))
@@ -196,7 +251,7 @@ async def overview(db: AsyncSession = Depends(get_db), user: User = Depends(requ
     for region_id in region_ids:
         hazards, _ = await _optional(intelligence_api.region_hazards(region_id, None, db, user))
         forecast, forecast_note = await _optional(ml_api.predict_region(region_id, False, db, user))
-        drought, drought_note = await _optional(drought_api.get_drought_score(region_id, db, user))
+        drought, drought_note = await _drought_score(db, user, region_id)
         districts.append({
             **geography.get(region_id, {"region_id": region_id}),
             "hazards": _hazard_summary(hazards),
@@ -228,18 +283,20 @@ async def district_detail(region_id: str, db: AsyncSession = Depends(get_db),
     hazards, _ = await _optional(intelligence_api.region_hazards(region_id, None, db, user))
     forecast, forecast_note = await _optional(ml_api.predict_region(region_id, False, db, user))
     forecast_history, _ = await _optional(ml_api.predict_history(region_id, 30, db, user))
-    drought, drought_note = await _optional(drought_api.get_drought_score(region_id, db, user))
+    drought, drought_note = await _drought_score(db, user, region_id)
     flood = await intelligence_api.flood_extent(region_id, None, None, None, 20, db, user)
+    datasets = await _latest_by_dataset(db, region_id)
     geography = await _geography(db, [region_id])
     return {
         "region": geography.get(region_id, {"region_id": region_id}),
         "observations": detail,
-        "datasets": await _latest_by_dataset(db, region_id),
+        "datasets": datasets,
         "hazards": hazards,
         "forecast": forecast, "forecast_note": forecast_note,
         "forecast_history": (forecast_history or {}).get("history", []),
         "drought_score": drought, "drought_score_note": drought_note,
-        "flood": {"regions": flood.get("regions", []), "detail": flood.get("detail"),
+        "flood": {"regions": flood.get("regions", []),
+                  "detail": _flood_note(flood, datasets),
                   "disclaimer": flood.get("disclaimer")},
     }
 

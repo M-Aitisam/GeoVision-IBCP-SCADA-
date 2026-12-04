@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import math
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -71,6 +72,12 @@ class CatBoostRuntime:
     # -- raw model ------------------------------------------------------------
     def raw_scores(self, row: Sequence[Optional[float]]) -> list[float]:
         """Sum of leaf values per class, scaled and biased (CatBoost's raw formula)."""
+        # CatBoost compares features as 32-bit floats against 32-bit borders.
+        # Comparing the 64-bit value instead sends a value that rounds to
+        # exactly the border down the other branch (seen 2026-12-04: -8.5777...776
+        # is > the border as a double, == it as a float32). array("f") rounds
+        # like CatBoost's float cast: NaN stays NaN, overflow becomes +-inf.
+        row = array("f", [math.nan if v is None else v for v in row])
         totals = [0.0] * self.n_dims
         for tree in self.trees:
             leaf = 0
@@ -78,7 +85,7 @@ class CatBoostRuntime:
                 v = row[f]
                 # NaN / missing never satisfies "value > border" (CatBoost's
                 # Min / AsFalse / AsIs treatment for this model).
-                if v is not None and v == v and v > border:
+                if v == v and v > border:
                     leaf |= 1 << depth
             base = leaf * self.n_dims
             for k in range(self.n_dims):

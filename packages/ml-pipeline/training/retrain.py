@@ -25,13 +25,18 @@ What happens, in order:
    definitions are therefore identical for the candidate and the production
    model, so their scores on the same rows are directly comparable, and the
    candidate can reuse the production fit_state for serving.
-3. Rolling split by date, newest last: holdout = the newest `--holdout-days`
+3. Only labelled rows inside the rolling `--window-years` (default 10)
+   ending on the run date are kept, after features are built (so lags and
+   rolling means at the window's start still see the days before it).
+   Rolling split by date, newest last: holdout = the newest `--holdout-days`
    of labelled rows, validation = the `--val-days` before it, training =
    everything earlier. A `horizon_days` embargo separates them, so no
    training label falls inside validation and none inside the holdout.
-4. Candidate: CatBoost with the production hyperparameters, balanced class
-   weights, early stopping on validation; served with DECISION_RULE (blend
-   with today's class, weight chosen by rolling-origin validation).
+4. Candidate: CatBoost with the production tree parameters and the TRAINING
+   settings (class weighting, iteration cap, early stopping on validation);
+   served with DECISION_RULE (blend with today's class). TRAINING and the
+   blend weight were chosen by walk-forward validation in
+   training/compare_retrain.py, which never reads the holdout.
 5. Both models and persistence (today's class) are scored on the holdout
    with the decision rule each would serve. The holdout is newer than
    anything either model was trained or calibrated on.
@@ -75,10 +80,47 @@ EXIT_OK, EXIT_FAILED = 0, 1
 MIN_HOLDOUT_ROWS = 5_000
 
 #: Served decision rule for retrained models: blend the model's probabilities
-#: with today's observed class. 0.2 was chosen by rolling-origin validation
-#: (train < Y, validate Y, Y = 2021..2023): mean macro F1 0.563 vs 0.552 for
-#: the model alone and 0.531 for persistence. Not tuned on any test period.
+#: with today's observed class. 0.2 was first chosen by rolling-origin
+#: validation (train < Y, validate Y, Y = 2021..2023): mean macro F1 0.563 vs
+#: 0.552 for the model alone and 0.531 for persistence. Re-checked for the
+#: 10-year window on 2026-12-04 with the TRAINING settings below: 0.2 again
+#: had the best mean over the three walk-forward validation years (0.5865 vs
+#: 0.5849 at 0.3 and 0.5735 at 0). Not tuned on any test period.
 DECISION_RULE = {"kind": "persistence_blend", "weight": 0.2, "feature": "drought_class"}
+
+#: How a candidate is trained. Chosen by walk-forward validation in
+#: training/compare_retrain.py (never on a holdout); the provenance is recorded
+#: in the candidate's report and model card.
+#:
+#: 2026-12-04, rolling window 2016-12-04..2026-12-04, three yearly validation
+#: folds starting 2022-09-25, 2023-09-25 and 2024-09-24 (the holdout from
+#: 2025-09-24 was not read). Mean macro F1 at each config's best blend weight:
+#: balanced / 3000 its / stop 100: 0.5865 (folds 0.6054, 0.5158, 0.6384)
+#: sqrt     / 3000 its / stop 100: 0.5863 (folds 0.6081, 0.5010, 0.6498)
+#: balanced / 1000 its / stop 50:  0.5782 (folds 0.5864, 0.5078, 0.6403)
+#: Persistence on the same folds: 0.492, 0.472, 0.629. The 1000-iteration cap
+#: stopped training before early stopping did (best iteration 998).
+TRAINING = {
+    "class_weighting": "balanced",  # balanced | sqrt | none
+    "iterations": 3000,
+    "early_stopping_rounds": 100,
+    "selected_by": ("walk-forward validation 2026-12-04: best mean macro F1 over 3 yearly folds "
+                    "(0.5865 vs 0.5782 for the previous 1000-iteration settings); holdout not read"),
+}
+
+
+def class_weights(y: np.ndarray, mode: str) -> np.ndarray:
+    """Per-row training weight for each class.
+
+    balanced: n / (classes x count), so every class carries the same total
+    weight; sqrt: its square root, which still lifts the rare Normal and Severe
+    classes but over-predicts them less; none: 1 for every row.
+    """
+    counts = np.bincount(y, minlength=evaluate.N_CLASSES).astype(float)
+    present = counts > 0
+    balanced = np.where(present, len(y) / (present.sum() * np.maximum(counts, 1)), 0.0)
+    per_class = {"balanced": balanced, "sqrt": np.sqrt(balanced), "none": present.astype(float)}[mode]
+    return per_class[y]
 
 
 class RetrainError(RuntimeError):
@@ -141,6 +183,26 @@ def labelled_frame(observations: pd.DataFrame, config) -> pd.DataFrame:
     frame = pd.concat(splits.values(), ignore_index=True)
     frame = frame[frame[TARGET_COLUMN].notna()].sort_values(["observation_date", "region_id"])
     return frame.reset_index(drop=True)
+
+
+def rolling_window_start(as_of, years: int) -> pd.Timestamp:
+    """The first day of the rolling `years`-year window ending on `as_of`."""
+    try:
+        return pd.Timestamp(as_of.replace(year=as_of.year - years))
+    except ValueError:  # 29 February
+        return pd.Timestamp(as_of.replace(year=as_of.year - years, day=28))
+
+
+def within_window(frame: pd.DataFrame, as_of, years: int) -> pd.DataFrame:
+    """Labelled rows inside the rolling window.
+
+    Applied after features are built, so the first rows still have their
+    trailing inputs (SPI-3, lags, the LST drift window) from before the window;
+    only rows whose own date is older are left out of every split.
+    """
+    if not years:
+        return frame
+    return frame[frame["observation_date"] >= rolling_window_start(as_of, years)].reset_index(drop=True)
 
 
 def rolling_split(frame: pd.DataFrame, *, holdout_days: int, val_days: int,
@@ -284,10 +346,11 @@ def train_candidate(parts: dict[str, pd.DataFrame], features: list[str], seed: i
     tr, va = parts["training"], parts["validation"]
     y_tr = tr[TARGET_COLUMN].to_numpy().astype(int)
     y_va = va[TARGET_COLUMN].to_numpy().astype(int)
-    counts = np.bincount(y_tr, minlength=evaluate.N_CLASSES).astype(float)
-    present = counts > 0
-    weights = np.where(present, len(y_tr) / (present.sum() * np.maximum(counts, 1)), 0.0)[y_tr]
-    model = CatBoostClassifier(**PARAMS, random_seed=seed, verbose=200, train_dir=str(workdir / "catboost_info"))
+    present = np.bincount(y_tr, minlength=evaluate.N_CLASSES) > 0
+    weights = class_weights(y_tr, TRAINING["class_weighting"])
+    params = {**PARAMS, "iterations": TRAINING["iterations"],
+              "early_stopping_rounds": TRAINING["early_stopping_rounds"]}
+    model = CatBoostClassifier(**params, random_seed=seed, verbose=200, train_dir=str(workdir / "catboost_info"))
     # The eval set only drives early stopping; CatBoost refuses classes it
     # never trained on, so those (rare) validation rows are left out of it.
     known = np.isin(y_va, np.flatnonzero(present))
@@ -419,6 +482,8 @@ def main(argv=None) -> int:
     parser.add_argument("--history", choices=("archive", "csv"), default="archive",
                         help="with --source db: where 2016-2023 comes from (Supabase archive or --input)")
     parser.add_argument("--artifact", type=Path, default=ARTIFACT, help="the production artifact")
+    parser.add_argument("--window-years", type=int, default=10,
+                        help="train, validate and test on the rolling N years ending today (0 = all history)")
     parser.add_argument("--holdout-days", type=int, default=365)
     parser.add_argument("--val-days", type=int, default=365)
     parser.add_argument("--min-gain", type=float, default=0.0,
@@ -468,6 +533,8 @@ def main(argv=None) -> int:
 
         print("building features and labels ...", flush=True)
         frame = labelled_frame(observations, config)
+        as_of = datetime.now(timezone.utc).date()
+        frame = within_window(frame, as_of, args.window_years)
         features = production["features"]
         missing = sorted(set(features) - set(feature_columns(frame)))
         if missing:
@@ -490,6 +557,10 @@ def main(argv=None) -> int:
                 "data": data_info,
                 "windows": windows,
                 "statistics_fit_end": str(config.fit_end),
+                "training_settings": dict(TRAINING),
+                "rolling_window": {"years": args.window_years, "as_of": str(as_of),
+                                   "start": str(rolling_window_start(as_of, args.window_years).date())
+                                   if args.window_years else None},
                 "min_gain": args.min_gain,
                 "trained_at": datetime.now(timezone.utc).isoformat(),
             }

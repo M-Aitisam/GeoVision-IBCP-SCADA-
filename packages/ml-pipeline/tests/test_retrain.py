@@ -34,6 +34,7 @@ def small_model(monkeypatch):
     from models import catboost_model
 
     monkeypatch.setitem(catboost_model.PARAMS, "iterations", 40)
+    monkeypatch.setitem(retrain.TRAINING, "iterations", 40)  # train_candidate's cap
     monkeypatch.setattr(retrain, "MIN_HOLDOUT_ROWS", 100)
 
 
@@ -68,6 +69,18 @@ def test_rolling_split_embargoes_the_horizon():
     assert tr_end + pd.Timedelta(days=7) < va_start
     assert va_end + pd.Timedelta(days=7) < ho_start
     assert len(parts["holdout"]) == 365
+
+
+def test_class_weights_lift_rare_classes_by_the_chosen_amount():
+    y = np.array([0] + [2] * 9)  # one rare row, nine common
+    balanced = retrain.class_weights(y, "balanced")
+    sqrt = retrain.class_weights(y, "sqrt")
+    # Balanced: each present class carries the same total weight.
+    assert balanced[y == 0].sum() == pytest.approx(balanced[y == 2].sum())
+    # sqrt still favours the rare class, by less.
+    assert sqrt[0] == pytest.approx(np.sqrt(balanced[0])) and 1 < sqrt[0] < balanced[0]
+    assert set(retrain.class_weights(y, "none")) == {1.0}
+    assert retrain.TRAINING["class_weighting"] in {"balanced", "sqrt", "none"}
 
 
 def test_decision_never_promotes_a_worse_model():

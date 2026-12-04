@@ -107,7 +107,23 @@ export interface HazardDetail {
   primary_driver: string | null
   reason: string | null
   status: string | null
-  contributors: { name?: string; label?: string; detail?: string | null; weight?: number | null; contribution?: number | null; value?: unknown }[]
+  contributors: HazardContributorItem[]
+}
+
+/**
+ * One input to a hazard score. For the combined (multi_hazard) score,
+ * `component` is the hazard it came from (drought, flood, heat_stress, ...).
+ */
+export interface HazardContributorItem {
+  component?: string
+  name?: string
+  label?: string
+  detail?: string | null
+  weight?: number | null
+  contribution?: number | null
+  anomaly?: number | null
+  direction?: string | null
+  value?: unknown
 }
 
 export interface FloodRegionSummary {

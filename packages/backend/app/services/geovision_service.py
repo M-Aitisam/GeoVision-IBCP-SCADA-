@@ -1560,6 +1560,60 @@ def dataset_health(
     }
 
 
+def staleness_cause(
+    *,
+    health: dict[str, Any],
+    latest_observation: Optional[date],
+    latest_available_at_source: Optional[date],
+    last_run_at: Optional[datetime],
+    today: date,
+) -> Optional[dict[str, str]]:
+    """Why a NO NEW DATA dataset is stale, from what the checkpoint recorded.
+
+    The state itself is not changed: a stale dataset stays stale whatever the
+    reason. This only names which side the delay is on, so the fix is clear:
+
+      not_ingested   no run has covered the dataset within its threshold
+      source_lag     the last run found nothing newer at the source
+      ingestion_gap  the source had newer data than was stored
+    """
+    if health.get("state") != "NO NEW DATA" or latest_observation is None:
+        return None
+    threshold = health["staleness_threshold_days"]
+    run_day = last_run_at.date() if last_run_at else None
+
+    if run_day is None or (today - run_day).days > threshold:
+        since = f"since {run_day.isoformat()}" if run_day else "yet"
+        return {
+            "cause": "not_ingested",
+            "detail": (
+                f"No ingestion run has covered this dataset {since}; the newest "
+                f"stored observation is {latest_observation.isoformat()}. Run the "
+                "daily ingestion for it."
+            ),
+        }
+    if latest_available_at_source is not None and latest_available_at_source <= latest_observation:
+        return {
+            "cause": "source_lag",
+            "detail": (
+                f"The last run ({run_day.isoformat()}) found nothing newer than "
+                f"{latest_available_at_source.isoformat()} at the source. Earth "
+                "Engine has not published newer data yet; this is not a pipeline fault."
+            ),
+        }
+    source = (
+        latest_available_at_source.isoformat() if latest_available_at_source else "an unknown date"
+    )
+    return {
+        "cause": "ingestion_gap",
+        "detail": (
+            f"The source has data up to {source}, but only up to "
+            f"{latest_observation.isoformat()} is stored. The last run "
+            f"({run_day.isoformat()}) did not bring it in."
+        ),
+    }
+
+
 async def dataset_coverage(db: AsyncSession) -> dict[str, dict[str, Any]]:
     """What is actually stored per dataset: counts, regions, real date span."""
     stmt = (
@@ -1660,6 +1714,16 @@ async def dataset_catalog(
             last_error=point.last_error if point else None,
             today=today,
         )
+        cause = staleness_cause(
+            health=health,
+            latest_observation=latest,
+            latest_available_at_source=point.latest_available_at_source if point else None,
+            last_run_at=point.last_run_at if point else None,
+            today=today,
+        )
+        if cause:
+            health["cause"] = cause["cause"]
+            health["detail"] = f"{health['detail']}. {cause['detail']}"
         provenance = DATASET_PROVENANCE.get(name, {})
 
         catalog.append(

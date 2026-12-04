@@ -12,13 +12,15 @@ import { AlertTriangle, Layers } from 'lucide-react'
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import type { MapOverlay } from '@/components/map/ChoroplethMap'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
+import Link from 'next/link'
+import { HAZARD_NAME } from '@/components/officer/insights'
 import { AsOf, NotAssigned, SectionTitle } from '@/components/officer/parts'
 import Badge from '@/components/ui/Badge'
 import { Panel } from '@/components/ui/Card'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useOfficerMap } from '@/hooks/useOfficer'
 import { cn } from '@/lib/cn'
-import { MAX_AGE_DAYS, formatDate, freshness, levelLabel, levelTone } from '@/lib/officer'
+import { MAX_AGE_DAYS, floodCheckResult, formatDate, freshness, levelLabel, levelTone } from '@/lib/officer'
 import { STEP_COLOURS, severityColour } from '@/lib/severity'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -145,6 +147,32 @@ function RiskMap() {
         </Panel>
 
         <div className="space-y-4">
+          {regionId && data.hazards[regionId] && (
+            <Panel className="gv-panel-right" aria-live="polite">
+              <SectionTitle action={<Link href={`/officer/district?region=${encodeURIComponent(regionId)}`} className="text-caption font-medium text-brand hover:underline">District page</Link>}>
+                {(data.boundaries.features.find((f) => f.properties.region_id === regionId)?.properties.district as string) ?? regionId}
+              </SectionTitle>
+              <ul className="divide-y divide-line-subtle">
+                {['multi_hazard', 'drought', 'flood', 'crop_stress', 'heat_stress'].map((k) => {
+                  const h = data.hazards[regionId].by_hazard[k]
+                  return (
+                    <li key={k} className="py-1.5">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-label">{HAZARD_NAME[k]}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="gv-numeric text-caption">{h?.score == null ? '—' : Math.round(h.score)}</span>
+                          <Badge tone={levelTone(h?.level)}>{levelLabel(h?.level)}</Badge>
+                        </span>
+                      </span>
+                      {h?.reason && <span className="block text-micro text-content-subtle">{h.reason}</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+              <div className="mt-2"><AsOf date={data.hazards[regionId].reference_date} maxDays={MAX_AGE_DAYS.hazards} prefix="cycle" /></div>
+            </Panel>
+          )}
+
           <Panel className="gv-panel-right">
             <SectionTitle>Districts</SectionTitle>
             <ul className="space-y-2">
@@ -193,12 +221,15 @@ function RiskMap() {
 
           {data.flood_regions.length > 0 && (
             <Panel>
-              <SectionTitle>Mapped flood extent</SectionTitle>
+              <SectionTitle>Radar flood checks</SectionTitle>
               <ul className="space-y-1 text-caption">
                 {data.flood_regions.map((f) => (
                   <li key={`${f.region_id}:${f.observation_date}`} className="flex justify-between gap-2">
                     <span>{formatDate(f.observation_date)}</span>
-                    <span className="gv-numeric">{f.inundation_area_km2 != null ? `${f.inundation_area_km2.toFixed(1)} km²` : '—'}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="gv-numeric">{f.inundation_area_km2 != null ? `${f.inundation_area_km2.toFixed(1)} km²` : '—'}</span>
+                      <Badge tone={floodCheckResult(f).tone}>{floodCheckResult(f).label}</Badge>
+                    </span>
                   </li>
                 ))}
               </ul>
