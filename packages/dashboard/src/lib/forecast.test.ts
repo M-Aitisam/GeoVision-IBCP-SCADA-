@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ForecastSummary } from '@/services/api/forecastApi'
-import { classIndex, districtName, forecastStyleKey, horizonText, outlook, pct, priorityOrder, probabilityRows } from './forecast'
+import type { ForecastSummary, ModelCard } from '@/services/api/forecastApi'
+import { classIndex, districtName, forecastStyleKey, horizonText, outlook, pct, priorityOrder, probabilityRows, splitRows } from './forecast'
 
 const row = (over: Partial<ForecastSummary>): ForecastSummary => ({
   region_id: '1',
@@ -81,5 +81,37 @@ describe('horizonText', () => {
   it('returns null when no horizon was reported', () => {
     expect(horizonText(null)).toBeNull()
     expect(horizonText(undefined)).toBeNull()
+  })
+})
+
+describe('splitRows', () => {
+  const block = { accuracy: 0.8, f1_macro: 0.6, f1_weighted: 0.8, precision_macro: 0.6, recall_macro: 0.6, roc_auc_macro: null }
+  const base = { model: 'CatBoost', task: 't', label: 'l', notes: [] }
+
+  it('labels each block with the rows it was scored on, from the card', () => {
+    const card: ModelCard = {
+      ...base,
+      training_period: { training: '2016-12-03 .. 2024-09-16', validation: '2024-09-24 .. 2025-09-16', holdout: '2025-09-24 .. 2026-09-23' },
+      metric_rows: { training: '2016-12-03 .. 2025-03-12', validation: '2025-03-20 .. 2025-09-16', test: '2025-09-24 .. 2026-09-23' },
+      validation_rows: 'early_stopping_window',
+      metrics: { training: block, validation: block, test_served: block },
+    }
+    expect(splitRows(card).map((r) => r.label)).toEqual([
+      'Training (2016-12-03 – 2025-03-12)',
+      'Early-stopping window (2025-03-20 – 2025-09-16)',
+      'Test (2025-09-24 – 2026-09-23)',
+    ])
+  })
+
+  it('reads older cards and leaves out blocks a card does not have', () => {
+    const card: ModelCard = {
+      ...base,
+      training_period: { train: '2016 .. 2022-12-31', validation: 'to 2023-12-31', test: '2024 .. 2026' },
+      metrics: { validation: block, test_served: block },
+    }
+    const rows = splitRows(card)
+    expect(rows[0]).toEqual({ label: 'Training (2016 – 2022-12-31)', block: undefined })
+    expect(rows[1].label).toBe('Validation (to 2023-12-31)')
+    expect(rows[2].label).toBe('Test (2024 – 2026)')
   })
 })

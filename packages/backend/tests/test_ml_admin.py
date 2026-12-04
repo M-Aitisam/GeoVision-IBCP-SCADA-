@@ -133,3 +133,24 @@ def test_training_runs_not_configured_is_explicit(client, monkeypatch):
     assert body["configured"] is False
     assert body["runs"] == []
     assert "not tracked" in body["detail"]
+
+
+class _Rt:
+    def __init__(self, artifact):
+        self.artifact = artifact
+
+
+def test_forecast_rule_is_read_from_the_deployed_artifact():
+    """The admin page states the rule the deployed artifact actually serves, nothing assumed."""
+    blend = {"kind": "persistence_blend", "weight": 0.2}
+    plain = ml_admin._describe_rule(_Rt({"format": "catboost-oblivious-v1", "temperature": 1.0,
+                                         "class_bias": [0.0] * 5, "decision_rule": blend}))
+    assert plain == "class probabilities; blended 20% with today's class; then the most probable class"
+    tuned = ml_admin._describe_rule(_Rt({"format": "catboost-oblivious-v1", "temperature": 0.94,
+                                         "class_bias": [-1.4, 0.0, -0.2, -1.4, 0.0], "decision_rule": blend}))
+    assert "temperature 0.94" in tuned and "Normal -1.40" in tuned and "Moderate -0.20" in tuned
+    reg = ml_admin._describe_rule(_Rt({"format": "catboost-score-regression-v1", "score_model": {"sigma": 5.5},
+                                       "class_bias": [0.5, 0.0, 0.0, 1.0, 0.0],
+                                       "decision_rule": {"kind": "persistence_blend", "weight": 0.1}}))
+    assert "sd 5.50" in reg and "Normal ×1.65" in reg and "Severe ×2.72" in reg and "blended 10%" in reg
+    assert "temperature" not in reg

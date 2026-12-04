@@ -84,7 +84,10 @@ export interface DeployedModel {
   horizon_days?: number
   task?: string
   label?: string
-  training_period?: { train: string; validation: string; test: string }
+  // Keys differ by producer: train/validation/test (first export), training/
+  // validation/holdout (retrained classifier), training/early_stopping/holdout
+  // (score regression).
+  training_period?: Record<string, string>
   kept_seed?: number
   best_iteration?: number
   n_trees?: number
@@ -99,6 +102,9 @@ export interface DeployedModel {
   seed_summary?: Record<string, SeedStat | number[]>
   overfitting_gap?: number | null
   comparison?: { rows: ComparisonRow[]; persistence: ComparisonRow } | null
+  format?: string
+  /** How the deployed artifact turns its output into the served class (read from the artifact). */
+  forecast_rule?: string
   notes?: string[]
   evaluation_type?: 'classification'
   class_names?: string[]
