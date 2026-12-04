@@ -25,6 +25,7 @@ import {
   UserRound,
   Waves,
   X,
+  Sprout,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
@@ -48,6 +49,7 @@ export const OFFICER_NAV: OfficerNavItem[] = [
   { name: 'Risk Map', href: '/officer/map', icon: MapIcon },
   { name: 'Drought Monitoring', href: '/officer/drought', icon: CloudSun },
   { name: 'Flood Monitoring', href: '/officer/flood', icon: Waves },
+  { name: 'Agricultural Stress', href: '/officer/agriculture', icon: Sprout },
   { name: 'Field Reports', href: '/officer/reports', icon: ClipboardList },
   { name: 'Incident Reporting', href: '/officer/incidents', icon: Siren },
   { name: 'Alerts', href: '/officer/alerts', icon: Bell },

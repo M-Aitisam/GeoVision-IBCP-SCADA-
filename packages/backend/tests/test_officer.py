@@ -290,3 +290,76 @@ def test_districts_can_only_be_assigned_to_field_officers(client):
     response = client.put("/api/v1/officer/admin/assignments/u-2", json={"region_ids": ["PK-A"]})
     assert response.status_code == 409
     assert session.commits == 0
+
+
+# --------------------------------------------------------- weekly drought index note
+class _SpanResult:
+    def __init__(self, first, last):
+        self._row = (first, last)
+
+    def one(self):
+        return self._row
+
+
+class _SpanSession:
+    def __init__(self, first, last, archived=None):
+        self.first, self.last, self.archived = first, last, archived
+
+    async def execute(self, _stmt):
+        return _SpanResult(self.first, self.last)
+
+    async def scalar(self, _stmt):  # earliest archived rainfall day (gv_history_observations)
+        return self.archived
+
+
+def _no_score(monkeypatch):
+    async def missing(*_a, **_k):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="no drought score computed yet")
+
+    monkeypatch.setattr(officer.drought_api, "get_drought_score", missing)
+
+
+@pytest.mark.asyncio
+async def test_missing_drought_index_names_the_short_rainfall_record(monkeypatch):
+    from datetime import date
+    _no_score(monkeypatch)
+    score, note = await officer._drought_score(_SpanSession(date(2024, 1, 1), date(2026, 9, 30)), _user("field_officer"), "R1")
+    assert score is None
+    assert "2024-01-01 to 2026-09-30" in note and "about 2.7 years" in note
+    assert str(officer.settings.DROUGHT_SPI_MIN_YEARS) in note
+
+
+@pytest.mark.asyncio
+async def test_missing_drought_index_counts_archived_rainfall(monkeypatch):
+    from datetime import date
+    _no_score(monkeypatch)
+    session = _SpanSession(date(2024, 1, 1), date(2026, 9, 30), archived=date(2020, 1, 1))
+    score, note = await officer._drought_score(session, _user("field_officer"), "R1")
+    assert score is None
+    assert "2020-01-01 to 2026-09-30" in note and "about 6.7 years" in note
+
+
+@pytest.mark.asyncio
+async def test_missing_drought_index_with_no_rainfall_says_so(monkeypatch):
+    _no_score(monkeypatch)
+    score, note = await officer._drought_score(_SpanSession(None, None), _user("field_officer"), "R1")
+    assert score is None and "none is stored" in note
+
+
+@pytest.mark.asyncio
+async def test_stored_drought_index_is_returned_unchanged(monkeypatch):
+    async def stored(*_a, **_k):
+        return {"drought_score": 61.0, "severity": "MODERATE"}
+
+    monkeypatch.setattr(officer.drought_api, "get_drought_score", stored)
+    score, note = await officer._drought_score(_SpanSession(None, None), _user("field_officer"), "R1")
+    assert score == {"drought_score": 61.0, "severity": "MODERATE"} and note is None
+
+
+def test_flood_note_for_officers_names_the_radar_date_not_a_cli_command():
+    note = officer._flood_note({"regions": [], "detail": "Run POST /intelligence/flood/extent ..."},
+                               [{"dataset": "sentinel1", "latest_observation": "2026-08-16"}])
+    assert "2026-08-16" in note and "POST" not in note and "cli" not in note.lower()
+    assert "No Sentinel-1 radar" in officer._flood_note({"regions": []}, [])
+    assert officer._flood_note({"regions": [{"x": 1}], "detail": "kept"}, []) == "kept"

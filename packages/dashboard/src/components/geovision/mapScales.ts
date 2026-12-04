@@ -76,6 +76,8 @@ export function conditionColour(level: ConditionLevel | undefined | null): strin
 export interface LayerDefinition {
   key: MapLayer
   label: string
+  /** Legend heading: what the colours describe, in words. */
+  heading: string
   /** Which stored metric supplies the value. */
   metric: MetricKey
   kind: ScaleKind
@@ -88,6 +90,7 @@ export const MAP_LAYERS: LayerDefinition[] = [
   {
     key: 'ndvi',
     label: 'NDVI',
+    heading: 'NDVI — Vegetation health',
     metric: 'ndvi',
     kind: 'categorical',
     unit: 'index',
@@ -97,6 +100,7 @@ export const MAP_LAYERS: LayerDefinition[] = [
   {
     key: 'evi',
     label: 'EVI',
+    heading: 'EVI — Enhanced vegetation index',
     metric: 'evi',
     kind: 'categorical',
     unit: 'index',
@@ -106,6 +110,7 @@ export const MAP_LAYERS: LayerDefinition[] = [
   {
     key: 'crop_condition',
     label: 'Crop condition',
+    heading: 'Crop condition (from NDVI)',
     metric: 'ndvi',
     kind: 'categorical',
     unit: 'class',
@@ -116,6 +121,7 @@ export const MAP_LAYERS: LayerDefinition[] = [
   {
     key: 'rainfall_mm',
     label: 'Rainfall',
+    heading: 'Rainfall (CHIRPS)',
     metric: 'rainfall_mm',
     kind: 'continuous',
     unit: 'mm',
@@ -125,6 +131,7 @@ export const MAP_LAYERS: LayerDefinition[] = [
   {
     key: 'lst_day_c',
     label: 'LST (day)',
+    heading: 'Land surface temperature — day',
     metric: 'lst_day_c',
     kind: 'continuous',
     unit: '°C',
@@ -134,6 +141,7 @@ export const MAP_LAYERS: LayerDefinition[] = [
   {
     key: 'lst_night_c',
     label: 'LST (night)',
+    heading: 'Land surface temperature — night',
     metric: 'lst_night_c',
     kind: 'continuous',
     unit: '°C',
@@ -150,8 +158,12 @@ export function getLayer(key: MapLayer): LayerDefinition {
 // Categorical palettes
 // ---------------------------------------------------------------------------
 
-/** Brown -> green, the conventional direction for a vegetation index. */
-const VEGETATION_COLOURS = ['#a16207', '#ca8a04', '#facc15', '#65a30d', '#15803d']
+/**
+ * Dark red -> dark green (ColorBrewer RdYlGn), the conventional NDVI ramp:
+ * very low / bare, low, moderate, healthy, very healthy. Five colours for the
+ * backend's five NDVI_CLASSES bands.
+ */
+export const VEGETATION_COLOURS = ['#a50026', '#f46d43', '#fee08b', '#a6d96a', '#1a9850']
 
 /** Green -> red for stress severity. Paired with labels, never colour alone. */
 const CROP_COLOURS = ['#15803d', '#facc15', '#ea580c', '#b91c1c']

@@ -25,17 +25,21 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, exists, func, select, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.databases.timestampdb.intelligence import MetricBaseline
+from app.databases.timestampdb.models import HistoryObservation as History
 from app.databases.timestampdb.models import SatelliteObservation as Observation
 
 logger = logging.getLogger(__name__)
 
 # Bumped when the statistics or windowing change.
-BASELINE_VERSION = "b1"
+# b2: years before the live table come from gv_history_observations (the
+#     2016-2023 archive), so a climatology spans ~10 years instead of the
+#     2-3 the live table holds. b1 rows are kept, not overwritten.
+BASELINE_VERSION = "b2"
 
 # Below this the sample is weather, not climate. Three is the minimum at which
 # a standard deviation carries any information at all; it is a floor, not a
@@ -44,6 +48,22 @@ MIN_BASELINE_YEARS = 3
 
 PERIOD_MONTH = "month"
 PERIOD_DOY_WINDOW = "doy_window"
+
+# MOD11A2 (Terra) land-surface temperature carries a country-wide drift: the
+# satellite's overpass time has been drifting since orbit maintenance stopped,
+# so daytime LST reads progressively colder and night-time LST warmer, in every
+# district at once (packages/ml-pipeline/MODEL_IMPROVEMENT_REPORT.md). Against
+# a ten-year climatology that shows as a nationwide "anomaly" of several
+# degrees that no weather produces. It is estimated as the mean anomaly over
+# every district across the trailing year and removed, the same correction
+# the weekly Drought Score (drought_job) and the forecast model's label use.
+# A heat wave lasts weeks and survives it; a genuinely hot year across the
+# whole country does not, which is the stated cost of the correction.
+DRIFT_CORRECTED: frozenset[tuple[str, str]] = frozenset(
+    {("mod11a2", "lst_day_c"), ("mod11a2", "lst_night_c")}
+)
+DRIFT_WINDOW_DAYS = 365
+DRIFT_MIN_DAYS = 90
 
 # Half-width of the day-of-year window, in days. ±15 gives a ~31-day seasonal
 # window: wide enough that a 16-day composite contributes at least one
@@ -90,35 +110,21 @@ async def compute_monthly_baselines(
 
     `up_to` excludes the period being assessed, so a baseline never contains
     the observation it is about to be compared against.
+
+    Days come from the live table and, for days it does not hold, from
+    gv_history_observations (the archived years). A day present in both is
+    taken from the live table only, so nothing is counted twice.
     """
-    inner_agg = (
-        func.sum(Observation.value)
-        if aggregation == "sum"
-        else func.avg(Observation.value)
-    )
-
-    month = func.extract("month", Observation.observation_date).label("month")
-    year = func.extract("year", Observation.observation_date).label("year")
-
-    conditions = [
-        Observation.metric == metric,
-        Observation.dataset == dataset,
-        Observation.value.isnot(None),
-    ]
-    if up_to is not None:
-        conditions.append(Observation.observation_date < up_to)
-    if region_ids:
-        conditions.append(Observation.region_id.in_(list(region_ids)))
-
+    rows = union_all(
+        _rows(Observation, metric, dataset, region_ids, up_to, live=True),
+        _rows(History, metric, dataset, region_ids, up_to, live=False),
+    ).subquery()
+    inner_agg = func.sum(rows.c.value) if aggregation == "sum" else func.avg(rows.c.value)
+    month = func.extract("month", rows.c.observation_date).label("month")
+    year = func.extract("year", rows.c.observation_date).label("year")
     per_year = (
-        select(
-            Observation.region_id.label("region_id"),
-            month,
-            year,
-            inner_agg.label("value"),
-        )
-        .where(and_(*conditions))
-        .group_by(Observation.region_id, "month", "year")
+        select(rows.c.region_id, month, year, inner_agg.label("value"))
+        .group_by(rows.c.region_id, "month", "year")
         .subquery()
     )
 
@@ -170,6 +176,55 @@ async def compute_monthly_baselines(
         }
         for row in rows
     ]
+
+
+def _rows(model, metric, dataset, region_ids, up_to, *, live: bool):
+    """(region, day, value) rows from one source, before any aggregation."""
+    conditions = [model.metric == metric, model.dataset == dataset, model.value.isnot(None)]
+    if up_to is not None:
+        conditions.append(model.observation_date < up_to)
+    if region_ids:
+        conditions.append(model.region_id.in_(list(region_ids)))
+    if not live:
+        conditions.append(
+            ~exists().where(
+                Observation.dataset == model.dataset,
+                Observation.metric == model.metric,
+                Observation.region_id == model.region_id,
+                Observation.observation_date == model.observation_date,
+                Observation.value.isnot(None),
+            )
+        )
+    return select(
+        model.region_id.label("region_id"),
+        model.observation_date.label("observation_date"),
+        model.value.label("value"),
+    ).where(and_(*conditions))
+
+
+def shared_drift(
+    composites: Sequence[tuple[str, float, date]],
+    baselines: dict[tuple[str, int], Any],
+    *,
+    min_days: int = DRIFT_MIN_DAYS,
+) -> float:
+    """Mean anomaly over every district's composites in the drift window.
+
+    `composites` is (region_id, value, observation_date); `baselines` is keyed
+    (region_id, month). Composites without a sufficient baseline are left out
+    rather than guessed. Returns 0.0, no correction, when the composites span
+    fewer than `min_days`: too short to call anything a drift.
+    """
+    anomalies, dates = [], []
+    for region_id, value, observed in composites:
+        baseline = baselines.get((region_id, observed.month))
+        if baseline is None or not baseline.is_sufficient or baseline.mean_value is None:
+            continue
+        anomalies.append(value - baseline.mean_value)
+        dates.append(observed)
+    if not anomalies or (max(dates) - min(dates)).days + 1 < min_days:
+        return 0.0
+    return sum(anomalies) / len(anomalies)
 
 
 async def persist_baselines(

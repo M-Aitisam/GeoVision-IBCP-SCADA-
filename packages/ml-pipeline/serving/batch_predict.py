@@ -155,8 +155,14 @@ def upsert_model_version(conn, runtime) -> None:
         ON CONFLICT (model_version) DO UPDATE SET
             features = EXCLUDED.features, hyperparameters = EXCLUDED.hyperparameters,
             f1_score = EXCLUDED.f1_score, precision_score = EXCLUDED.precision_score,
-            recall_score = EXCLUDED.recall_score, validation_metrics = EXCLUDED.validation_metrics,
-            status = 'active', notes = EXCLUDED.notes
+            recall_score = EXCLUDED.recall_score,
+            -- A retrained model is registered by training/retrain.py first,
+            -- with the gate's decision and the holdout detail per class and
+            -- district. Keep that evidence and add the card's keys beside it
+            -- (on a shared key, e.g. 'retrain', the recorded value is kept).
+            validation_metrics = EXCLUDED.validation_metrics
+                || COALESCE(gv_model_versions.validation_metrics, '{}'::jsonb),
+            status = 'active', notes = COALESCE(gv_model_versions.notes, EXCLUDED.notes)
     """), {
         "v": runtime.model_version, "target": TARGET,
         "trained_at": runtime.artifact.get("exported_at"),

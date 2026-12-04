@@ -377,6 +377,38 @@ export interface NewAdminUser {
   region_id?: string | null
 }
 
+/** One live check from GET /ingestion/health (administrators only). */
+export interface DatasetCheck {
+  dataset: string
+  state: string
+  detail: string
+  /** Why a stale dataset is stale: not_ingested, source_lag or ingestion_gap. */
+  cause: string | null
+  age_days: number | null
+  staleness_threshold_days: number
+  latest_observation: string | null
+  latest_available_at_source: string | null
+  last_run_at: string | null
+  last_status: string | null
+}
+
+export interface SystemHealth {
+  status: string
+  checked_at: string
+  database: {
+    status: 'HEALTHY' | 'FAILED'
+    detail: string
+    latency_ms: number | null
+    missing_tables: string[] | null
+  }
+  datasets: {
+    total: number | null
+    healthy: number | null
+    checks: DatasetCheck[] | null
+    error: string | null
+  }
+}
+
 export interface IngestionStatus {
   status: string
   datasets: Array<{
@@ -595,6 +627,11 @@ export const adminApi = {
       current_password: currentPassword,
       new_password: newPassword,
     })
+    return data
+  },
+
+  systemHealth: async () => {
+    const { data } = await apiClient.get<SystemHealth>('/ingestion/health')
     return data
   },
 

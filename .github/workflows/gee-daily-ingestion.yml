@@ -271,6 +271,21 @@ jobs:
           # -----------------------------------------------------------------
           python -m app.ingestion.cli --json analytics | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The weekly Drought Score (Module 9.2) for the newest week whose NDVI,
+      # LST and CHIRPS rainfall are all stored. It reads stored observations
+      # only, never Earth Engine: SPI's ten reference years come from the live
+      # table plus gv_history_observations (the 2016-2023 archive). Idempotent:
+      # a week already scored is upserted to the same values. A failure here is
+      # reported without failing the ingestion run.
+      - name: Weekly Drought Score
+        if: always()
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          python -m app.services.features.drought_job | tee -a "$GITHUB_STEP_SUMMARY"
+
       # The CLI exits non-zero only when every dataset failed. A partial
       # success (one product lagging or briefly unavailable) is a normal,
       # reportable state and must not page anyone.

@@ -161,3 +161,21 @@ export function localNow(now: Date = new Date()): string {
   const offset = now.getTimezoneOffset() * 60_000
   return new Date(now.getTime() - offset).toISOString().slice(0, 16)
 }
+
+/**
+ * How one stored flood-extent check reads. A check that ran and found no new
+ * water is a real result ("No new water detected"), not a missing one; only a
+ * row with neither a severity nor a completed status is "Not assessed".
+ */
+export function floodCheckResult(f: {
+  status?: string | null
+  severity?: string | null
+  inundation_area_km2?: number | null
+}): { label: string; tone: BadgeTone } {
+  if (f.severity) return { label: levelLabel(f.severity), tone: levelTone(f.severity) }
+  if ((f.status ?? '').toLowerCase() === 'ok' && (f.inundation_area_km2 ?? 0) === 0) {
+    return { label: 'No new water detected', tone: 'ok' }
+  }
+  if (f.status && f.status.toLowerCase() !== 'ok') return { label: f.status.replace(/_/g, ' '), tone: 'unknown' }
+  return { label: 'Not assessed', tone: 'unknown' }
+}

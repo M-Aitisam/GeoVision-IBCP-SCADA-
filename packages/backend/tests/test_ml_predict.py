@@ -122,6 +122,20 @@ def test_missing_value_follows_the_false_branch():
     assert rt.raw_scores([0.9]) == [0.0, 1.0]  # leaf 1
 
 
+def test_values_are_compared_as_float32_like_catboost():
+    # CatBoost stores the border as a float32 and rounds the input to float32
+    # before comparing. -8.577777777777776 is above this border as a double but
+    # equal to it as a float32, so CatBoost takes the "not greater" branch.
+    border = -8.577777862548828  # float32(-8.577777777777776)
+    artifact = {"format": "catboost-oblivious-v1", "model_version": "t", "features": ["x"], "classes": [0, 1],
+                "scale": 1.0, "bias": [0.0, 0.0], "trees": [{"f": [0], "b": [border], "v": [1.0, 0.0, 0.0, 1.0]}]}
+    rt = CatBoostRuntime(artifact)
+    assert -8.577777777777776 > border
+    assert rt.raw_scores([-8.577777777777776]) == [1.0, 0.0]  # leaf 0, as CatBoost
+    assert rt.raw_scores([-8.5777]) == [0.0, 1.0]  # clearly above: leaf 1
+    assert rt.raw_scores([float("nan")]) == [1.0, 0.0]
+
+
 # --------------------------------------------------------------- endpoints
 def test_predict_region_runs_the_model_live(client):
     r = client.get("/api/v1/ml/predict/23614")

@@ -8,12 +8,12 @@ import Link from 'next/link'
 import { Waves } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import { HazardHistoryChart, MetricChart } from '@/components/officer/charts'
-import { HazardTile, NotAssigned, SectionTitle } from '@/components/officer/parts'
+import { AsOf, HazardTile, NotAssigned, SectionTitle } from '@/components/officer/parts'
 import Badge from '@/components/ui/Badge'
 import { Panel } from '@/components/ui/Card'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useDistrictDetail } from '@/hooks/useOfficer'
-import { districtName, formatDate, levelLabel, levelTone } from '@/lib/officer'
+import { MAX_AGE_DAYS, districtName, floodCheckResult, formatDate } from '@/lib/officer'
 import { apiErrorMessage } from '@/utils/axios'
 
 const km2 = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1)} km²`)
@@ -48,6 +48,9 @@ function Flood() {
             </p>
           ) : (
             <div className="overflow-x-auto">
+              <p className="mb-2 text-caption text-content-muted">
+                Last radar check: <AsOf date={d.flood.regions[0]?.observation_date} maxDays={MAX_AGE_DAYS.flood} prefix="on" />
+              </p>
               <table className="w-full min-w-[34rem] text-caption">
                 <thead className="text-left text-content-subtle">
                   <tr>
@@ -65,7 +68,7 @@ function Flood() {
                       <td className="gv-numeric">{km2(f.inundation_area_km2)}</td>
                       <td className="gv-numeric">{km2(f.inundation_cropland_km2)}</td>
                       <td className="gv-numeric">{km2(f.inundation_seasonal_km2)}</td>
-                      <td><Badge tone={levelTone(f.severity)}>{levelLabel(f.severity)}</Badge></td>
+                      <td><Badge tone={floodCheckResult(f).tone}>{floodCheckResult(f).label}</Badge></td>
                     </tr>
                   ))}
                 </tbody>

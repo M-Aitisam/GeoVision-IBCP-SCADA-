@@ -148,16 +148,26 @@ function TrendLine({ label, trend }: { label: string; trend: TrendResult | undef
   )
 }
 
+/** Whole days between an ISO date and now, or null. */
+function ageInDays(iso: string | null | undefined, now: number = Date.now()): number | null {
+  if (!iso) return null
+  const t = Date.parse(iso.length === 10 ? `${iso}T00:00:00Z` : iso)
+  return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86_400_000)) : null
+}
+
 export default function TehsilDetailsPanel({
   identity,
   flood,
   heat,
+  crop,
   risk,
   onClose,
 }: {
   identity: DistrictIdentity
   flood: HazardRegion | undefined
   heat?: HazardRegion | undefined
+  /** Agricultural (crop) stress, latest analytics cycle. */
+  crop?: HazardRegion | undefined
   risk: HazardRegion | undefined
   onClose: () => void
 }) {
@@ -167,6 +177,7 @@ export default function TehsilDetailsPanel({
   const ndvi = region?.metrics.ndvi
   const lst = region?.metrics.lst_day_c
   const lastUpdated = drought.data?.score_date ?? region?.latest_observation ?? null
+  const observedAge = ageInDays(region?.latest_observation)
 
   return (
     <section aria-label={`Details for ${identity.name}`} className="flex h-full flex-col">
@@ -257,6 +268,17 @@ export default function TehsilDetailsPanel({
               value={lst?.value != null ? `${lst.value.toFixed(1)} °C` : MISSING}
               hint={lst ? `raw temperature · ${formatDay(lst.observation_date)}` : undefined}
             />
+            <Field
+              label="Latest satellite observation"
+              value={region?.latest_observation ? formatDay(region.latest_observation) : MISSING}
+              hint={
+                observedAge === null
+                  ? undefined
+                  : observedAge === 0
+                    ? 'today'
+                    : `${observedAge} day${observedAge === 1 ? '' : 's'} ago${observedAge > 21 ? ' · stale' : ''}`
+              }
+            />
             <TrendLine label="NDVI trend (3 months)" trend={observations.data?.trends?.ndvi} />
             <TrendLine label="LST trend (3 months)" trend={observations.data?.trends?.lst_day_c} />
           </dl>
@@ -273,6 +295,11 @@ export default function TehsilDetailsPanel({
             label="Heat stress"
             value={heat ? <SeverityBadge level={heat.level} /> : MISSING}
             hint={heat?.score != null ? `${Math.round(heat.score)}/100${heat.primary_driver ? ` · ${heat.primary_driver}` : ''}` : undefined}
+          />
+          <Field
+            label="Agricultural stress"
+            value={crop ? <SeverityBadge level={crop.level} /> : MISSING}
+            hint={crop?.score != null ? `${Math.round(crop.score)}/100${crop.primary_driver ? ` · ${crop.primary_driver}` : ''}` : undefined}
           />
           <Field
             label="Multi-hazard risk"
