@@ -94,6 +94,38 @@ def test_window_zero_is_the_uncorrected_anomaly():
     np.testing.assert_allclose(_anomaly(df, 0).to_numpy(), expected)
 
 
+def _corrected_inputs(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.assign(ndvi=0.3, rainfall_mm=1.0)  # the other lagged / rolled inputs, constant
+    df = features.add_rolling(features.add_lags(df.sort_values(["region_id", "observation_date"],
+                                                               ignore_index=True)))
+    return features.add_lst_climatology_anomaly(df, FIT_END, drift_window_days=365, corrected_inputs=True)
+
+
+def test_drift_corrected_inputs_remove_the_shift_and_never_read_the_future():
+    """The *_dc inputs: raw day LST minus the drift of the day(s) each describes."""
+    clean = _daily(6 * 365)
+    df = clean.copy()
+    df.loc[df.observation_date >= "2020-01-01", "lst_day_c"] -= 4.0
+    out, ref = _corrected_inputs(df), _corrected_inputs(clean)
+    assert set(features.DRIFT_CORRECTED_LST.values()) <= set(out.columns)
+    later = out.observation_date >= "2021-02-01"
+    for raw, dc in features.DRIFT_CORRECTED_LST.items():
+        # A year into the shift, the corrected input is back where it was without it.
+        assert (out[dc] - ref[dc])[later].abs().mean() < 0.2, dc
+        assert (out[raw] - ref[raw])[later].mean() == pytest.approx(-4.0, abs=0.01), raw
+    # A lag is the same district's corrected value that many days earlier.
+    by = out.set_index(["region_id", "observation_date"])
+    for k in features.LAGS:
+        back = by["lst_day_c_dc"].groupby(level=0).shift(k)
+        np.testing.assert_allclose(by[f"lst_day_c_lag{k}_dc"].dropna(), back.dropna().loc[by[f"lst_day_c_lag{k}_dc"].dropna().index])
+    cut = pd.Timestamp("2020-06-30")
+    full = out[out.observation_date <= cut].set_index(["region_id", "observation_date"]).sort_index()
+    part = _corrected_inputs(df[df.observation_date <= cut].reset_index(drop=True))
+    part = part.set_index(["region_id", "observation_date"]).sort_index()
+    for dc in features.DRIFT_CORRECTED_LST.values():
+        np.testing.assert_allclose(full[dc].to_numpy(), part[dc].to_numpy(), err_msg=dc)
+
+
 def test_too_little_history_is_left_uncorrected():
     df = _daily(60)
     df["lst_day_c"] -= 4.0

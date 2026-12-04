@@ -114,6 +114,8 @@ def serialize(pred: Prediction, runtime, *, live: bool, detail: bool) -> dict[st
     inference = "stored"
     probabilities = snap.get("probabilities")
     class_name, confidence = pred.predicted_class, pred.confidence
+    # Score-regression models also forecast the drought score itself (and its sd).
+    score = {k: snap.get(k) for k in ("forecast_score", "forecast_score_sd")}
     inference_ms = None
     inference_note = None
     if live and features:
@@ -127,6 +129,7 @@ def serialize(pred: Prediction, runtime, *, live: bool, detail: bool) -> dict[st
         else:
             inference_ms = round((time.perf_counter() - started) * 1000, 2)
             probabilities, class_name, confidence = result["probabilities"], result["class_name"], result["confidence"]
+            score = {k: result.get(k) for k in score}
             inference = "live"
     out = {
         "region_id": pred.region_id,
@@ -142,6 +145,7 @@ def serialize(pred: Prediction, runtime, *, live: bool, detail: bool) -> dict[st
         "class_name": class_name,
         "probabilities": probabilities,
         "confidence": confidence,
+        **score,
         "model": "catboost",
         "model_version": pred.model_version,
         "generated_at": pred.generated_at.isoformat() if pred.generated_at else None,

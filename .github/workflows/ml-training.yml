@@ -4,12 +4,17 @@
 # dashboard's Retrain button (POST /api/v1/ml/retrain dispatches this file).
 #
 # It runs packages/ml-pipeline/training/retrain.py, which trains a CatBoost
-# candidate on the rolling 10 years ending on the run date (--window-years;
+# candidate (from 2026-12 a regression of the drought score, MODEL_KIND in
+# retrain.py; see MODEL_INVESTIGATION_2026_12.md)
+# on the rolling 10 years ending on the run date (--window-years;
 # 2016-2023 from the gv_history_archive table in Supabase, checksummed; the
 # live table for 2024 onward), compares it with the model the daily forecast serves
 # (packages/backend/app/services/ml/artifacts/drought_catboost_v2.json) on a
 # holdout newer than anything either model saw, and replaces the served
-# artifact ONLY if the candidate is at least as good. The replaced artifact is
+# artifact ONLY if the candidate is at least as good: served macro F1 at least
+# the served model's (+ min_gain) and above persistence, Normal / Severe
+# precision not lower, Watch / Moderate F1 at most 0.02 lower (GATE in
+# retrain.py). The replaced artifact is
 # kept as drought_catboost_v2.previous.json for rollback.
 #
 # When a candidate is promoted, the artifact is committed (the backend and the

@@ -2,7 +2,7 @@
 //
 // Pure helpers for the forecast page: ordering, change direction and labels.
 // Nothing here estimates a value; it only arranges what the backend returned.
-import { DROUGHT_CLASSES, type DroughtClass, type ForecastSummary } from '@/services/api/forecastApi'
+import { DROUGHT_CLASSES, type DroughtClass, type ForecastSummary, type MetricBlock, type ModelCard } from '@/services/api/forecastApi'
 
 export type Outlook = 'worsening' | 'stable' | 'improving' | 'unknown'
 
@@ -68,4 +68,17 @@ export function pct(v: number | null | undefined, digits = 0): string {
 export function horizonText(days: number | null | undefined): string | null {
   if (days === null || days === undefined) return null
   return `${days} day${days === 1 ? '' : 's'}`
+}
+
+/** Each metric block with the rows it was computed on, read from the card (never a fixed label). */
+export function splitRows(card: ModelCard): { label: string; block: MetricBlock | undefined }[] {
+  const period = card.training_period ?? {}
+  const rows = card.metric_rows ?? {}
+  const range = (r: string | undefined) => (r ? ` (${r.replace(' .. ', ' – ')})` : '')
+  const validationName = card.validation_rows === 'early_stopping_window' ? 'Early-stopping window' : 'Validation'
+  return [
+    { label: `Training${range(rows.training ?? period.training ?? period.train)}`, block: card.metrics.training },
+    { label: `${validationName}${range(rows.validation ?? period.validation)}`, block: card.metrics.validation },
+    { label: `Test${range(rows.test ?? period.holdout ?? period.test)}`, block: card.metrics.test_served },
+  ]
 }

@@ -83,15 +83,21 @@ export interface ModelCard {
   model: string
   task: string
   label: string
-  training_period: { train: string; validation: string; test: string }
+  /** Date ranges per split. Older cards use train / validation / test, retrained ones training / validation / holdout. */
+  training_period: Record<string, string>
+  /** Exact rows behind each metric block (cards from 2026-12 on). */
+  metric_rows?: { training?: string; validation?: string; test?: string }
+  /** Retrained cards: what the "validation" block was scored on, e.g. the early-stopping window. */
+  validation_rows?: string
   metrics: {
-    training: MetricBlock
-    validation: MetricBlock
-    test_argmax: MetricBlock
-    test_served: MetricBlock
+    training?: MetricBlock
+    validation?: MetricBlock
+    test_argmax?: MetricBlock
+    test_served?: MetricBlock
+    test_persistence?: MetricBlock
   }
-  overfitting_gap_train_minus_val_f1_macro: number
-  comparison: { rows: ComparisonRow[]; persistence: { test_macro: number; test_weighted: number } } | null
+  overfitting_gap_train_minus_val_f1_macro?: number | null
+  comparison?: { rows: ComparisonRow[]; persistence: { test_macro: number; test_weighted: number } } | null
   notes: string[]
 }
 

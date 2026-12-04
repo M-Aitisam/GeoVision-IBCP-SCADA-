@@ -95,7 +95,9 @@ combined_exports_v5/
 
 # ML pipeline artifacts — regenerable from source + data
 packages/ml-pipeline/Data/
-packages/ml-pipeline/models/
+# models/ holds source modules (tracked) next to regenerable output (ignored)
+packages/ml-pipeline/models/*
+!packages/ml-pipeline/models/*.py
 packages/ml-pipeline/results/
 packages/ml-pipeline/catboost_info/
 
