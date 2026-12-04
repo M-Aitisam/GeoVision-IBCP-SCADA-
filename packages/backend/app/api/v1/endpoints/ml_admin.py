@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -207,6 +208,33 @@ def _training_report() -> Optional[dict[str, Any]]:
         return None
 
 
+def _describe_rule(runtime) -> str:
+    """How the deployed artifact turns its output into the served class, from the artifact itself."""
+    art = runtime.artifact
+    names = list(CLASS_NAMES)
+    bias = [float(b) for b in (art.get("class_bias") or [])]
+    parts = []
+    if art.get("format") == "catboost-score-regression-v1":
+        sm = art.get("score_model") or {}
+        sd = f"sd {sm['sigma']:.2f}" if sm.get("sigma") is not None else "a per-district-day sd"
+        parts.append(f"forecast score = today's score + predicted 7-day change ({sd}); "
+                     "class probabilities = share of that forecast in each class band")
+        raised = [f"{n} ×{math.exp(b):.2f}" for n, b in zip(names, bias) if b]
+        if raised:
+            parts.append("raised " + ", ".join(raised))
+    else:
+        parts.append("class probabilities")
+        temperature = float(art.get("temperature", 1.0))
+        if abs(temperature - 1.0) > 1e-9:
+            parts.append(f"temperature {temperature:.2f}")
+        if any(bias):
+            parts.append("per-class offsets " + ", ".join(f"{n} {b:+.2f}" for n, b in zip(names, bias) if b))
+    rule = art.get("decision_rule") or {}
+    if rule.get("kind") == "persistence_blend" and rule.get("weight"):
+        parts.append(f"blended {float(rule['weight']):.0%} with today's class")
+    return "; ".join(parts) + "; then the most probable class"
+
+
 def _split_usage(runtime) -> list[dict[str, Any]]:
     """How often the trees split on each feature — structural, not CatBoost's importance."""
     counts: Counter[int] = Counter()
@@ -284,6 +312,8 @@ async def overview(db: AsyncSession = Depends(get_db), _user: User = Depends(req
             "seed_summary": card.get("seed_summary"),
             "overfitting_gap": card.get("overfitting_gap_train_minus_val_f1_macro"),
             "comparison": card.get("comparison"),
+            "format": runtime.artifact.get("format"),
+            "forecast_rule": _describe_rule(runtime),
             "notes": card.get("notes") or [],
             "evaluation_type": "classification",
             "class_names": list(CLASS_NAMES),

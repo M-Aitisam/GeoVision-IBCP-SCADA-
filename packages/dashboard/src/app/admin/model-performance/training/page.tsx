@@ -73,6 +73,14 @@ function CandidateCard({ m, version }: { m: CandidateModel; version: string | nu
   )
 }
 
+// The card's period keys depend on which job exported the model (see DeployedModel).
+function trainedOn(period: Record<string, string> | undefined): string {
+  const train = period?.training ?? period?.train
+  if (!train) return NA
+  if (period?.early_stopping) return `${train} (early stopping ${period.early_stopping})`
+  return period?.validation ? `${train} (validated ${period.validation})` : train
+}
+
 function DeployedCard({ o }: { o: MlOverview }) {
   const d = o.deployed
   const p = d.report?.available ? d.report.params ?? null : null
@@ -86,10 +94,10 @@ function DeployedCard({ o }: { o: MlOverview }) {
           <Kv label="Max depth">{String(p?.depth ?? NA)}</Kv>
           <Kv label="Learning rate">{String(p?.learning_rate ?? NA)}</Kv>
           <Kv label="Trees kept">{d.n_trees ?? NA}</Kv>
-          <Kv label="Trained on">{d.training_period ? `${d.training_period.train} (validated ${d.training_period.validation})` : NA}</Kv>
+          <Kv label="Trained on">{trainedOn(d.training_period)}</Kv>
           <Kv label="Training time">{d.report?.training_seconds != null ? `${d.report.training_seconds.toFixed(1)} s` : NA}</Kv>
           <Kv label="Features">{d.n_features ?? NA}</Kv>
-          <Kv label="Forecast rule">served rule (temperature + per-class offsets)</Kv>
+          <Kv label="Forecast rule">{d.forecast_rule ?? NA}</Kv>
           <Kv label="Exported">{d.exported_at ? formatDateTime(d.exported_at) : NA}</Kv>
         </dl>
       </PanelBody>

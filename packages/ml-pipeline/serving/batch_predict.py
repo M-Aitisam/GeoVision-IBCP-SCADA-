@@ -129,6 +129,8 @@ def predict_latest(latest: pd.DataFrame, runtime) -> list[dict]:
             "confidence": result["confidence"],
             "probabilities": result["probabilities"],
             "features": feats,
+            # Score-regression models also give the forecast score itself.
+            **{k: result[k] for k in ("forecast_score", "forecast_score_sd") if k in result},
         })
     return out
 
@@ -202,7 +204,8 @@ def upsert_predictions(conn, model_version: str, preds: list[dict]) -> int:
         "horizon_days": p["horizon_days"], "predicted_value": float(p["predicted_class_index"]),
         "predicted_class": p["predicted_class"], "probability": p["confidence"], "confidence": p["confidence"],
         "snapshot": json.dumps({k: p[k] for k in ("district", "province", "current_class", "current_score",
-                                                  "probabilities", "features")}, default=str),
+                                                  "probabilities", "features", "forecast_score",
+                                                  "forecast_score_sd") if k in p}, default=str),
     } for p in preds]
     conn.execute(stmt, rows)
     return len(rows)
@@ -351,6 +354,9 @@ def main(argv=None) -> int:
                         help=f"CSV export: all data with --source csv; days before {HISTORY_BEFORE} with "
                              "--source db when the artifact has no fit_state")
     parser.add_argument("--dry-run", action="store_true", help="Do not write to the database")
+    parser.add_argument("--artifact", type=Path, default=ARTIFACT,
+                        help="model artifact to serve (default: the production one); with --dry-run, "
+                             "checks a candidate on today's data before it is promoted")
     parser.add_argument("--processed-config", action="store_true",
                         help="Build features with the split/fit dates of Data/processed/preprocess_metadata.json "
                              "(only for artifacts without a fit_state)")
@@ -371,7 +377,9 @@ def main(argv=None) -> int:
         return out
 
     Runtime = load_runtime_class()
-    runtime = Runtime.from_file(ARTIFACT)
+    if args.artifact != ARTIFACT and not args.dry_run:
+        parser.error("--artifact other than the production artifact is only allowed with --dry-run")
+    runtime = Runtime.from_file(args.artifact)
     print(f"model {runtime.model_version}: {len(runtime.trees)} trees, {len(runtime.features)} features, "
           f"fit_state={'yes' if runtime.artifact.get('fit_state') else 'no'}")
 

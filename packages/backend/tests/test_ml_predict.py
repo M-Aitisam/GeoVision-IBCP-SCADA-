@@ -136,6 +136,80 @@ def test_values_are_compared_as_float32_like_catboost():
     assert rt.raw_scores([float("nan")]) == [1.0, 0.0]
 
 
+def _score_artifact(**over) -> dict:
+    # One depth-1 tree on x: change +2 when x <= 0.5, -20 when x > 0.5.
+    art = {"format": "catboost-score-regression-v1", "model_version": "t",
+           "features": ["x", "drought_score", "score_clim_ahead", "drought_class"], "classes": [0, 1, 2, 3, 4],
+           "scale": 1.0, "bias": [0.0], "trees": [{"f": [0], "b": [0.5], "v": [2.0, -20.0]}],
+           "score_model": {"target": "score_change", "base_feature": "drought_score",
+                           "fallback_feature": "score_clim_ahead", "sigma": 5.0,
+                           "band_edges": [79.5, 59.5, 39.5, 19.5], "min_probability": 1e-9},
+           "class_bias": [0.0] * 5, "decision_rule": {"kind": "persistence_blend", "weight": 0.0}}
+    art.update(over)
+    return art
+
+
+def _band_mass(mean: float, sd: float) -> list[float]:
+    from statistics import NormalDist
+
+    cdf = NormalDist(mean, sd).cdf
+    edges = [float("inf"), 79.5, 59.5, 39.5, 19.5, float("-inf")]
+    c = [1.0 if e == float("inf") else 0.0 if e == float("-inf") else cdf(e) for e in edges]
+    return [c[i] - c[i + 1] for i in range(5)]
+
+
+def test_score_regression_gives_the_band_mass_of_the_forecast_score():
+    rt = CatBoostRuntime(_score_artifact())
+    assert rt.is_score_regression and rt.n_dims == 1
+    # Today 58 (Moderate), x low: forecast 60 -> mostly Watch, the rest Moderate.
+    mean, sd = rt.predict_score([0.0, 58.0, 70.0, 2.0])
+    assert (mean, sd) == (60.0, 5.0)
+    p = rt.predict_proba([0.0, 58.0, 70.0, 2.0])
+    expected = [max(m, 1e-9) for m in _band_mass(60.0, 5.0)]
+    expected = [m / sum(expected) for m in expected]
+    assert p == pytest.approx(expected, abs=1e-12)
+    assert p[1] > p[2] > p[0] and abs(sum(p) - 1) < 1e-12
+    # x high: the score falls 20 points, Severe becomes the forecast.
+    assert rt.predict({"x": 0.9, "drought_score": 58.0, "score_clim_ahead": 70.0, "drought_class": 2.0})[
+        "class_name"] == "Severe"
+
+
+def test_score_regression_without_todays_score_forecasts_the_climatology():
+    rt = CatBoostRuntime(_score_artifact())
+    assert rt.predict_score([0.0, None, 83.0, None]) == (83.0, 5.0)  # the change has nothing to add to
+    out = rt.predict({"x": 0.0, "drought_score": None, "score_clim_ahead": 83.0, "drought_class": None})
+    assert out["class_name"] == "Normal" and out["forecast_score"] == 83.0
+    with pytest.raises(ValueError, match="score_clim_ahead"):
+        rt.predict_score([0.0, None, None, None])  # no forecast is made up
+
+
+def test_score_regression_with_its_own_uncertainty_and_class_prior():
+    import math
+
+    # Two outputs per leaf: change, log sd. sd = sigma_scale * exp(raw[1]).
+    art = _score_artifact(bias=[0.0, 0.0], trees=[{"f": [0], "b": [0.5], "v": [1.0, math.log(2.0), -1.0, math.log(8.0)]}])
+    art["score_model"] = {**art["score_model"], "sigma": None, "sigma_scale": 1.5}
+    rt = CatBoostRuntime(art)
+    assert rt.n_dims == 2
+    assert rt.predict_score([0.0, 50.0, 0.0, 2.0]) == pytest.approx((51.0, 3.0))
+    assert rt.predict_score([0.9, 50.0, 0.0, 2.0]) == pytest.approx((49.0, 12.0))
+    # A class prior raises Normal and Severe by exp(bias), then the blend.
+    biased = CatBoostRuntime({**art, "class_bias": [0.5, 0.0, 0.0, 0.75, 0.0],
+                              "decision_rule": {"kind": "persistence_blend", "weight": 0.1}})
+    raw = rt.predict_proba_raw([0.9, 50.0, 0.0, 2.0])
+    q = [pi * math.exp(b) for pi, b in zip(raw, [0.5, 0.0, 0.0, 0.75, 0.0])]
+    q = [0.9 * qi / sum(q) + (0.1 if c == 2 else 0.0) for c, qi in enumerate(q)]
+    assert biased.predict_proba([0.9, 50.0, 0.0, 2.0]) == pytest.approx(q, abs=1e-12)
+
+
+def test_unknown_artifact_format_is_refused():
+    with pytest.raises(ValueError, match="format"):
+        CatBoostRuntime(_score_artifact(format="catboost-score-regression-v9"))
+    with pytest.raises(ValueError, match="band_edges"):
+        CatBoostRuntime(_score_artifact(score_model={**_score_artifact()["score_model"],
+                                                     "band_edges": [59.5, 79.5, 39.5, 19.5]}))
+
+
 # --------------------------------------------------------------- endpoints
 def test_predict_region_runs_the_model_live(client):
     r = client.get("/api/v1/ml/predict/23614")
@@ -169,6 +243,36 @@ def test_stored_inputs_that_do_not_fit_the_model_fall_back_to_stored(client, run
     body = r.json()
     assert body["inference"] == "stored" and body["class_name"] == old.predicted_class
     assert "ndvi" in body["inference_note"]
+
+
+def test_score_regression_model_serves_its_forecast_score(client, monkeypatch):
+    rt = CatBoostRuntime(_score_artifact())
+    feats = {"x": 0.0, "drought_score": 58.0, "score_clim_ahead": 70.0, "drought_class": 2.0}
+    stored = rt.predict(feats)
+    row = Prediction(
+        id=3, region_id="23614", target=forecast_model.TARGET, model_version=rt.model_version,
+        generated_at=datetime(2026, 10, 5, tzinfo=timezone.utc), reference_date=date(2026, 8, 19),
+        forecast_target_date=date(2026, 8, 26), horizon_days=7, predicted_value=float(stored["predicted_class"]),
+        predicted_class=stored["class_name"], probability=stored["confidence"], confidence=stored["confidence"],
+        feature_snapshot={"district": "Quetta District", "current_class": "Moderate", "current_score": 58.0,
+                          "probabilities": stored["probabilities"], "features": feats,
+                          "forecast_score": stored["forecast_score"], "forecast_score_sd": stored["forecast_score_sd"]})
+
+    async def latest(_db, _region, _mv):
+        return row
+
+    monkeypatch.setattr(ml_predict, "get_forecast_model", lambda: rt)
+    monkeypatch.setattr(ml_predict, "fetch_latest", latest)
+    live = client.get("/api/v1/ml/predict/23614").json()
+    assert live["inference"] == "live" and (live["forecast_score"], live["forecast_score_sd"]) == (60.0, 5.0)
+    assert live["class_name"] == "Watch"
+    kept = client.get("/api/v1/ml/predict/23614?live=false").json()
+    assert kept["inference"] == "stored" and kept["forecast_score"] == 60.0
+
+
+def test_classifier_rows_have_no_forecast_score(client):
+    body = client.get("/api/v1/ml/predict/23614").json()
+    assert body["forecast_score"] is None and body["forecast_score_sd"] is None
 
 
 def test_unknown_region_is_404_not_a_guess(client):

@@ -41,6 +41,19 @@ LST_DRIFT_WINDOW_DAYS = 365
 # and those rows have no SPI-3 (90 days of rain) and so no label anyway.
 LST_DRIFT_MIN_DAYS = 90
 
+#: Drift-corrected copies of the raw day-LST inputs (`<name>_dc`): the value
+#: minus the shared drift on the day it describes (a lag: the drift that many
+#: days earlier; a rolling mean: the drift's mean over the same days). The
+#: raw inputs carry the MOD11A2 drift (-2.5 C in 2024-25, -4.9 C in 2025-26 against
+#: the 2016-2022 normal), so a model trained on earlier years reads a recent
+#: normal day as unusually cool. Used by the score-regression model
+#: (training/retrain.py, feature set "lst_corrected"), not by the classifier.
+DRIFT_CORRECTED_LST = {
+    "lst_day_c": "lst_day_c_dc",
+    **{f"lst_day_c_lag{k}": f"lst_day_c_lag{k}_dc" for k in LAGS},
+    **{f"lst_day_c_rolling{w}": f"lst_day_c_rolling{w}_dc" for w in ROLLING_WINDOWS},
+}
+
 
 def _by_region(df: pd.DataFrame, column: str):
     return df.groupby("region_id", sort=False)[column]
@@ -187,10 +200,32 @@ def lst_shared_drift(dates: pd.Series, anomaly: pd.Series, window_days: int) -> 
     genuinely hot or cold year across the whole country, which is the price
     of this correction and is stated wherever it is reported.
     """
+    drift = lst_shared_drift_daily(dates, anomaly, window_days)
+    return pd.Series(drift.reindex(dates).to_numpy(), index=anomaly.index)
+
+
+def lst_shared_drift_daily(dates: pd.Series, anomaly: pd.Series, window_days: int) -> pd.Series:
+    """lst_shared_drift as one value per calendar day (every day, no gaps)."""
     daily = anomaly.groupby(dates).mean().sort_index()
     daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq="D"))
-    drift = daily.rolling(window_days, min_periods=LST_DRIFT_MIN_DAYS).mean().fillna(0.0)
-    return pd.Series(drift.reindex(dates).to_numpy(), index=anomaly.index)
+    return daily.rolling(window_days, min_periods=LST_DRIFT_MIN_DAYS).mean().fillna(0.0)
+
+
+def add_drift_corrected_lst(df: pd.DataFrame, drift: pd.Series | None) -> pd.DataFrame:
+    """The DRIFT_CORRECTED_LST columns. `drift` is lst_shared_drift_daily, None = no correction."""
+    dates = df["observation_date"]
+    for raw, corrected in DRIFT_CORRECTED_LST.items():
+        if drift is None:
+            df[corrected] = df[raw].to_numpy()
+            continue
+        if raw.startswith("lst_day_c_rolling"):
+            w = int(raw.removeprefix("lst_day_c_rolling"))
+            shift = drift.rolling(w, min_periods=1).mean().reindex(dates).to_numpy()
+        else:
+            k = int(raw.removeprefix("lst_day_c_lag")) if "_lag" in raw else 0
+            shift = drift.reindex(dates - pd.Timedelta(days=k)).to_numpy()
+        df[corrected] = df[raw].to_numpy() - shift
+    return df
 
 
 def fit_lst_climatology(df: pd.DataFrame, fit_end: date) -> dict[str, float]:
@@ -202,7 +237,7 @@ def fit_lst_climatology(df: pd.DataFrame, fit_end: date) -> dict[str, float]:
 
 def add_lst_climatology_anomaly(
     df: pd.DataFrame, fit_end: date, drift_window_days: int | None = None,
-    climatology: dict[str, float] | None = None,
+    climatology: dict[str, float] | None = None, corrected_inputs: bool = False,
 ) -> pd.DataFrame:
     """LST day minus that region's training-period mean for the same month,
     minus the shared drift (lst_shared_drift).
@@ -211,6 +246,8 @@ def add_lst_climatology_anomaly(
     applies the same drift correction (drought_job.py). It differs from
     `lst_anomaly`, which is a 30-day trailing departure and is only a feature.
     `drift_window_days=0` disables the correction (the earlier behaviour).
+    `corrected_inputs` also adds the DRIFT_CORRECTED_LST columns (needs the
+    lag and rolling columns), with the same drift.
     """
     window = LST_DRIFT_WINDOW_DAYS if drift_window_days is None else drift_window_days
     month = df["observation_date"].dt.month
@@ -219,10 +256,12 @@ def add_lst_climatology_anomaly(
     keys = [state_key(r, m) for r, m in zip(df["region_id"].to_numpy(), month.to_numpy())]
     clim = np.array([climatology.get(k, np.nan) for k in keys], dtype="float64")
     raw = pd.Series(df["lst_day_c"].to_numpy() - clim, index=df.index)
+    drift = None
     if window > 0:
-        raw = raw - lst_shared_drift(df["observation_date"], raw, window)
+        drift = lst_shared_drift_daily(df["observation_date"], raw, window)
+        raw = raw - drift.reindex(df["observation_date"]).to_numpy()
     df["lst_clim_anomaly"] = raw.to_numpy()
-    return df
+    return add_drift_corrected_lst(df, drift) if corrected_inputs else df
 
 
 def build_features(
@@ -241,9 +280,9 @@ def build_features(
     # spi_fit_end). Only the rainfall distribution is shared, never a label.
     if state is None:
         df["spi_3month"] = compute_spi(df, spi_window_days, spi_fit_end or fit_end)
-        df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days)
+        df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days, corrected_inputs=True)
     else:
         df["spi_3month"] = apply_spi(df, spi_window_days, state["spi"])
         df = add_lst_climatology_anomaly(df, fit_end, lst_drift_window_days,
-                                         state["lst_climatology"])
+                                         state["lst_climatology"], corrected_inputs=True)
     return df

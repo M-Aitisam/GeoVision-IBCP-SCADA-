@@ -25,7 +25,7 @@ import { useRegionGeometry } from '@/hooks/useGeovision'
 import { useForecast, useForecastHistory, useForecastModels, useForecasts } from '@/hooks/useForecasts'
 import { cn } from '@/lib/cn'
 import { formatDay } from '@/lib/dateRange'
-import { districtName, OUTLOOK_LABEL, outlook, pct, priorityOrder } from '@/lib/forecast'
+import { districtName, OUTLOOK_LABEL, outlook, pct, priorityOrder, splitRows } from '@/lib/forecast'
 import { DROUGHT_CLASSES } from '@/services/api/forecastApi'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -76,11 +76,17 @@ function ModelCardPanel() {
   if (models.isLoading) return <PanelLoading rows={4} />
   if (models.isError) return <ErrorState title="Model information unavailable." message={apiErrorMessage(models.error)} />
   const { active, live_accuracy } = models.data!
-  const m = active.card.metrics
-  const persistence = active.card.comparison?.persistence
+  const card = active.card
+  const persistence = card.metrics.test_persistence
+    ? { macro: card.metrics.test_persistence.f1_macro, weighted: card.metrics.test_persistence.f1_weighted }
+    : card.comparison?.persistence
+      ? { macro: card.comparison.persistence.test_macro, weighted: card.comparison.persistence.test_weighted }
+      : null
+  const served = card.metrics.test_served?.f1_macro
+  const gap = card.overfitting_gap_train_minus_val_f1_macro
   return (
     <div className="space-y-3 text-caption">
-      <p className="text-content-muted">{active.card.task}.</p>
+      <p className="text-content-muted">{card.task}.</p>
       <table className="w-full">
         <thead>
           <tr className="text-left text-micro uppercase tracking-wider text-content-subtle">
@@ -91,35 +97,39 @@ function ModelCardPanel() {
           </tr>
         </thead>
         <tbody className="gv-numeric">
-          {(
-            [
-              ['Train (2016–22)', m.training],
-              ['Validation (2023)', m.validation],
-              ['Test (2024–26)', m.test_served],
-            ] as const
-          ).map(([label, block]) => (
-            <tr key={label} className="border-t border-line-subtle">
-              <td className="py-1 font-sans text-content-muted">{label}</td>
-              <td className="py-1 text-right">{pct(block.accuracy, 1)}</td>
-              <td className="py-1 text-right">{block.f1_macro?.toFixed(3) ?? '–'}</td>
-              <td className="py-1 text-right">{block.f1_weighted?.toFixed(3) ?? '–'}</td>
-            </tr>
-          ))}
+          {splitRows(card).map(({ label, block }) =>
+            block ? (
+              <tr key={label} className="border-t border-line-subtle">
+                <td className="py-1 font-sans text-content-muted">{label}</td>
+                <td className="py-1 text-right">{pct(block.accuracy, 1)}</td>
+                <td className="py-1 text-right">{block.f1_macro?.toFixed(3) ?? '–'}</td>
+                <td className="py-1 text-right">{block.f1_weighted?.toFixed(3) ?? '–'}</td>
+              </tr>
+            ) : null,
+          )}
           {persistence && (
             <tr className="border-t border-line-subtle text-content-subtle">
               <td className="py-1 font-sans">Persistence, test</td>
               <td className="py-1 text-right">–</td>
-              <td className="py-1 text-right">{persistence.test_macro.toFixed(3)}</td>
-              <td className="py-1 text-right">{persistence.test_weighted.toFixed(3)}</td>
+              <td className="py-1 text-right">{persistence.macro?.toFixed(3) ?? '–'}</td>
+              <td className="py-1 text-right">{persistence.weighted?.toFixed(3) ?? '–'}</td>
             </tr>
           )}
         </tbody>
       </table>
-      <p className="text-content-muted">
-        Overfitting gap (train − validation macro F1): {active.card.overfitting_gap_train_minus_val_f1_macro.toFixed(3)}, under the
-        0.10 limit. Persistence (&ldquo;same class as today&rdquo;) still scores higher on the 2024–26 test years, which behaved
-        unusually; read forecasts alongside the current hazard state.
-      </p>
+      {typeof gap === 'number' && (
+        <p className="text-content-muted">
+          Overfitting gap (training − validation macro F1): {gap.toFixed(3)}
+          {gap <= 0.1 ? ', under the 0.10 limit.' : ', above the 0.10 limit.'}
+        </p>
+      )}
+      {persistence?.macro != null && served != null && (
+        <p className="text-content-muted">
+          Test macro F1 {served.toFixed(3)} against {persistence.macro.toFixed(3)} for persistence (&ldquo;same class as
+          today&rdquo;) on the same rows
+          {served >= persistence.macro ? '.' : '; read forecasts alongside the current hazard state.'}
+        </p>
+      )}
       <p className="text-content-muted">
         Live accuracy:{' '}
         {live_accuracy.evaluated_forecasts > 0

@@ -33,11 +33,13 @@ from preprocess.config import METRICS, PipelineConfig
 FORMAT = "fit-state-v1"
 
 #: Days of recent observations serving needs before features are exact: the
-#: LST drift's trailing year (LST_DRIFT_WINDOW_DAYS) plus the longest a
-#: composite is carried forward and re-dated (16-day MOD13Q1 + 15 days to
-#: availability), because the first days of a window have nothing older to
-#: carry forward. SPI-3 needs 90 and the rolling means 30, both inside this.
-WARMUP_DAYS = features.LST_DRIFT_WINDOW_DAYS + max(
+#: LST drift's trailing year (LST_DRIFT_WINDOW_DAYS), plus the 29 days before
+#: a row that the drift-corrected 30-day rolling LST reads the drift on
+#: (features.DRIFT_CORRECTED_LST), plus the longest a composite is carried
+#: forward and re-dated (16-day MOD13Q1 + 15 days to availability), because
+#: the first days of a window have nothing older to carry forward. SPI-3
+#: needs 90 and the rolling means 30, both inside this.
+WARMUP_DAYS = features.LST_DRIFT_WINDOW_DAYS + max(features.ROLLING_WINDOWS + features.LAGS) - 1 + max(
     spec.ffill_days + spec.available_after_days for spec in METRICS.values()
 )
 

@@ -76,6 +76,7 @@ from serving.export_model import ARTIFACT, compact_trees, load_runtime_class, mo
 from training import evaluate
 
 PREVIOUS_ARTIFACT = ARTIFACT.with_name(ARTIFACT.stem + ".previous.json")
+SCORE_REGRESSION_FORMAT = "catboost-score-regression-v1"  # catboost_runtime.SCORE_REGRESSION_FORMAT
 EXIT_OK, EXIT_FAILED = 0, 1
 MIN_HOLDOUT_ROWS = 5_000
 
@@ -100,12 +101,66 @@ DECISION_RULE = {"kind": "persistence_blend", "weight": 0.2, "feature": "drought
 #: balanced / 1000 its / stop 50:  0.5782 (folds 0.5864, 0.5078, 0.6403)
 #: Persistence on the same folds: 0.492, 0.472, 0.629. The 1000-iteration cap
 #: stopped training before early stopping did (best iteration 998).
+#: Note (2026-12 investigation): those folds early-stopped on the year they
+#: were scored on, which flatters them (by 0.046 on the 2022-23 fold; see
+#: MODEL_INVESTIGATION_2026_12.md, section 1). With independent early stopping
+#: the same settings score 0.5615 mean LOFO macro F1. Used when MODEL_KIND is
+#: "classifier".
 TRAINING = {
     "class_weighting": "balanced",  # balanced | sqrt | none
     "iterations": 3000,
     "early_stopping_rounds": 100,
     "selected_by": ("walk-forward validation 2026-12-04: best mean macro F1 over 3 yearly folds "
                     "(0.5865 vs 0.5782 for the previous 1000-iteration settings); holdout not read"),
+}
+
+
+#: What retraining builds: "score_regression" (models/score_regression.py,
+#: from 2026-12) or "classifier" (the CatBoost classifier with TRAINING and
+#: DECISION_RULE above, kept so a rollback can also retrain the old way).
+MODEL_KIND = "score_regression"
+
+#: Sentinel-1/2 inputs. Present on 2.5% of training rows (2017-2021 only) and
+#: on no row since; the classifier used them to memorise those rows (see
+#: MODEL_INVESTIGATION_2026_12.md, Sentinel audit).
+SENTINEL_FEATURES = ("s2_ndvi", "s2_evi", "backscatter_vv", "backscatter_vh", "water_fraction")
+
+
+def candidate_features(production_features: list[str], feature_set: str) -> list[str]:
+    """The candidate's inputs, derived from the production list so the order is stable."""
+    if feature_set == "production":
+        return list(production_features)
+    no_sentinel = [f for f in production_features if f not in SENTINEL_FEATURES]
+    if feature_set == "no_sentinel":
+        return no_sentinel
+    if feature_set == "lst_corrected":
+        from preprocess.features import DRIFT_CORRECTED_LST
+
+        corrected = [DRIFT_CORRECTED_LST.get(f, f) for f in no_sentinel]
+        return list(dict.fromkeys(corrected))  # a list that already has a *_dc input keeps it once
+    raise ValueError(f"unknown feature set {feature_set!r}")
+
+
+#: How a score-regression candidate is trained and served. Every value was
+#: chosen by walk-forward validation (training/experiments.py: three yearly
+#: folds 2022-09-25, 2023-09-25, 2024-09-24, each trained on everything
+#: before it and early-stopped on its last 180 days; the holdout from
+#: 2025-09-24 was not read), with a selection rule fixed before the runs:
+#: best mean leave-one-fold-out served macro F1, subject to guardrails
+#: against the classifier (no class's precision or F1 lost beyond tolerance).
+SCORE_TRAINING = {
+    "feature_set": "lst_corrected",
+    "params": {"depth": 6, "learning_rate": 0.03, "l2_leaf_reg": 3.0, "loss_function": "RMSE"},
+    "iterations": 3000,
+    "early_stopping_rounds": 100,
+    "early_stopping_days": 180,
+    # ln of the factor Normal / Severe probabilities are raised by before the
+    # argmax, and the persistence blend weight; chosen on the folds.
+    "class_bias": {"Normal": 0.5, "Severe": 1.0},
+    "blend": 0.1,
+    "selected_by": ("training/experiments.py walk-forward selection, 2026-12-04: run R01_score_lst_corrected, "
+                    "mean leave-one-fold-out served macro F1 0.5777 over validation years 2022-23 / 2023-24 / "
+                    "2024-25 (E00, a4bf76ca's settings: 0.5615); holdout not read before freezing"),
 }
 
 
@@ -147,6 +202,16 @@ def load_all_observations(source: str, csv_path: Path, history: str = "csv") -> 
         info = {"source": "db", "history_file": "gv_history_archive", "history_sha256_16": digest,
                 "history_years": shas}
         return obs, _describe(obs, info)
+    if source == "parquet":
+        # A snapshot of what the database route loaded (all columns), for
+        # reproducing a run on exactly the same observations.
+        if not Path(csv_path).exists():
+            raise RetrainError(f"observations snapshot {csv_path} not found")
+        obs = pd.read_parquet(csv_path)
+        obs["observation_date"] = pd.to_datetime(obs["observation_date"])
+        digest = hashlib.sha256(Path(csv_path).read_bytes()).hexdigest()[:16]
+        return obs, _describe(obs, {"source": "parquet", "history_file": Path(csv_path).name,
+                                    "history_sha256_16": digest})
     if not Path(csv_path).exists():
         raise RetrainError(
             f"history export {csv_path} not found. Retraining needs the 2016-2023 history "
@@ -230,24 +295,64 @@ def window(part: pd.DataFrame) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ scoring
-def artifact_proba(artifact: dict, X: np.ndarray) -> np.ndarray:
-    """Raw class probabilities of an exported artifact (vectorised runtime rule)."""
-    classes = [int(c) for c in artifact["classes"]]
-    k = len(classes)
-    totals = np.zeros((len(X), k))
+def _tree_outputs(artifact: dict, X: np.ndarray, dims: int) -> np.ndarray:
+    """Scaled, biased sum of leaf values per row (catboost_runtime.raw_scores, vectorised).
+
+    Inputs are rounded to float32 before the comparison, as CatBoost and the
+    backend runtime do; NaN never goes right.
+    """
+    X = np.asarray(X, dtype="float64").astype("float32")
+    totals = np.zeros((len(X), dims))
     for t in artifact["trees"]:
         leaf = np.zeros(len(X), dtype=np.int64)
         for depth, (f, b) in enumerate(zip(t["f"], t["b"])):
             v = X[:, f]
-            leaf |= ((~np.isnan(v)) & (v > b)).astype(np.int64) << depth
-        totals += np.asarray(t["v"], dtype="float64").reshape(-1, k)[leaf]
-    raw = artifact["scale"] * totals + np.asarray(artifact["bias"])
+            leaf |= ((~np.isnan(v)) & (v > np.float32(b))).astype(np.int64) << depth
+        totals += np.asarray(t["v"], dtype="float64").reshape(-1, dims)[leaf]
+    return artifact["scale"] * totals + np.asarray(artifact["bias"], dtype="float64")
+
+
+def artifact_score_forecast(artifact: dict, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Forecast score and its sd per row for a score-regression artifact (runtime.predict_score)."""
+    from models import score_regression as sr
+
+    sm = artifact["score_model"]
+    dims = len(artifact["bias"])
+    raw = _tree_outputs(artifact, X, dims)
+    features = list(artifact["features"])
+    mean = sr.forecast_mean(raw[:, 0], X[:, features.index(sm["base_feature"])],
+                            X[:, features.index(sm["fallback_feature"])])
+    sd = (np.full(len(X), float(sm["sigma"])) if dims == 1
+          else float(sm.get("sigma_scale", 1.0)) * np.exp(raw[:, 1]))
+    return mean, sd
+
+
+def artifact_proba(artifact: dict, X: np.ndarray) -> np.ndarray:
+    """Class probabilities of an exported artifact before its decision rule
+    (catboost_runtime.predict_proba_raw, vectorised), for both formats."""
+    if artifact.get("format") == SCORE_REGRESSION_FORMAT:
+        from models import score_regression as sr
+
+        sm = artifact["score_model"]
+        mean, sd = artifact_score_forecast(artifact, X)
+        return sr.band_proba(mean, sd, tuple(sm["band_edges"]), float(sm["min_probability"]))
+    classes = [int(c) for c in artifact["classes"]]
+    raw = _tree_outputs(artifact, X, len(classes))
     raw -= raw.max(axis=1, keepdims=True)
     p = np.exp(raw)
     p /= p.sum(axis=1, keepdims=True)
     full = np.zeros((len(X), evaluate.N_CLASSES))
     full[:, classes] = p
     return full
+
+
+def prior_corrected(proba: np.ndarray, class_bias) -> np.ndarray:
+    """p_c × exp(class_bias_c), renormalised (catboost_runtime.prior_corrected). A copy."""
+    bias = np.zeros(proba.shape[1]) if class_bias is None else np.asarray(class_bias, dtype="float64")
+    if not np.any(bias):
+        return proba.copy()
+    q = proba * np.exp(bias)
+    return q / q.sum(axis=1, keepdims=True)
 
 
 def served(artifact: dict, proba: np.ndarray, today: np.ndarray | None = None) -> np.ndarray:
@@ -258,7 +363,7 @@ def served(artifact: dict, proba: np.ndarray, today: np.ndarray | None = None) -
             raise ValueError("persistence_blend needs today's class")
         w = float(rule["weight"])
         known = ~np.isnan(today)
-        out = proba.copy()
+        out = prior_corrected(proba, artifact.get("class_bias"))
         idx = np.flatnonzero(known)
         out[idx] *= 1 - w
         out[idx, today[known].round().astype(int)] += w
@@ -395,18 +500,117 @@ def export_candidate(model, features: list[str], production: dict, parts, retrai
     return artifact
 
 
+def development_rows(frame: pd.DataFrame, parts: dict[str, pd.DataFrame], horizon_days: int) -> pd.DataFrame:
+    """Every labelled row before the holdout, its labels ending before the holdout starts."""
+    end = parts["holdout"]["observation_date"].min() - pd.Timedelta(days=horizon_days)
+    return frame[frame["observation_date"] < end].reset_index(drop=True)
+
+
+def train_score_candidate(dev: pd.DataFrame, features: list[str], horizon_days: int, seed: int):
+    from models import score_regression as sr
+
+    cfg = SCORE_TRAINING
+    return sr.train(dev, features, horizon_days=horizon_days, seed=seed, params=cfg["params"],
+                    iterations=cfg["iterations"], early_stopping_rounds=cfg["early_stopping_rounds"],
+                    early_stopping_days=cfg["early_stopping_days"])
+
+
+def score_class_bias(alphas: dict[str, float]) -> list[float]:
+    """class_bias of a score-regression artifact: ln of the factor each class is raised by."""
+    return [float(alphas.get(name, 0.0)) for name in evaluate.CLASS_NAMES]
+
+
+def export_score_candidate(fitted, production: dict, parts, retrain_info: dict) -> dict:
+    """Artifact for a score-regression candidate, checked against the backend runtime."""
+    from models import score_regression as sr
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "model.json"
+        fitted.model.save_model(str(path), format="json")
+        trees, scale, bias = compact_trees(json.loads(path.read_text()))
+    dims = len(bias)
+    if dims != (2 if fitted.heteroscedastic else 1):
+        raise RetrainError(f"unexpected regression output dimension {dims}")
+    decision = {"kind": "persistence_blend", "weight": float(SCORE_TRAINING["blend"]), "feature": "drought_class"}
+    artifact = {
+        "format": SCORE_REGRESSION_FORMAT,
+        "model_version": "",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "features": list(fitted.features),
+        "classes": list(range(evaluate.N_CLASSES)),
+        "scale": scale,
+        "bias": bias,
+        "score_model": {
+            "target": "score_change", "base_feature": sr.BASE_FEATURE, "fallback_feature": sr.FALLBACK_FEATURE,
+            "sigma": fitted.sigma, "sigma_scale": fitted.sigma_scale, "band_edges": list(sr.BAND_EDGES),
+            "min_probability": sr.MIN_PROBABILITY, "loss_function": SCORE_TRAINING["params"].get("loss_function", "RMSE"),
+        },
+        "class_bias": score_class_bias(SCORE_TRAINING["class_bias"]),
+        "decision_rule": decision,
+        "horizon_days": int(production["horizon_days"]),
+        "trees": trees,
+    }
+    # The version hashes everything that changes a served probability.
+    artifact["model_version"] = model_version(artifact["features"], trees, {
+        "rule": decision, "class_bias": artifact["class_bias"], "score_model": artifact["score_model"],
+        "scale": scale, "bias": bias})
+
+    # The backend runtime must reproduce CatBoost and this pipeline, or nothing is written.
+    runtime = load_runtime_class()(artifact)
+    sample = parts["holdout"].sample(n=min(2000, len(parts["holdout"])), random_state=0)
+    X = sample[artifact["features"]].to_numpy("float64")
+    mean, sd = fitted.mean_and_sd(sample)
+    rows = [[None if np.isnan(v) else float(v) for v in row] for row in X]
+    got = np.array([runtime.predict_score(r) for r in rows])
+    err_score = float(max(np.abs(got[:, 0] - mean).max(), np.abs(got[:, 1] - sd).max()))
+    got_p = np.array([runtime.predict_proba_raw(r) for r in rows])
+    err_p = float(max(np.abs(got_p - sr.band_proba(mean, sd)).max(), np.abs(got_p - artifact_proba(artifact, X)).max()))
+    if err_score > 1e-6 or err_p > 1e-6:
+        raise RetrainError(f"backend runtime does not reproduce the candidate (score {err_score:.2e}, "
+                           f"probability {err_p:.2e})")
+    retrain_info["runtime_parity_max_error"] = {"score": err_score, "probability": err_p}
+    artifact["fit_state"] = production["fit_state"]
+    return artifact
+
+
 def card(artifact: dict, results: dict, retrain_info: dict, seed: int, best_iteration: int) -> dict:
     cand = results["candidate"]
+    regression = artifact.get("format") == SCORE_REGRESSION_FORMAT
+    validation_rows = retrain_info.get("candidate_validation_rows", {}).get("name", "validation")
     return {
-        "model": "CatBoost",
+        "model": "CatBoost regression of the drought score" if regression else "CatBoost",
         "task": f"drought class {artifact['horizon_days']} days ahead per district "
                 "(0 Normal, 1 Watch, 2 Moderate, 3 Severe, 4 Extreme)",
+        **({"formulation": (
+            "forecast score = today's score + predicted change (climatological score for the target day when "
+            "today's is unknown); class probabilities = mass of N(forecast, sd^2) in each class band "
+            f"(edges {artifact['score_model']['band_edges']}); class_bias raises Normal / Severe by "
+            "exp(bias) before the argmax; then the persistence blend. No class weights."),
+            "sd": artifact["score_model"]["sigma"] if artifact["score_model"]["sigma"] is not None
+            else f"per row, scale {artifact['score_model']['sigma_scale']:.4f}"} if regression else {}),
         "label": "Module 9.2 Drought Score = 0.4 NDVI + 0.4 SPI-3 + 0.2 LST anomaly (backend scaling)",
         "lst_drift_correction": True,
-        "training_period": {k: f"{w['start']} .. {w['end']}" for k, w in retrain_info["windows"].items()},
+        # The rows the model was actually fitted / early-stopped on. A score
+        # regression is fitted on its development window (the classifier's
+        # training + validation split) minus the early-stopping days.
+        "training_period": ({k: f"{w['start']} .. {w['end']}" for k, w in (
+            ("training", retrain_info["candidate_training_rows"]),
+            ("early_stopping", retrain_info["candidate_validation_rows"]),
+            ("holdout", retrain_info["windows"]["holdout"]))} if regression else
+            {k: f"{w['start']} .. {w['end']}" for k, w in retrain_info["windows"].items()}),
+        # Exact rows behind each metric block (the training split of a score
+        # regression is its development window minus the early-stopping days).
+        "metric_rows": {k: f"{w['start']} .. {w['end']}" for k, w in (
+            ("training", retrain_info.get("candidate_training_rows") or retrain_info["windows"]["training"]),
+            ("validation", retrain_info.get("candidate_validation_rows") or retrain_info["windows"]["validation"]),
+            ("test", retrain_info["windows"]["holdout"]))},
         "kept_seed": seed,
         "best_iteration": best_iteration,
+        "validation_rows": validation_rows,
+        "overfitting_gap_train_minus_val_f1_macro": round(
+            float(results["candidate_training"]["f1_macro"] - results["candidate_validation"]["f1_macro"]), 4),
         "metrics": {
+            "training": brief(results["candidate_training"]),
             "validation": brief(results["candidate_validation"]),
             "test_argmax": brief(cand["argmax"]),
             "test_served": brief(cand["served"]),
@@ -417,7 +621,8 @@ def card(artifact: dict, results: dict, retrain_info: dict, seed: int, best_iter
         "notes": [
             "Trained by training/retrain.py. 'test' here is the rolling holdout "
             f"{retrain_info['windows']['holdout']['start']}..{retrain_info['windows']['holdout']['end']}, "
-            "newer than every training and calibration row; the decision rule was fitted on validation only.",
+            "newer than every training and calibration row; the decision rule was chosen on validation only"
+            + (" (walk-forward folds, training/experiments.py)." if regression else "."),
             f"Compared with {retrain_info['production_version']} on that holdout: served macro F1 "
             f"{cand['served']['f1_macro']:.4f} vs {results['production']['served']['f1_macro']:.4f} "
             f"(persistence {results['persistence']['f1_macro']:.4f}).",
@@ -439,7 +644,9 @@ def record_registry(artifact: dict, decision: str, report: dict) -> None:
 
     engine = create_engine(sync_engine_url(load_settings()["DATABASE_URL"]), pool_pre_ping=True)
     served_m = report["results"]["candidate"]["served"]
-    windows = report["retrain"]["windows"]
+    windows = dict(report["retrain"]["windows"])
+    if "development" in windows:  # a score regression is fitted on the whole development window
+        windows["training"] = windows["development"]
     with engine.begin() as conn:
         conn.execute(text("""
             INSERT INTO gv_model_versions (model_version, model_type, target, trained_at, training_start,
@@ -455,7 +662,9 @@ def record_registry(artifact: dict, decision: str, report: dict) -> None:
             "v": artifact["model_version"], "target": TARGET, "at": artifact["exported_at"],
             "t_start": windows["training"]["start"], "t_end": windows["training"]["end"],
             "features": json.dumps({"features": artifact["features"]}),
-            "hyper": json.dumps({"decision_rule": artifact.get("decision_rule")}),
+            "hyper": json.dumps({"format": artifact.get("format"), "decision_rule": artifact.get("decision_rule"),
+                                 "class_bias": artifact.get("class_bias"), "score_model": artifact.get("score_model"),
+                                 "training": report["retrain"].get("training_settings")}, default=str),
             "f1": served_m["f1_macro"], "prec": served_m["precision_macro"], "rec": served_m["recall_macro"],
             "vm": json.dumps(report, default=str), "status": decision,
             "notes": report["decision"]["reason"],
@@ -463,22 +672,44 @@ def record_registry(artifact: dict, decision: str, report: dict) -> None:
 
 
 # --------------------------------------------------------------------- main
+#: Promotion gate beyond macro F1 (MODEL_INVESTIGATION_2026_12.md): the criteria
+#: that investigation froze before reading its holdout. A candidate may not buy
+#: macro F1 with more false Normal / Severe alarms or a weaker common class.
+GATE = {"rare_precision_no_drop": ("Normal", "Severe"), "common_f1_tolerance": 0.02,
+        "common": ("Watch", "Moderate"), "must_beat_persistence": True}
+
+
 def decide(results: dict, min_gain: float) -> tuple[bool, str]:
-    cand = results["candidate"]["served"]["f1_macro"]
-    prod = results["production"]["served"]["f1_macro"]
+    cand_m, prod_m = results["candidate"]["served"], results["production"]["served"]
+    cand, prod = cand_m["f1_macro"], prod_m["f1_macro"]
     pers = results["persistence"]["f1_macro"]
     vs_pers = f"persistence {pers:.4f}"
-    if cand >= prod + min_gain:
+    failed = []
+    if cand < prod + min_gain:
+        failed.append(f"served macro F1 {cand:.4f} < production {prod:.4f} + {min_gain:.4f}")
+    if GATE["must_beat_persistence"] and cand <= pers:
+        failed.append(f"served macro F1 {cand:.4f} does not beat persistence {pers:.4f}")
+    cand_pc, prod_pc = cand_m.get("per_class") or {}, prod_m.get("per_class") or {}
+    for c in GATE["rare_precision_no_drop"]:
+        a, b = cand_pc.get(c), prod_pc.get(c)
+        if a and b and a.get("support", 0) > 0 and a["precision"] < b["precision"]:
+            failed.append(f"{c} precision {a['precision']:.4f} < production {b['precision']:.4f} "
+                          f"(support {a['support']})")
+    for c in GATE["common"]:
+        a, b = cand_pc.get(c), prod_pc.get(c)
+        if a and b and a.get("support", 0) > 0 and a["f1"] < b["f1"] - GATE["common_f1_tolerance"]:
+            failed.append(f"{c} F1 {a['f1']:.4f} < production {b['f1']:.4f} - {GATE['common_f1_tolerance']}")
+    if not failed:
         return True, (f"candidate served macro F1 {cand:.4f} >= production {prod:.4f} + {min_gain:.4f} "
-                      f"on the holdout ({vs_pers})")
-    return False, (f"candidate served macro F1 {cand:.4f} < production {prod:.4f} + {min_gain:.4f} "
-                   f"on the holdout ({vs_pers}); production model kept")
+                      f"on the holdout ({vs_pers}); rare-class precision and common-class F1 held")
+    return False, "; ".join(failed) + f" on the holdout ({vs_pers}); production model kept"
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="2016-2023 history (CSV export)")
-    parser.add_argument("--source", choices=("db", "csv"), default="db")
+    parser.add_argument("--source", choices=("db", "csv", "parquet"), default="db",
+                        help="parquet: --input is an observations snapshot (reproducing a run)")
     parser.add_argument("--history", choices=("archive", "csv"), default="archive",
                         help="with --source db: where 2016-2023 comes from (Supabase archive or --input)")
     parser.add_argument("--artifact", type=Path, default=ARTIFACT, help="the production artifact")
@@ -489,6 +720,8 @@ def main(argv=None) -> int:
     parser.add_argument("--min-gain", type=float, default=0.0,
                         help="macro F1 the candidate must add over production to be promoted")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--as-of", type=lambda v: datetime.strptime(v, "%Y-%m-%d").date(),
+                        help="end of the rolling window (default: today, UTC); for reproducing a run")
     parser.add_argument("--promote", action="store_true", help="replace the production artifact if approved")
     parser.add_argument("--record-db", action="store_true", help="record the candidate in gv_model_versions")
     parser.add_argument("--report", type=Path, default=Path("results") / "retrain" / "retrain_report.json")
@@ -533,14 +766,16 @@ def main(argv=None) -> int:
 
         print("building features and labels ...", flush=True)
         frame = labelled_frame(observations, config)
-        as_of = datetime.now(timezone.utc).date()
+        as_of = args.as_of or datetime.now(timezone.utc).date()
         frame = within_window(frame, as_of, args.window_years)
-        features = production["features"]
-        missing = sorted(set(features) - set(feature_columns(frame)))
+        horizon_days = int(production["horizon_days"])
+        features = (candidate_features(production["features"], SCORE_TRAINING["feature_set"])
+                    if MODEL_KIND == "score_regression" else production["features"])
+        missing = sorted((set(features) | set(production["features"])) - set(feature_columns(frame)))
         if missing:
             raise RetrainError(f"feature pipeline no longer produces {missing}")
         parts = rolling_split(frame, holdout_days=args.holdout_days, val_days=args.val_days,
-                              horizon_days=int(production["horizon_days"]))
+                              horizon_days=horizon_days)
         windows = {k: window(v) for k, v in parts.items()}
         for k, w in windows.items():
             print(f"  {k:<10} {w['start']} .. {w['end']}  {w['rows']:,} rows")
@@ -548,31 +783,60 @@ def main(argv=None) -> int:
             raise RetrainError(f"holdout has {windows['holdout']['rows']} rows; at least {MIN_HOLDOUT_ROWS} "
                                "are needed to compare models reliably")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            print("training candidate ...", flush=True)
-            model = train_candidate(parts, features, args.seed, Path(tmp))
-            best_iteration = int(model.get_best_iteration() or model.tree_count_)
-            retrain_info = {
-                "production_version": production["model_version"],
-                "data": data_info,
-                "windows": windows,
-                "statistics_fit_end": str(config.fit_end),
-                "training_settings": dict(TRAINING),
-                "rolling_window": {"years": args.window_years, "as_of": str(as_of),
-                                   "start": str(rolling_window_start(as_of, args.window_years).date())
-                                   if args.window_years else None},
-                "min_gain": args.min_gain,
-                "trained_at": datetime.now(timezone.utc).isoformat(),
-            }
-            candidate = export_candidate(model, features, production, parts, retrain_info)
+        retrain_info = {
+            "production_version": production["model_version"],
+            "data": data_info,
+            "windows": windows,
+            "statistics_fit_end": str(config.fit_end),
+            "model_kind": MODEL_KIND,
+            "training_settings": dict(SCORE_TRAINING if MODEL_KIND == "score_regression" else TRAINING),
+            "rolling_window": {"years": args.window_years, "as_of": str(as_of),
+                               "start": str(rolling_window_start(as_of, args.window_years).date())
+                               if args.window_years else None},
+            "min_gain": args.min_gain,
+        }
+        if MODEL_KIND == "score_regression":
+            # Trained like each walk-forward fold it was selected on: every row
+            # before the holdout (labels ending before it), early stopping on
+            # the last SCORE_TRAINING["early_stopping_days"] of them.
+            dev = development_rows(frame, parts, horizon_days)
+            print(f"training score-regression candidate on {len(dev):,} rows ...", flush=True)
+            fitted = train_score_candidate(dev, features, horizon_days, args.seed)
+            best_iteration = fitted.best_iteration
+            retrain_info["trained_at"] = datetime.now(timezone.utc).isoformat()
+            retrain_info["early_stopping"] = fitted.early_stopping
+            # CatBoost PredictionValuesChange: share of the prediction each input moves.
+            imp = fitted.model.get_feature_importance()
+            retrain_info["feature_importance"] = {f: round(float(v), 3) for f, v in
+                                                  sorted(zip(features, imp), key=lambda x: -x[1])}
+            retrain_info["windows"]["development"] = window(dev)
+            candidate = export_score_candidate(fitted, production, parts, retrain_info)
+            from models.score_regression import early_stopping_split
+
+            fit_part, check_part = early_stopping_split(dev, SCORE_TRAINING["early_stopping_days"], horizon_days)
+            check_name = "early_stopping_window"
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                print("training candidate ...", flush=True)
+                model = train_candidate(parts, features, args.seed, Path(tmp))
+                best_iteration = int(model.get_best_iteration() or model.tree_count_)
+                retrain_info["trained_at"] = datetime.now(timezone.utc).isoformat()
+                candidate = export_candidate(model, features, production, parts, retrain_info)
+            fit_part, check_part, check_name = parts["training"], parts["validation"], "validation"
 
         fallback = int(np.bincount(parts["training"][TARGET_COLUMN].to_numpy().astype(int)).argmax())
         results = {
             "candidate": score(candidate, parts["holdout"]),
             "production": score(production, parts["holdout"]),
             "persistence": persistence(parts["holdout"], fallback),
-            "candidate_validation": score(candidate, parts["validation"])["served"],
+            # The rows the candidate was early-stopped (classifier: and its
+            # decision rule checked) on; not a test score.
+            "candidate_validation": score(candidate, check_part)["served"],
+            # The rows the trees were fitted on (in-sample), for the overfitting gap.
+            "candidate_training": score(candidate, fit_part)["served"],
         }
+        retrain_info["candidate_validation_rows"] = {"name": check_name, **window(check_part)}
+        retrain_info["candidate_training_rows"] = window(fit_part)
         approved, reason = decide(results, args.min_gain)
         candidate["card"] = card(candidate, results, retrain_info, args.seed, best_iteration)
         for name in ("candidate", "production"):
