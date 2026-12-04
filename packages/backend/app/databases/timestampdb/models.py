@@ -20,6 +20,7 @@ from sqlalchemy import (
     Float,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
 )
@@ -290,3 +291,22 @@ class RegionGeometryCache(Base):
     generated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
+
+
+class HistoryObservation(Base):
+    """The years before the live table, one row per district, metric and day.
+
+    Derived from gv_history_archive by packages/ml-pipeline/history/expand.py
+    (migration 0023) so SQL can aggregate them: the baselines and SPI read it
+    for days the live table does not hold. Never edited by hand.
+    """
+
+    __tablename__ = "gv_history_observations"
+
+    dataset: Mapped[str] = mapped_column(String(32), primary_key=True)
+    metric: Mapped[str] = mapped_column(String(32), primary_key=True)
+    region_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    observation_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    source_rows: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    archive_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)

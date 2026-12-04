@@ -97,6 +97,55 @@ export function droughtTier(score: number): DroughtTier {
   return (DROUGHT_TIER_BANDS.find((b) => score >= b.min) ?? DROUGHT_TIER_BANDS[4]).tier
 }
 
+/**
+ * Score bands of the single-hazard levels (intelligence/hazards.py
+ * DROUGHT_BANDS, used for drought, crop stress and heat stress), lowest first.
+ * Higher = more severe, the opposite direction to the Module 9.2 score above.
+ * Lower bounds inclusive; backend/tests/test_map_legend_bands.py checks these
+ * against the backend constants.
+ */
+export const HAZARD_SCORE_BANDS: Array<{ level: string; min: number }> = [
+  { level: 'NORMAL', min: 0 },
+  { level: 'WATCH', min: 20 },
+  { level: 'MODERATE', min: 40 },
+  { level: 'SEVERE', min: 60 },
+  { level: 'EXTREME', min: 80 },
+]
+
+/** Multi-hazard risk bands (hazards.RISK_BANDS), lowest first. Only a fallback:
+ *  /intelligence/hazards serves the bands it classified with. */
+export const RISK_SCORE_BANDS: Array<{ level: string; min: number }> = [
+  { level: 'LOW', min: 0 },
+  { level: 'MEDIUM', min: 40 },
+  { level: 'HIGH', min: 60 },
+  { level: 'CRITICAL', min: 80 },
+]
+
+/**
+ * Flood severity by NEW surface water as a fraction of the district's area
+ * (intelligence/flood.py FloodParameters defaults), lowest first. A district
+ * that could not be assessed is INSUFFICIENT_DATA, never NONE.
+ */
+export const FLOOD_NEW_WATER_BANDS: Array<{ level: string; min: number }> = [
+  { level: 'NONE', min: 0 },
+  { level: 'MINOR', min: 0.05 },
+  { level: 'MODERATE', min: 0.1 },
+  { level: 'MAJOR', min: 0.2 },
+  { level: 'SEVERE', min: 0.35 },
+]
+
+/**
+ * Range text for bands given lowest first: "< 20", "20 to < 40", …, "≥ 80".
+ * Every band's lower bound is inclusive, as in the backend's classify().
+ */
+export function bandRangeLabels(mins: number[], format: (v: number) => string = String): string[] {
+  return mins.map((min, i) => {
+    if (i === mins.length - 1) return `≥ ${format(min)}`
+    if (i === 0) return `< ${format(mins[1])}`
+    return `${format(min)} to < ${format(mins[i + 1])}`
+  })
+}
+
 export const RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const
 /** Single-hazard levels (hazards.DROUGHT_BANDS, used for every single hazard), lowest first. */
 export const HAZARD_LEVELS = ['NORMAL', 'WATCH', 'MODERATE', 'SEVERE', 'EXTREME'] as const

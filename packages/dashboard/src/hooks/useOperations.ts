@@ -270,6 +270,16 @@ export function useAdminIngestion(enabled: boolean) {
   })
 }
 
+/** Live database and dataset checks. Administrators only; never cached long. */
+export function useSystemHealth(enabled: boolean) {
+  return useQuery({
+    queryKey: [ROOT, 'admin', 'health'],
+    queryFn: () => adminApi.systemHealth(),
+    enabled,
+    staleTime: 0,
+  })
+}
+
 export function useModelInfo(enabled: boolean) {
   return useQuery({
     queryKey: [ROOT, 'admin', 'model'],

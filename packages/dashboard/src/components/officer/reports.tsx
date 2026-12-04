@@ -9,7 +9,7 @@
 // never costs the officer the report itself; the result says which photos did
 // not make it.
 import { Camera, Crosshair, ImageOff, Paperclip, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Dialog'
@@ -105,11 +105,17 @@ export function ReportForm({
     )
   }
 
+  // Set synchronously, so a double click or a repeated Enter cannot send the
+  // report twice before the button re-renders as busy.
+  const sending = useRef(false)
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (sending.current) return
     const found = validateReport(draft, assigned, photos, limits)
     setErrors(found)
     if (Object.keys(found).length) return
+    sending.current = true
     try {
       const result = await submit.mutateAsync({
         report: {
@@ -143,6 +149,8 @@ export function ReportForm({
       onDone?.(result.report)
     } catch (err) {
       toast.error('Not submitted', apiErrorMessage(err))
+    } finally {
+      sending.current = false
     }
   }
 

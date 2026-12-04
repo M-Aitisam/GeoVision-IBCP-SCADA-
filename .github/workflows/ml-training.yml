@@ -4,8 +4,9 @@
 # dashboard's Retrain button (POST /api/v1/ml/retrain dispatches this file).
 #
 # It runs packages/ml-pipeline/training/retrain.py, which trains a CatBoost
-# candidate on the full history (2016-2023 from the gv_history_archive table in
-# Supabase, checksummed; the live table for 2024 onward), compares it with the model the daily forecast serves
+# candidate on the rolling 10 years ending on the run date (--window-years;
+# 2016-2023 from the gv_history_archive table in Supabase, checksummed; the
+# live table for 2024 onward), compares it with the model the daily forecast serves
 # (packages/backend/app/services/ml/artifacts/drought_catboost_v2.json) on a
 # holdout newer than anything either model saw, and replaces the served
 # artifact ONLY if the candidate is at least as good. The replaced artifact is
@@ -85,6 +86,24 @@ jobs:
           curl -fsSL "${auth[@]}" -o "$RUNNER_TEMP/history.csv.gz" "${ML_HISTORY_URL}"
           ls -l "$RUNNER_TEMP/history.csv.gz"
 
+      # What the history holds before anything is trained on it: coverage per
+      # input across the rolling 10 years, completeness against each product's
+      # publication schedule, missing years, thin districts and duplicates.
+      # Reported, never fatal: training records its own row counts per split.
+      - name: Data quality report
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -o pipefail
+          python -m history.quality --years 10 --json results/retrain/data_quality.json | tee quality.log
+          {
+            echo "### Training data quality (rolling 10 years)"
+            echo '```'
+            grep -v "rows read" quality.log | head -40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Retrain and compare
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -136,5 +155,6 @@ jobs:
           name: ml-retrain-report
           path: |
             packages/ml-pipeline/results/retrain/retrain_report.json
+            packages/ml-pipeline/results/retrain/data_quality.json
             packages/ml-pipeline/retrain.log
           retention-days: 90

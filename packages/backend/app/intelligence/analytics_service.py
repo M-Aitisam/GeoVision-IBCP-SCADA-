@@ -44,7 +44,10 @@ from app.intelligence.quality import aggregate_quality, score_observation
 
 logger = logging.getLogger(__name__)
 
-FEATURE_VERSION = "f1"
+# f2: anomalies are against the ten-year climatology (baselines b2), and the
+#     MOD11A2 LST anomalies have the country-wide sensor drift removed
+#     (baselines.shared_drift). f1 rows are kept.
+FEATURE_VERSION = "f2"
 BRIEF_VERSION = "br1"
 
 # Metrics the analytics cascade computes features for, with the dataset each
@@ -297,6 +300,39 @@ async def _current_values(
     }
 
 
+async def _drift_for(
+    db: AsyncSession, metric: str, dataset: str, reference_date: date
+) -> Optional[float]:
+    """The country-wide sensor drift to remove from this metric's anomalies.
+
+    None for metrics without a known drift (only MOD11A2 LST has one).
+    """
+    if (dataset, metric) not in baseline_engine.DRIFT_CORRECTED:
+        return None
+    since = reference_date - timedelta(days=baseline_engine.DRIFT_WINDOW_DAYS - 1)
+    rows = (
+        await db.execute(
+            select(Observation.region_id, Observation.value, Observation.observation_date).where(
+                Observation.metric == metric,
+                Observation.dataset == dataset,
+                Observation.value.isnot(None),
+                Observation.observation_date >= since,
+                Observation.observation_date <= reference_date,
+            )
+        )
+    ).all()
+    months = {r.observation_date.month for r in rows}
+    baselines: dict[tuple[str, int], Any] = {}
+    for month in months:
+        for region_id, b in (
+            await baseline_engine.load_baselines_bulk(db, metric=metric, period_key=month)
+        ).items():
+            baselines[(region_id, month)] = b
+    return baseline_engine.shared_drift(
+        [(r.region_id, float(r.value), r.observation_date) for r in rows], baselines
+    )
+
+
 async def compute_features(
     db: AsyncSession, *, reference_date: Optional[date] = None
 ) -> StageResult:
@@ -311,6 +347,7 @@ async def compute_features(
     result = StageResult(stage="features")
     reference_date = reference_date or datetime.now(timezone.utc).date()
     rows_out: list[dict[str, Any]] = []
+    drift_removed: dict[str, float] = {}
 
     for metric, dataset, aggregation in FEATURE_METRICS:
         current_window = (reference_date - timedelta(days=CURRENT_WINDOW_DAYS), reference_date)
@@ -343,6 +380,11 @@ async def compute_features(
         # scored on 5 September belongs to August's normal. One bulk query per
         # month that actually occurs, not one per region.
         baselines_by_month: dict[int, dict[str, Any]] = {}
+        # The anomaly is measured on the drift-corrected value; current_value
+        # stays exactly what the satellite reported.
+        drift = await _drift_for(db, metric, dataset, reference_date)
+        if drift is not None:
+            drift_removed[metric] = round(drift, 3)
 
         for region_id, entry in current.items():
             value = entry["value"]
@@ -358,11 +400,12 @@ async def compute_features(
             change_30d = _delta(value, prev_30.get(region_id, {}).get("value"))
             change_yoy = _delta(value, year_ago.get(region_id, {}).get("value"))
 
-            z = baseline_engine.z_score(value, baseline)
-            pct = baseline_engine.percentile_rank(value, baseline)
+            compared = value - drift if value is not None and drift else value
+            z = baseline_engine.z_score(compared, baseline)
+            pct = baseline_engine.percentile_rank(compared, baseline)
             anomaly = (
-                value - baseline.mean_value
-                if value is not None and baseline and baseline.mean_value is not None
+                compared - baseline.mean_value
+                if compared is not None and baseline and baseline.mean_value is not None
                 else None
             )
             anomaly_pct = (
@@ -413,6 +456,8 @@ async def compute_features(
         "metrics": [m for m, _, _ in FEATURE_METRICS],
         "with_anomaly": sum(1 for r in rows_out if r["z_score"] is not None),
         "reference_date": reference_date.isoformat(),
+        # Country-wide sensor drift removed from these metrics' anomalies.
+        "drift_removed": drift_removed,
     }
     logger.info("features: %d row(s), %d with anomalies", len(rows_out), result.details["with_anomaly"])
     return result

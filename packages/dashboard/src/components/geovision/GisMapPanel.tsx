@@ -6,7 +6,10 @@ import dynamic from 'next/dynamic'
 import { Layers, Map as MapIcon, Waves } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import MapLegendStack, { LegendBody, LegendCard } from '@/components/map/MapLegend'
 import { useFloodExtent, useRegionGeometry, useRegions } from '@/hooks/useGeovision'
+import { floodExtentLegend } from '@/lib/mapLegends'
+import { bandRangeLabels } from '@/lib/severity'
 import { useGeovisionFilters } from '@/store/geovisionFilters'
 import {
   buildContinuousScale,
@@ -45,12 +48,12 @@ function valueFor(region: RegionSummary, layer: MapLayer): number | null {
 }
 
 /**
- * Legend.
+ * Legend for the measured-value colouring, drawn inside the top-right card.
  *
- * Categorical layers list the exact thresholds the backend applied. Continuous
- * layers show the numeric range actually present, because there is no
- * climate-independent "high rainfall" or "hot" threshold to name — see
- * mapScales.ts for the full reasoning.
+ * Categorical layers list the exact thresholds the backend applied, each with
+ * its range. Continuous layers show the numeric range actually present,
+ * because there is no climate-independent "high rainfall" or "hot" threshold
+ * to name — see mapScales.ts for the full reasoning.
  */
 function Legend({
   layer,
@@ -62,78 +65,93 @@ function Legend({
   classification?: { ndvi: Array<{ min: number; label: string }>; crop_condition: Array<{ min: number; label: string }> }
 }) {
   const def = getLayer(layer)
+  const values = useMemo(
+    () => regions.map((r) => valueFor(r, layer)).filter((v): v is number => v !== null),
+    [regions, layer]
+  )
+  const continuous = useMemo(
+    () => (def.kind === 'continuous' ? buildContinuousScale(values, layer) : null),
+    [values, layer, def.kind]
+  )
 
-  const continuous = useMemo(() => {
-    if (def.kind !== 'continuous') return null
-    const values = regions
-      .map((r) => valueFor(r, layer))
-      .filter((v): v is number => v !== null)
-    return buildContinuousScale(values, layer)
-  }, [regions, layer, def.kind])
-
-  const swatch = 'w-4 h-3 rounded-sm border border-black/10 shrink-0'
+  if (values.length === 0) {
+    // No swatches for an empty layer: a colour key would imply a classification.
+    return (
+      <p role="status" className="text-caption text-content-muted">
+        No {def.label} observations for the selected regions and period.
+      </p>
+    )
+  }
 
   if (def.kind === 'categorical') {
     const bands =
       layer === 'crop_condition' ? classification?.crop_condition : classification?.ndvi
     const palette = paletteFor(layer)
-    if (!bands || bands.length === 0) return null
-
+    if (!bands || bands.length === 0) {
+      return <p className="text-caption text-content-muted">The server sent no class bands for this layer.</p>
+    }
+    // Bands arrive highest-first; ranges are built lowest-first.
+    const ranges = bandRangeLabels(
+      bands.map((b) => b.min).reverse(),
+      (v) => v.toFixed(2)
+    ).reverse()
     return (
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        {bands
-          .slice()
-          .reverse()
-          .map((band, i) => (
-            <span key={band.label} className="inline-flex items-center gap-1.5">
-              <span
-                className={swatch}
-                style={{ backgroundColor: palette[i] ?? NO_DATA_COLOUR }}
-                aria-hidden="true"
-              />
-              <span className="text-[11px] text-content-muted">
-                {band.label}
-                <span className="text-content-subtle">
-                  {' '}
-                  {band.min <= -1 ? '' : `≥ ${band.min}`}
-                </span>
-              </span>
-            </span>
-          ))}
+      <ul className="space-y-1">
+        {bands.map((band, i) => (
+          <li key={band.label} className="flex items-start gap-2 text-caption leading-tight text-content-muted">
+            <Swatch colour={palette[Math.max(0, palette.length - 1 - i)] ?? NO_DATA_COLOUR} />
+            <span className="min-w-0 flex-1">{band.label}</span>
+            <span className="shrink-0 text-micro tabular-nums text-content-subtle">{ranges[i]}</span>
+          </li>
+        ))}
         <NoDataKey />
-      </div>
+      </ul>
     )
   }
 
   if (!continuous) {
     return (
-      <div className="flex items-center gap-2 text-[11px] text-content-subtle">
-        Not enough variation across the selection to build a scale.
-        <NoDataKey />
+      <div className="space-y-1">
+        <p className="text-caption text-content-muted">
+          Every region shown has the same value, so there is no range to scale colours over.
+        </p>
+        <ul>
+          <NoDataKey />
+        </ul>
       </div>
     )
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <div className="inline-flex items-center gap-1.5">
-        <span className="text-[11px] tabular-nums text-content-muted">
-          {continuous.min.toFixed(def.decimals)}
-        </span>
-        <span className="inline-flex" aria-hidden="true">
-          {continuous.ramp.map((c) => (
-            <span key={c} className={swatch} style={{ backgroundColor: c }} />
-          ))}
-        </span>
-        <span className="text-[11px] tabular-nums text-content-muted">
-          {continuous.max.toFixed(def.decimals)} {def.unit}
-        </span>
+    <div className="space-y-1.5">
+      <div aria-hidden="true" className="flex h-2.5 overflow-hidden rounded-sm border border-black/15">
+        {continuous.ramp.map((c) => (
+          <span key={c} className="flex-1" style={{ backgroundColor: c }} />
+        ))}
       </div>
-      <span className="text-[11px] text-content-subtle">
-        scaled across displayed regions
-      </span>
-      <NoDataKey />
+      <ul className="space-y-1">
+        {continuous.ramp.map((colour, i) => (
+          <li key={colour} className="flex items-start gap-2 text-caption leading-tight text-content-muted">
+            <Swatch colour={colour} />
+            <span className="min-w-0 flex-1 tabular-nums">
+              {continuous.stops[i].toFixed(def.decimals)} – {continuous.stops[i + 1].toFixed(def.decimals)} {def.unit}
+            </span>
+          </li>
+        ))}
+        <NoDataKey />
+      </ul>
+      <p className="text-micro text-content-subtle">Scaled across the regions displayed.</p>
     </div>
+  )
+}
+
+function Swatch({ colour }: { colour: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="mt-[1px] h-3 w-4 shrink-0 rounded-sm border border-black/15"
+      style={{ backgroundColor: colour }}
+    />
   )
 }
 
@@ -173,35 +191,28 @@ function ConditionLegend({
 
   const isAnomalyBased = scale?.anomaly_classified_metrics?.includes(layer) ?? false
   const unknown = counts.get('unknown') ?? 0
-  const swatch = 'w-4 h-3 rounded-sm border border-black/10 shrink-0'
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <ul className="space-y-1">
         {CONDITION_ORDER.map((level) => {
           const count = counts.get(level) ?? 0
           return (
-            <span
+            <li
               key={level}
-              className={`inline-flex items-center gap-1.5 ${count === 0 ? 'opacity-40' : ''}`}
+              className={`flex items-start gap-2 text-caption leading-tight text-content-muted ${count === 0 ? 'opacity-50' : ''}`}
             >
-              <span
-                className={swatch}
-                style={{ backgroundColor: CONDITION_COLOURS[level] }}
-                aria-hidden="true"
-              />
-              <span className="text-[11px] text-content-muted">
-                {CONDITION_LABELS[level]}
-                {count > 0 && (
-                  <span className="text-content-subtle"> ({count})</span>
-                )}
+              <Swatch colour={CONDITION_COLOURS[level]} />
+              <span className="min-w-0 flex-1">{CONDITION_LABELS[level]}</span>
+              <span className="shrink-0 text-micro tabular-nums text-content-subtle">
+                {count} region{count === 1 ? '' : 's'}
               </span>
-            </span>
+            </li>
           )
         })}
-      </div>
+      </ul>
 
-      <p className="text-[10px] text-content-subtle max-w-2xl">
+      <p className="text-micro leading-snug text-content-subtle">
         {isAnomalyBased ? (
           <>
             Coloured by departure from each region&rsquo;s own seasonal normal
@@ -233,16 +244,10 @@ function ConditionLegend({
 
 function NoDataKey() {
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span
-        className="w-4 h-3 rounded-sm border border-black/10 shrink-0"
-        style={{ backgroundColor: NO_DATA_COLOUR }}
-        aria-hidden="true"
-      />
-      <span className="text-[11px] text-content-muted">
-        No observation
-      </span>
-    </span>
+    <li className="flex items-start gap-2 text-caption leading-tight text-content-muted">
+      <Swatch colour={NO_DATA_COLOUR} />
+      <span className="min-w-0 flex-1">No observation</span>
+    </li>
   )
 }
 
@@ -302,6 +307,15 @@ export default function GisMapPanel() {
       : colourMode
 
   const fellBack = effectiveMode !== colourMode
+
+  const floodLegend =
+    showFlood && floodGeojson
+      ? floodExtentLegend({
+          colour: FLOOD_EXTENT_COLOUR,
+          thresholdDb: extent.data?.provenance?.threshold_db,
+          dates: floodDates,
+        })
+      : null
 
   return (
     <Panel
@@ -381,7 +395,7 @@ export default function GisMapPanel() {
         </div>
       }
     >
-      <div className="h-[420px] lg:h-[520px] relative border-b border-line">
+      <div className="h-[420px] lg:h-[520px] relative isolate border-b border-line">
         {geometry.isLoading || regionsQuery.isLoading ? (
           <LoadingState label="Loading map" />
         ) : geometry.isError ? (
@@ -412,49 +426,44 @@ export default function GisMapPanel() {
             }
           />
         )}
-      </div>
-      {showFlood && floodGeojson && (
-        <p className="flex items-center gap-2 border-b border-line px-4 py-1.5 text-[11px] text-content-muted">
-          <span
-            aria-hidden="true"
-            className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
-            style={{ background: FLOOD_EXTENT_COLOUR }}
-          />
-          Newly inundated area (Sentinel-1 VV below −15 dB, pre-flood vs during-flood),{' '}
-          {floodDates[0] === floodDates[floodDates.length - 1]
-            ? floodDates[0]
-            : `${floodDates[0]} to ${floodDates[floodDates.length - 1]}`}
-          . Permanent water is not drawn.
-        </p>
-      )}
-
-      <div className="px-4 py-2.5 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          {effectiveMode === 'condition' ? (
-            <ConditionLegend
-              layer={mapLayer}
-              regions={regions}
-              scale={conditionScale}
-            />
-          ) : (
-            <>
-              <Legend
-                layer={mapLayer}
-                regions={regions}
-                classification={regionsQuery.data?.classification}
-              />
-              {fellBack && (
-                // Never silently show a different thing than the toggle says.
-                <p className="text-[10px] text-sev-watch mt-1.5 max-w-2xl">
-                  Showing measured values: no region has a seasonal baseline for{' '}
-                  {definition.label} yet, so condition cannot be assessed. Run
-                  the historical backfill to enable severity colouring for this
-                  layer.
-                </p>
+        {geometry.data && geometry.data.features.length > 0 && (
+          // Top-right: the active layer's legend, then the flood extent's when
+          // it is drawn. Built from the same scales the map colours with.
+          <MapLegendStack>
+            <LegendCard
+              heading={definition.heading}
+              subtitle={
+                effectiveMode === 'condition'
+                  ? 'Coloured by condition (severity)'
+                  : `Coloured by measured value${definition.unit && definition.unit !== 'class' ? `, ${definition.unit}` : ''}`
+              }
+              testId="legend-monitoring-layer"
+            >
+              {effectiveMode === 'condition' ? (
+                <ConditionLegend layer={mapLayer} regions={regions} scale={conditionScale} />
+              ) : (
+                <>
+                  <Legend layer={mapLayer} regions={regions} classification={regionsQuery.data?.classification} />
+                  {fellBack && (
+                    // Never silently show a different thing than the toggle says.
+                    <p className="mt-1.5 text-micro leading-snug text-sev-watch">
+                      Showing measured values: no region has a seasonal baseline for {definition.label} yet, so
+                      condition cannot be assessed. Run the historical backfill to enable severity colouring for
+                      this layer.
+                    </p>
+                  )}
+                </>
               )}
-            </>
-          )}
-        </div>
+            </LegendCard>
+            {floodLegend && (
+              <LegendCard heading={floodLegend.heading} subtitle={floodLegend.subtitle} testId="legend-overlay:flood-extent">
+                <LegendBody spec={floodLegend} />
+              </LegendCard>
+            )}
+          </MapLegendStack>
+        )}
+      </div>
+      <div className="px-4 py-2 flex flex-wrap items-start justify-end gap-3">
         {geometry.data && (
           <span className="text-[10px] text-content-subtle shrink-0">
             {geometry.data.attribution}

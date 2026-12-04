@@ -5,23 +5,15 @@
 import { Gauge } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import { HazardHistoryChart, MetricChart } from '@/components/officer/charts'
-import { AsOf, DatasetList, NotAssigned, SectionTitle } from '@/components/officer/parts'
+import { CombinedRiskPanel, ForecastPanel } from '@/components/officer/insights'
+import { DatasetList, NotAssigned, SectionTitle } from '@/components/officer/parts'
 import Badge from '@/components/ui/Badge'
 import { Panel } from '@/components/ui/Card'
 import Metric from '@/components/ui/Metric'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useDistrictDetail } from '@/hooks/useOfficer'
-import { MAX_AGE_DAYS, districtName, formatDate, levelLabel, levelTone } from '@/lib/officer'
+import { districtName, floodCheckResult, formatDate } from '@/lib/officer'
 import { apiErrorMessage } from '@/utils/axios'
-
-const HAZARD_NAME: Record<string, string> = {
-  multi_hazard: 'Combined risk',
-  drought: 'Drought',
-  flood: 'Flood',
-  crop_stress: 'Agricultural stress',
-  heat_stress: 'Heat stress',
-  building_damage: 'Building damage',
-}
 
 function District() {
   const { regionId, profile } = useSelectedDistrict()
@@ -54,27 +46,7 @@ function District() {
           <SectionTitle>
             <span className="inline-flex items-center gap-2"><Gauge className="h-4 w-4" /> Combined risk assessment</span>
           </SectionTitle>
-          {hazards.length === 0 ? (
-            <p className="text-caption text-content-subtle">No analytics cycle has scored this district yet.</p>
-          ) : (
-            <>
-              <ul className="divide-y divide-line-subtle">
-                {hazards.map((h) => (
-                  <li key={h.hazard} className="flex items-start justify-between gap-3 py-2">
-                    <span className="min-w-0">
-                      <span className="block text-label font-medium">{HAZARD_NAME[h.hazard] ?? h.hazard}</span>
-                      {h.reason && <span className="block text-caption text-content-subtle">{h.reason}</span>}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      <span className="gv-numeric text-sm">{h.score == null ? '—' : Math.round(h.score)}</span>
-                      <Badge tone={levelTone(h.level)}>{levelLabel(h.level)}</Badge>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-3"><AsOf date={d.hazards?.reference_date} maxDays={MAX_AGE_DAYS.hazards} prefix="cycle" /></div>
-            </>
-          )}
+          <CombinedRiskPanel hazards={hazards} referenceDate={d.hazards?.reference_date} />
         </Panel>
 
         <Panel>
@@ -85,34 +57,8 @@ function District() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel>
-          <SectionTitle>Forecasted drought conditions</SectionTitle>
-          {d.forecast ? (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={levelTone(d.forecast.class_name)}>{d.forecast.class_name}</Badge>
-                <span className="text-sm text-content-muted">for {formatDate(d.forecast.prediction_date)}</span>
-              </div>
-              <AsOf date={d.forecast.data_as_of} maxDays={MAX_AGE_DAYS.forecast} prefix="inputs as of" />
-              {d.forecast_history.length > 0 && (
-                <table className="w-full text-caption">
-                  <thead className="text-left text-content-subtle">
-                    <tr><th className="py-1 font-medium">Forecast for</th><th className="font-medium">Predicted</th><th className="font-medium">Observed</th></tr>
-                  </thead>
-                  <tbody>
-                    {d.forecast_history.slice(0, 8).map((f) => (
-                      <tr key={f.prediction_date} className="border-t border-line-subtle">
-                        <td className="py-1">{formatDate(f.prediction_date)}</td>
-                        <td>{f.class_name}</td>
-                        <td className="text-content-muted">{f.actual_class_name ?? 'not yet observed'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          ) : (
-            <p className="text-caption text-content-subtle">No stored forecast: {d.forecast_note ?? 'none produced yet.'}</p>
-          )}
+          <SectionTitle>7-day AI drought forecast</SectionTitle>
+          <ForecastPanel forecast={d.forecast} note={d.forecast_note} history={d.forecast_history} />
         </Panel>
 
         <Panel>
@@ -127,7 +73,7 @@ function District() {
                 <li key={f.observation_date} className="flex items-center justify-between gap-3 py-2 text-caption">
                   <span>{formatDate(f.observation_date)}</span>
                   <span className="gv-numeric">{f.inundation_area_km2 != null ? `${f.inundation_area_km2.toFixed(1)} km² new water` : '—'}</span>
-                  <Badge tone={levelTone(f.severity)}>{levelLabel(f.severity)}</Badge>
+                  <Badge tone={floodCheckResult(f).tone}>{floodCheckResult(f).label}</Badge>
                 </li>
               ))}
             </ul>

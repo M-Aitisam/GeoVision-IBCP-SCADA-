@@ -10,6 +10,7 @@ import OfficerShell from '@/components/officer/OfficerShell'
 import { SectionTitle } from '@/components/officer/parts'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
+import { Select } from '@/components/ui/Field'
 import { Panel } from '@/components/ui/Card'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useMarkAlertRead, useOfficerAlerts } from '@/hooks/useOfficer'
@@ -24,8 +25,14 @@ const HAZARD: Record<string, string> = {
 
 function Alerts() {
   const [state, setState] = useState<'open' | 'all'>('open')
+  const [hazard, setHazard] = useState('')
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
   const alerts = useOfficerAlerts(state)
   const mark = useMarkAlertRead()
+  const all = alerts.data?.alerts ?? []
+  const hazards = Array.from(new Set(all.map((a) => a.hazard))).sort()
+  const shown = all.filter((a) => (!hazard || a.hazard === hazard) && (!unreadOnly || !a.read))
 
   return (
     <Panel>
@@ -50,11 +57,30 @@ function Alerts() {
         Alerts for my districts {alerts.data ? `(${alerts.data.unread} unread)` : ''}
       </SectionTitle>
 
+      {all.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-caption">
+          <label className="flex items-center gap-2">
+            <span className="text-content-muted">Hazard</span>
+            <Select value={hazard} onChange={(e) => setHazard(e.target.value)} className="h-8 w-auto" aria-label="Filter by hazard">
+              <option value="">All hazards</option>
+              {hazards.map((h) => <option key={h} value={h}>{HAZARD[h] ?? h}</option>)}
+            </Select>
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} />
+            Unread only
+          </label>
+          <span className="text-content-subtle">{shown.length} of {all.length} shown · refreshes every 5 minutes</span>
+        </div>
+      )}
+
       {alerts.isLoading ? (
         <PanelLoading rows={5} />
       ) : alerts.isError ? (
         <ErrorState message={apiErrorMessage(alerts.error)} onRetry={() => alerts.refetch()} />
-      ) : !alerts.data?.alerts.length ? (
+      ) : all.length > 0 && shown.length === 0 ? (
+        <p className="py-6 text-center text-caption text-content-subtle">No alert matches these filters.</p>
+      ) : !all.length ? (
         <EmptyState
           icon={<BellOff className="h-5 w-5" />}
           title={state === 'open' ? 'No open alerts for your districts' : 'No alerts have been raised for your districts'}
@@ -62,7 +88,7 @@ function Alerts() {
         />
       ) : (
         <ul key={state} className="gv-swap space-y-2">
-          {alerts.data.alerts.map((a) => (
+          {shown.map((a) => (
             <li key={a.alert_id}
               className={cn('rounded border px-4 py-3 transition-colors duration-gv', a.read ? 'border-line bg-surface' : 'border-brand/40 bg-brand/5')}>
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -86,6 +112,26 @@ function Alerts() {
                 </div>
               </div>
               {a.reason && <p className="mt-2 text-sm text-content-muted">{a.reason}</p>}
+              <button
+                type="button"
+                className="mt-2 text-caption font-medium text-brand hover:underline"
+                aria-expanded={open === a.alert_id}
+                onClick={() => setOpen(open === a.alert_id ? null : a.alert_id)}
+              >
+                {open === a.alert_id ? 'Hide details' : 'Details'}
+              </button>
+              {open === a.alert_id && (
+                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded bg-surface-sunken p-3 text-caption">
+                  <dt className="text-content-subtle">Alert</dt><dd className="break-all">{a.alert_id}</dd>
+                  <dt className="text-content-subtle">Score</dt><dd>{a.score != null ? Math.round(a.score) : 'not recorded'}</dd>
+                  <dt className="text-content-subtle">Confidence</dt><dd>{a.confidence != null ? `${Math.round(a.confidence * 100)}%` : 'not recorded'}</dd>
+                  {a.previous_severity && (<><dt className="text-content-subtle">Previously</dt><dd>{a.previous_severity}</dd></>)}
+                  <dt className="text-content-subtle">Seen in</dt><dd>{a.occurrence_count} cycle{a.occurrence_count === 1 ? '' : 's'}{a.escalation_count ? `, escalated ${a.escalation_count}×` : ''}</dd>
+                  {a.acknowledged_at && (<><dt className="text-content-subtle">Acknowledged</dt><dd>{formatDate(a.acknowledged_at, true)}{a.acknowledged_by ? ` by ${a.acknowledged_by}` : ''}</dd></>)}
+                  {a.read_at && (<><dt className="text-content-subtle">You read it</dt><dd>{formatDate(a.read_at, true)}</dd></>)}
+                  <dt className="text-content-subtle">Official warning</dt><dd>{a.is_official_warning ? 'Yes' : 'No: satellite-derived signal'}</dd>
+                </dl>
+              )}
             </li>
           ))}
         </ul>

@@ -25,6 +25,7 @@ import {
   Sprout,
 } from 'lucide-react'
 
+import HealthChecks from '@/components/geovision/HealthChecks'
 import NationalSituation from '@/components/intelligence/NationalSituation'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
@@ -38,6 +39,7 @@ import { ErrorState, NoDataState, PanelLoading } from '@/components/ui/States'
 import { useAuth } from '@/context/AuthContext'
 import { useOverview } from '@/hooks/useGeovision'
 import { formatDateTime } from '@/lib/dateRange'
+import { isAdmin } from '@/lib/roles'
 
 const DESTINATIONS = [
   {
@@ -264,6 +266,14 @@ function DashboardContent() {
                     </dd>
                   </div>
                 </dl>
+                {/* The live checks behind the healthy count, with their reasons.
+                    Administrators only; the endpoint enforces the same rule. */}
+                {isAdmin(user?.role) && (
+                  <>
+                    <div className="gv-rule" aria-hidden="true" />
+                    <HealthChecks />
+                  </>
+                )}
               </div>
             )}
           </Panel>

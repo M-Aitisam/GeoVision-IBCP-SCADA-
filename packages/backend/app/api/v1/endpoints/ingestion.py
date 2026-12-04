@@ -5,6 +5,7 @@ Read endpoints are available to any signed-in user — seeing whether the data i
 fresh is part of reading the dashboard. Write endpoints (run, backfill) require
 the operator role: they consume Earth Engine quota and write to the observation
 store, which is not something an ordinary viewer should be able to set off.
+The live health checks (/health) are for administrators only.
 
 Nothing here executes ingestion in the request. See services/ingestion_control
 for why dispatching to the existing scheduled workflow is the right shape.
@@ -17,7 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, require_operator
+from app.core.deps import get_current_user, require_admin, require_operator
 from app.databases.timestampdb.models import IngestionRun
 from app.databases.timestampdb.repository import TimestampRepository
 from app.db.database import get_db
@@ -25,6 +26,7 @@ from app.db.models import User
 from app.ingestion.config import ingestion_settings
 from app.services import geovision_service as gv
 from app.services import ingestion_control
+from app.services import system_health
 
 router = APIRouter()
 
@@ -138,6 +140,20 @@ async def get_status(
             "remote_dispatch_configured": ingestion_control.dispatch_configured(),
         },
     }
+
+
+@router.get("/health")
+async def get_health(
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    """Live database and dataset checks, with the time they ran.
+
+    Administrators only. Not cached: the point is to see the state now. The
+    dataset checks are the same ones behind the overview's "N of M healthy",
+    each with the reason it passed or failed.
+    """
+    return {"status": "success", **(await system_health.health_checks(db))}
 
 
 @router.get("/jobs")

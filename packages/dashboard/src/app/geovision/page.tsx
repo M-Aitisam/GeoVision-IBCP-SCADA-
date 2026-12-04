@@ -52,9 +52,10 @@ function GeoVisionContent() {
   const [view, setView] = useState<'monitoring' | 'situation' | 'map'>('monitoring')
   // A district and layer handed over by a link (?region=, ?layer=), so "View
   // flood" from the intelligence drawer lands on that district and layer.
-  const [mapFocus, setMapFocus] = useState<{ region: string | null; layer: string | null }>({
+  const [mapFocus, setMapFocus] = useState<{ region: string | null; layer: string | null; dim: '2d' | '3d' }>({
     region: null,
     layer: null,
+    dim: '2d',
   })
 
   // ?view=map|situation (and the older /geovision#map) open that view.
@@ -63,7 +64,11 @@ function GeoVisionContent() {
     const requested = params.get('view')
     if (requested === 'map' || requested === 'situation' || requested === 'monitoring') setView(requested)
     else if (window.location.hash === '#map') setView('map')
-    setMapFocus({ region: params.get('region'), layer: params.get('layer') })
+    setMapFocus({
+      region: params.get('region'),
+      layer: params.get('layer'),
+      dim: params.get('dim') === '3d' ? '3d' : '2d',
+    })
   }, [])
 
   async function handleRefresh() {
@@ -143,9 +148,10 @@ function GeoVisionContent() {
 
         {view === 'map' && (
           <TehsilMap
-            key={`${mapFocus.region ?? ''}:${mapFocus.layer ?? ''}`}
+            key={`${mapFocus.region ?? ''}:${mapFocus.layer ?? ''}:${mapFocus.dim}`}
             initialRegionId={mapFocus.region}
             initialLayer={mapFocus.layer}
+            initialDimension={mapFocus.dim}
           />
         )}
 
