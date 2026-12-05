@@ -1,0 +1,90 @@
+// packages/dashboard/src/components/officer/ReportTimeline.tsx
+//
+// A report's journey as three steps: submitted, under review, decided. Built
+// only from fields the API returns (reported_at, verification_status,
+// reviewed_at, reviewed_by); a step with no recorded time shows none rather
+// than a guessed one.
+import { Check, Clock, Search, Send, X } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { cn } from '@/lib/cn'
+
+type StepState = 'done' | 'current' | 'upcoming' | 'rejected'
+
+interface Step {
+  label: string
+  detail: string | null
+  state: StepState
+  icon: ReactNode
+}
+
+export interface TimelineReport {
+  verification_status: string
+  reported_at: string | null
+  reviewed_at?: string | null
+  reviewed_by?: string | null
+}
+
+export function reportSteps(r: TimelineReport, fmt: (d: string) => string): Step[] {
+  const s = r.verification_status
+  const decided = s === 'CONFIRMED' || s === 'REJECTED'
+  const investigating = s === 'NEEDS_INVESTIGATION'
+  const by = r.reviewed_by ? ` by ${r.reviewed_by}` : ''
+  return [
+    {
+      label: 'Submitted',
+      detail: r.reported_at ? fmt(r.reported_at) : null,
+      state: 'done',
+      icon: <Send className="h-3.5 w-3.5" />,
+    },
+    {
+      label: investigating ? 'Under investigation' : 'Under review',
+      detail: investigating && r.reviewed_at ? `${fmt(r.reviewed_at)}${by}` : decided ? 'Reviewed' : 'Waiting for an operator or administrator',
+      state: decided ? 'done' : 'current',
+      icon: investigating ? <Search className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />,
+    },
+    {
+      label: s === 'REJECTED' ? 'Rejected' : 'Confirmed',
+      detail: decided && r.reviewed_at ? `${fmt(r.reviewed_at)}${by}` : null,
+      state: s === 'CONFIRMED' ? 'done' : s === 'REJECTED' ? 'rejected' : 'upcoming',
+      icon: s === 'REJECTED' ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />,
+    },
+  ]
+}
+
+const DOT: Record<StepState, string> = {
+  done: 'bg-sev-ok text-white border-sev-ok',
+  current: 'bg-sev-watch-soft text-sev-watch border-sev-watch animate-pulse',
+  upcoming: 'bg-surface text-content-subtle border-line',
+  rejected: 'bg-sev-critical text-white border-sev-critical',
+}
+
+export default function ReportTimeline({ report, fmt }: { report: TimelineReport; fmt: (d: string) => string }) {
+  const steps = reportSteps(report, fmt)
+  return (
+    <ol aria-label="Report progress" className="flex items-start">
+      {steps.map((step, i) => (
+        <li key={step.label} className="relative flex flex-1 flex-col items-center text-center">
+          {i > 0 && (
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute right-1/2 top-3.5 h-0.5 w-full -translate-y-1/2',
+                step.state === 'upcoming' ? 'bg-line' : step.state === 'rejected' ? 'bg-sev-critical' : 'bg-sev-ok'
+              )}
+            />
+          )}
+          <span
+            className={cn('relative z-10 flex h-7 w-7 items-center justify-center rounded-full border-2 transition-colors duration-gv', DOT[step.state])}
+          >
+            {step.icon}
+          </span>
+          <span className={cn('mt-1.5 text-caption font-medium', step.state === 'upcoming' && 'text-content-subtle')}>
+            {step.label}
+            <span className="sr-only"> ({step.state === 'rejected' ? 'done' : step.state})</span>
+          </span>
+          {step.detail && <span className="px-1 text-micro text-content-subtle">{step.detail}</span>}
+        </li>
+      ))}
+    </ol>
+  )
+}

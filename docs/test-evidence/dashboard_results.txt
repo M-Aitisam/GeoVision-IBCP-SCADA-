@@ -1,0 +1,991 @@
+npm notice run ibcp-scada-dashboard@1.0.0 npx
+npm notice run vitest run
+
+ RUN  v3.2.7 C:/Users/aitis/OneDrive/Desktop/IBCP-SCADA/packages/dashboard
+
+stderr | src/app/admin/settings/settings.test.tsx > the settings matrix > renders a row per page and a column per configurable role
+Warning: Each child in a list should have a unique "key" prop.
+
+Check the render method of `RolePagesEditor`. See https://reactjs.org/link/warning-keys for more information.
+    at RolePagesEditor (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\src\app\admin\settings\page.tsx:68:95)
+    at div
+    at PageBody (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\src\components\shell\PageBody.tsx:7:3)
+    at div
+    at default (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\src\app\admin\settings\settings.test.tsx:15:15)
+    at ProtectedRoute (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\src\components\shared\ProtectedRoute.tsx:22:3)
+    at SettingsPage
+    at QueryClientProvider (file:///C:/Users/aitis/OneDrive/Desktop/IBCP-SCADA/packages/dashboard/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js:42:32)
+
+ ✓ src/app/geovision/components/TehsilMap.test.tsx (7 tests) 1149ms
+   ✓ TehsilMap legend and 3D view > shows the legend of the active layer in the top-right stack and swaps it on layer change  614ms
+ ✓ src/app/login/auth.test.tsx (6 tests) 2384ms
+   ✓ login page > points at the administrator instead of offering self-signup  334ms
+   ✓ login page > sends the CAPTCHA token with the credentials  779ms
+   ✓ login page > demands a fresh CAPTCHA after a failed attempt  720ms
+ ✓ src/app/admin/settings/settings.test.tsx (10 tests) 2460ms
+   ✓ the settings matrix > renders a row per page and a column per configurable role  830ms
+stderr | src/app/admin/admin.test.tsx > ML model overview page > shows the serving model and its measured test F1 on the shared split
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > ML model overview page > shows the 75/10/15 split as recorded
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > ML model overview page > reports the target as not met and R² as not applicable
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > ML model overview page > names the best model on the shared test rows
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > ML model overview page > shows the not-trained state without a file path
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/auth/Captcha.test.tsx (7 tests) 4220ms
+   ✓ Captcha > shows the server image and reports a value only once the full code is typed  609ms
+   ✓ Captcha > fetches a new code on refresh and clears the old answer  384ms
+   ✓ Captcha > explains a load failure and never reports a value  1544ms
+   ✓ Captcha > recovers on its own from one dropped request  1529ms
+ ✓ src/app/officer/officer.test.tsx (9 tests) 3590ms
+   ✓ overview > shows stored levels with their dates, missing hazards as not assessed, and old data as outdated  656ms
+   ✓ incident reporting > submits the incident for the assigned district, then uploads its photo  1303ms
+   ✓ incident reporting > keeps the report and says so when a photo cannot be stored  745ms
+stderr | src/app/admin/admin.test.tsx > AuditLogsPage > renders the recorded entries with actor, action and resource
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > AuditLogsPage > renders an open detail dict generically rather than assuming its shape
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > AuditLogsPage > passes the chosen filters to the server rather than filtering a page
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > AuditLogsPage > states the empty case instead of showing a blank table
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > AuditLogsPage > surfaces a failure with a retry rather than an empty log
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > AuditLogsPage > blocks a non-admin, because the log names who did what
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > creates an account through the API rather than in the browser
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > creates an account through the API rather than in the browser
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/app/geovision/components/TehsilDetailsPanel.test.tsx (6 tests) 681ms
+ ✓ src/app/change-password/changePassword.test.tsx (15 tests) 7397ms
+   ✓ the change-password page > renders the form for a gated account  378ms
+   ✓ the change-password page > sends the change and lands a gated account on the dashboard  1405ms
+   ✓ the change-password page > shows an incorrect current password inline on that field, not as a toast  1185ms
+   ✓ the change-password page > rejects a too short new password before any round trip  693ms
+   ✓ the change-password page > rejects a no digits or case mix new password before any round trip  1212ms
+   ✓ the change-password page > will not submit when the confirmation does not match  1232ms
+   ✓ the change-password page > lets a non-gated account change its password voluntarily and stay put  1144ms
+ ✓ src/app/geovision/alerts/components/alerts.test.tsx (9 tests) 1171ms
+   ✓ AlertCard acknowledgement > shows Acknowledged only after the server confirms  424ms
+ ✓ src/components/landing/instruments.test.tsx (14 tests) 669ms
+ ✓ src/app/landing.test.tsx (5 tests) 2380ms
+   ✓ landing page > shows the headline, the supporting text and the globe  928ms
+   ✓ landing page > has the required navigation and sends Get Started to login when signed out  355ms
+   ✓ landing page > lists all seven capabilities and marks the unvalidated ones honestly  517ms
+   ✓ landing page > shows the five-step workflow and the 119 districts from real data  365ms
+stderr | src/app/admin/admin.test.tsx > users page > creates an account through the API rather than in the browser
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/app/flood/flood.test.tsx (4 tests) 522ms
+stderr | src/app/admin/admin.test.tsx > users page > authorizes a Google address without asking for a password
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > authorizes a Google address without asking for a password
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > authorizes a Google address without asking for a password
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/geovision/KpiGrid.test.tsx (6 tests) 466ms
+stderr | src/app/admin/admin.test.tsx > users page > field officer with a district > shows Assign District only for the field officer role
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/geovision/CommandHeader.test.tsx (2 tests) 425ms
+   ✓ CommandHeader stale-window notice > explains an empty 7-day window and switches to a window with data on request  399ms
+ ✓ src/components/ui/ui.test.tsx (15 tests) 426ms
+ ✓ src/components/officer/insights.test.tsx (9 tests) 355ms
+ ✓ src/context/AuthContext.test.tsx (10 tests) 349ms
+ ✓ src/components/geovision/primitives.test.tsx (16 tests) 340ms
+stderr | src/app/admin/admin.test.tsx > users page > field officer with a district > refuses to create a field officer without a district
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/landing/HeroVideo.test.tsx (12 tests) 268ms
+stderr | src/app/admin/admin.test.tsx > users page > field officer with a district > finds a district by name and sends its id with the account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/landing/globe.test.tsx (5 tests) 178ms
+ ✓ src/components/shared/protectedRoute.test.tsx (20 tests) 255ms
+ ✓ src/components/geovision/HealthChecks.test.tsx (2 tests) 293ms
+ ✓ src/lib/buildingDamage.test.tsx (3 tests) 275ms
+ ✓ src/components/motion/motion.test.tsx (5 tests) 191ms
+stderr | src/app/admin/admin.test.tsx > users page > field officer with a district > browses the whole list, once per district, and picks with the keyboard
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/geovision/geojsonGuard.test.ts (6 tests) 98ms
+ ✓ src/utils/axios.test.ts (9 tests) 59ms
+ ✓ src/lib/operations.test.ts (62 tests) 145ms
+stderr | src/app/admin/admin.test.tsx > users page > field officer with a district > drops the district when the role changes away from field officer
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/lib/mapLegends.test.ts (13 tests) 31ms
+ ✓ src/components/shell/navigation.test.ts (34 tests) 45ms
+ ✓ src/lib/forecast.test.ts (10 tests) 68ms
+stderr | src/app/admin/admin.test.tsx > users page > field officer with a district > says so when the district list cannot be loaded
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/lib/intelligence.test.ts (16 tests) 27ms
+ ✓ src/lib/modules356.test.ts (18 tests) 26ms
+ ✓ src/lib/districtGeometry.test.ts (11 tests) 25ms
+stderr | src/app/admin/admin.test.tsx > users page > does not call the API when the form is invalid
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > does not call the API when the form is invalid
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/store/geovisionFilters.test.ts (10 tests) 21ms
+ ✓ src/lib/officer.test.ts (13 tests) 23ms
+ ✓ src/lib/pagePermissions.test.ts (29 tests) 42ms
+stderr | src/app/admin/admin.test.tsx > users page > disables an account through the API, after a confirmation
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > disables an account through the API, after a confirmation
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > will not offer to disable the signed-in administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > will not offer to disable the signed-in administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > says "Never" for an account that has not signed in, rather than a dash
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > users page > says "Never" for an account that has not signed in, rather than a dash
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > renders the users page for a super_admin
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > renders the users page for a super_admin
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/components/geovision/mapScales.test.ts (12 tests) 15ms
+ ✓ src/components/shell/breadcrumb.test.ts (10 tests) 17ms
+ ✓ src/lib/csv.test.ts (13 tests) 15ms
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > shows a super_admin the whole admin sub-navigation
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > shows a super_admin the whole admin sub-navigation
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > lets a super_admin edit an administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > lets a super_admin edit an administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > stops a plain admin from changing another administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > stops a plain admin from changing another administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/lib/roles.test.ts (12 tests) 16ms
+ ✓ src/lib/mlMetrics.test.ts (4 tests) 13ms
+ ✓ src/components/geovision/conditionColours.test.ts (5 tests) 12ms
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > never offers a plain admin the admin role in the dropdown
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > never offers a plain admin the admin role in the dropdown
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > can still filter by a role nobody at this tier may grant
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > the admin panel under the role ladder > can still filter by a role nobody at this tier may grant
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > sends only the fields that changed
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > sends only the fields that changed
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/lib/mlModels.test.ts (2 tests) 8ms
+ ✓ src/lib/staleWindow.test.ts (4 tests) 9ms
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > refuses an implausible email before the round trip
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > refuses an implausible email before the round trip
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/app/geovision/reports/components/ReportDocument.test.tsx (1 test) 346ms
+   ✓ ReportPdf > renders a valid PDF with map, chart and table  343ms
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > locks the role field when a plain admin opens an administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > locks the role field when a plain admin opens an administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > will not delete until the username is typed
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > will not delete until the username is typed
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > stays disabled when the wrong username is typed
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > stays disabled when the wrong username is typed
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > never offers to delete your own account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > never offers to delete your own account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > does not offer a plain admin the delete button on an administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > does not offer a plain admin the delete button on an administrator
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > shows the one-time password once and does not close on its own
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > shows the one-time password once and does not close on its own
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > does not offer a password reset for a Google account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > does not offer a password reset for a Google account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > asks the server for deleted accounts only when that view is chosen
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > asks the server for deleted accounts only when that view is chosen
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > offers Restore instead of the usual actions on a deleted account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > offers Restore instead of the usual actions on a deleted account
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > restores through the API after confirmation
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+stderr | src/app/admin/admin.test.tsx > user CRUD on the admin users page > restores through the API after confirmation
+Error: Error: connect ECONNREFUSED 127.0.0.1:8000
+    at Object.dispatchError (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\xhr-utils.js:63:19)
+    at Request.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\xhr\XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:521:24)
+    at ClientRequest.<anonymous> (C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\dashboard\node_modules\jsdom\lib\jsdom\living\helpers\http-request.js:127:14)
+    at ClientRequest.emit (node:events:509:28)
+    at emitErrorEvent (node:_http_client:109:11)
+    at Socket.socketErrorListener (node:_http_client:593:5)
+    at Socket.emit (node:events:509:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+
+ ✓ src/app/admin/admin.test.tsx (82 tests) 27348ms
+   ✓ ML model overview page > shows the serving model and its measured test F1 on the shared split  760ms
+   ✓ ML model overview page > shows the 75/10/15 split as recorded  313ms
+   ✓ AuditLogsPage > renders the recorded entries with actor, action and resource  437ms
+   ✓ AuditLogsPage > passes the chosen filters to the server rather than filtering a page  417ms
+   ✓ AuditLogsPage > surfaces a failure with a retry rather than an empty log  328ms
+   ✓ users page > creates an account through the API rather than in the browser  2821ms
+   ✓ users page > authorizes a Google address without asking for a password  1682ms
+   ✓ users page > field officer with a district > shows Assign District only for the field officer role  1687ms
+   ✓ users page > field officer with a district > refuses to create a field officer without a district  1380ms
+   ✓ users page > field officer with a district > finds a district by name and sends its id with the account  1772ms
+   ✓ users page > field officer with a district > browses the whole list, once per district, and picks with the keyboard  1784ms
+   ✓ users page > field officer with a district > drops the district when the role changes away from field officer  2025ms
+   ✓ users page > field officer with a district > says so when the district list cannot be loaded  1525ms
+   ✓ users page > does not call the API when the form is invalid  976ms
+   ✓ users page > disables an account through the API, after a confirmation  640ms
+   ✓ the admin panel under the role ladder > shows a super_admin the whole admin sub-navigation  408ms
+   ✓ the admin panel under the role ladder > lets a super_admin edit an administrator  485ms
+   ✓ the admin panel under the role ladder > stops a plain admin from changing another administrator  556ms
+   ✓ the admin panel under the role ladder > never offers a plain admin the admin role in the dropdown  527ms
+   ✓ user CRUD on the admin users page > sends only the fields that changed  786ms
+   ✓ user CRUD on the admin users page > refuses an implausible email before the round trip  766ms
+   ✓ user CRUD on the admin users page > will not delete until the username is typed  439ms
+   ✓ user CRUD on the admin users page > stays disabled when the wrong username is typed  355ms
+   ✓ user CRUD on the admin users page > shows the one-time password once and does not close on its own  360ms
+   ✓ user CRUD on the admin users page > restores through the API after confirmation  469ms
+
+ Test Files  45 passed (45)
+      Tests  573 passed (573)
+   Start at  17:26:42
+   Duration  38.30s (transform 5.59s, setup 13.05s, collect 29.42s, tests 58.85s, environment 106.42s, prepare 11.57s)
+

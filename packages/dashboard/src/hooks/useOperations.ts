@@ -398,3 +398,18 @@ export function useInvalidateOperational() {
   const client = useQueryClient()
   return () => client.invalidateQueries({ queryKey: [ROOT] })
 }
+
+/**
+ * The newest audit entries for the dashboard's activity feed, polled every 30
+ * seconds so new reports and reviews appear without a reload. Administrators
+ * only: /intelligence/audit-logs is require_admin, so callers pass `enabled`.
+ */
+export function useActivityFeed(enabled: boolean, limit = 15) {
+  return useQuery({
+    queryKey: [ROOT, 'admin', 'activity', limit],
+    queryFn: () => adminApi.auditLogs({ limit, offset: 0 }),
+    enabled,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  })
+}

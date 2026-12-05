@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 
 import HealthChecks from '@/components/geovision/HealthChecks'
+import ActivityFeed from '@/components/intelligence/ActivityFeed'
 import NationalSituation from '@/components/intelligence/NationalSituation'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
@@ -278,6 +279,10 @@ function DashboardContent() {
             )}
           </Panel>
         </div>
+
+        {/* Administrators only: the audit log names who did what, and the
+            endpoint behind it is require_admin. */}
+        {isAdmin(user?.role) && <ActivityFeed />}
 
         <section>
           <div className="mb-3 flex items-baseline justify-between gap-3">
