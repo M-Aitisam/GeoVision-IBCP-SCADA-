@@ -100,7 +100,8 @@ describe('roles', () => {
 
   it('lets super_admin through anything admin may reach, and nothing else changes', () => {
     expect(roleSatisfies('super_admin', ['admin'])).toBe(true)
-    expect(roleSatisfies('super_admin', ['operator'])).toBe(false)
+    // The role ladder, as the backend's require_operator admits super_admin.
+    expect(roleSatisfies('super_admin', ['operator'])).toBe(true)
     expect(roleSatisfies('admin', ['admin', 'operator'])).toBe(true)
     expect(roleSatisfies('field_officer', ['admin', 'operator'])).toBe(false)
     expect(roleSatisfies(null, ['admin'])).toBe(false)

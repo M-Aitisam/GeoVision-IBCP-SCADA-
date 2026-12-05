@@ -91,6 +91,8 @@ PAGE_KEYS: tuple[PageKey, ...] = (
     PageKey(key="admin.users", label="Users", group="Administration", kind="route", default_min_role="admin"),
     PageKey(key="admin.alerts", label="Alert config", group="Administration", kind="route", default_min_role="operator"),
     PageKey(key="admin.audit_logs", label="Audit logs", group="Administration", kind="route", default_min_role="admin"),
+    # Operator, as POST /field/{id}/review is require_operator.
+    PageKey(key="admin.field_reports", label="Field reports", group="Administration", kind="route", default_min_role="operator"),
     # --- ML Intelligence -------------------------------------------------
     PageKey(
         key="admin.model_performance",
