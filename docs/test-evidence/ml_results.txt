@@ -1,0 +1,526 @@
+...F.........FF...........F............................................. [ 68%]
+.................................                                        [100%]
+================================== FAILURES ===================================
+_____________________ test_regularised_recurrent_builder ______________________
+
+    def test_regularised_recurrent_builder():
+>       pytest.importorskip("keras")
+
+tests\test_after_fix.py:64: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\aitis\AppData\Local\Programs\Python\Python313\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen importlib._bootstrap>:1395: in _gcd_import
+    ???
+<frozen importlib._bootstrap>:1360: in _find_and_load
+    ???
+<frozen importlib._bootstrap>:1331: in _find_and_load_unlocked
+    ???
+<frozen importlib._bootstrap>:935: in _load_unlocked
+    ???
+<frozen importlib._bootstrap_external>:1023: in exec_module
+    ???
+<frozen importlib._bootstrap>:488: in _call_with_frames_removed
+    ???
+.venv\Lib\site-packages\keras\__init__.py:7: in <module>
+    from keras import _tf_keras as _tf_keras
+.venv\Lib\site-packages\keras\_tf_keras\__init__.py:1: in <module>
+    from keras._tf_keras import keras
+.venv\Lib\site-packages\keras\_tf_keras\keras\__init__.py:7: in <module>
+    from keras import activations as activations
+.venv\Lib\site-packages\keras\activations\__init__.py:7: in <module>
+    from keras.src.activations import deserialize as deserialize
+.venv\Lib\site-packages\keras\src\__init__.py:1: in <module>
+    from keras.src import activations
+.venv\Lib\site-packages\keras\src\activations\__init__.py:3: in <module>
+    from keras.src.activations.activations import celu
+.venv\Lib\site-packages\keras\src\activations\activations.py:1: in <module>
+    from keras.src import backend
+.venv\Lib\site-packages\keras\src\backend\__init__.py:1: in <module>
+    from keras.src.backend.config import backend
+.venv\Lib\site-packages\keras\src\backend\config.py:463: in <module>
+    set_nnx_enabled(_NNX_ENABLED)
+.venv\Lib\site-packages\keras\src\backend\config.py:249: in set_nnx_enabled
+    from keras.src.backend.common import global_state
+.venv\Lib\site-packages\keras\src\backend\common\__init__.py:2: in <module>
+    from keras.src.backend.common.dtypes import result_type
+.venv\Lib\site-packages\keras\src\backend\common\dtypes.py:5: in <module>
+    from keras.src.backend.common.variables import standardize_dtype
+.venv\Lib\site-packages\keras\src\backend\common\variables.py:11: in <module>
+    from keras.src.utils.module_utils import tensorflow as tf
+.venv\Lib\site-packages\keras\src\utils\__init__.py:1: in <module>
+    from keras.src.utils.audio_dataset_utils import audio_dataset_from_directory
+.venv\Lib\site-packages\keras\src\utils\audio_dataset_utils.py:4: in <module>
+    from keras.src.utils import dataset_utils
+.venv\Lib\site-packages\keras\src\utils\dataset_utils.py:10: in <module>
+    from keras.src import tree
+.venv\Lib\site-packages\keras\src\tree\__init__.py:1: in <module>
+    from keras.src.tree.tree_api import assert_same_paths
+.venv\Lib\site-packages\keras\src\tree\tree_api.py:13: in <module>
+    from keras.src.tree import optree_impl as tree_impl
+.venv\Lib\site-packages\keras\src\tree\optree_impl.py:13: in <module>
+    from tensorflow.python.trackable.data_structures import ListWrapper
+.venv\Lib\site-packages\tensorflow\__init__.py:49: in <module>
+    from tensorflow._api.v2 import __internal__
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\__init__.py:11: in <module>
+    from tensorflow._api.v2.__internal__ import distribute
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\distribute\__init__.py:8: in <module>
+    from tensorflow._api.v2.__internal__.distribute import combinations
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\distribute\combinations\__init__.py:8: in <module>
+    from tensorflow.python.distribute.combinations import env # line: 456
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\tensorflow\python\distribute\combinations.py:35: in <module>
+    from tensorflow.python.distribute import multi_process_runner
+.venv\Lib\site-packages\tensorflow\python\distribute\multi_process_runner.py:35: in <module>
+    from tensorflow.python.distribute import multi_process_lib
+.venv\Lib\site-packages\tensorflow\python\distribute\multi_process_lib.py:25: in <module>
+    from tensorflow.python.eager import test
+.venv\Lib\site-packages\tensorflow\python\eager\test.py:18: in <module>
+    from tensorflow.python.platform import test as _test
+.venv\Lib\site-packages\tensorflow\python\platform\test.py:23: in <module>
+    from tensorflow.python.framework import test_util as _test_util
+.venv\Lib\site-packages\_pytest\assertion\rewrite.py:188: in exec_module
+    exec(co, module.__dict__)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    # Copyright 2015 The TensorFlow Authors. All Rights Reserved.
+    #
+    # Licensed under the Apache License, Version 2.0 (the "License");
+    # you may not use this file except in compliance with the License.
+    # You may obtain a copy of the License at
+    #
+    #     http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing, software
+    # distributed under the License is distributed on an "AS IS" BASIS,
+    # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    # See the License for the specific language governing permissions and
+    # limitations under the License.
+    # ==============================================================================
+    
+    # pylint: disable=invalid-name
+    """Test utils for tensorflow."""
+    
+    import collections
+    from collections import OrderedDict
+    from collections.abc import Iterable, Iterator, Callable, Collection, Sequence
+    import contextlib
+    import functools
+    import gc
+    import itertools
+    import math
+    import os
+    import random
+    import re
+    import tempfile
+    import threading
+    import time
+    from typing import Any, cast, Union, Optional, overload, TypeVar
+    import unittest
+    
+    from absl.testing import parameterized
+    import numpy as np
+    
+    from google.protobuf import descriptor_pool
+    from google.protobuf import message
+    from google.protobuf import text_format
+    from tensorflow.core.config import flags
+    from tensorflow.core.framework import graph_pb2
+    from tensorflow.core.framework import node_def_pb2
+    from tensorflow.core.framework import tensor_pb2
+    from tensorflow.core.protobuf import config_pb2
+    from tensorflow.core.protobuf import meta_graph_pb2
+    from tensorflow.core.protobuf import rewriter_config_pb2
+    from tensorflow.python import pywrap_sanitizers
+    from tensorflow.python import tf2
+    from tensorflow.python.client import device_lib
+    from tensorflow.python.client import pywrap_tf_session
+    from tensorflow.python.client import session as s
+    from tensorflow.python.compat import v2_compat
+    from tensorflow.python.compat.compat import forward_compatibility_horizon
+    from tensorflow.python.eager import backprop
+    from tensorflow.python.eager import context
+    from tensorflow.python.eager import def_function
+    from tensorflow.python.framework import _test_metrics_util
+    from tensorflow.python.framework import config
+    from tensorflow.python.framework import device as pydev
+    from tensorflow.python.framework import dtypes
+    from tensorflow.python.framework import errors
+    from tensorflow.python.framework import errors_impl
+    from tensorflow.python.framework import gpu_util
+    from tensorflow.python.framework import importer
+    from tensorflow.python.framework import indexed_slices
+    from tensorflow.python.framework import ops
+    from tensorflow.python.framework import random_seed
+    from tensorflow.python.framework import sparse_tensor
+    from tensorflow.python.framework import tensor as tensor_lib
+    from tensorflow.python.framework import tensor_shape
+    from tensorflow.python.framework import tensor_util
+    from tensorflow.python.framework import tfrt_utils
+    from tensorflow.python.framework import versions
+    from tensorflow.python.ops import array_ops
+    from tensorflow.python.ops import control_flow_util
+    from tensorflow.python.ops import control_flow_util_v2
+    from tensorflow.python.ops import gen_sync_ops
+    from tensorflow.python.ops import gradients_impl
+    from tensorflow.python.ops import math_ops
+    from tensorflow.python.ops import script_ops
+    from tensorflow.python.ops import summary_ops_v2
+    from tensorflow.python.ops import variables
+    
+    
+    from tensorflow.python.ops.ragged import ragged_ops  # pylint: disable=unused-import
+    from tensorflow.python.ops.ragged import ragged_tensor
+    from tensorflow.python.ops.ragged import ragged_tensor_value
+>   from tensorflow.python.platform import _pywrap_stacktrace_handler
+E   ImportError: DLL load failed while importing _pywrap_stacktrace_handler: An Application Control policy has blocked this file.
+
+.venv\Lib\site-packages\tensorflow\python\framework\test_util.py:90: ImportError
+---------------------------- Captured stderr call -----------------------------
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1796473681.900769   17012 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+_________ test_sequence_models_shapes[models.cnn1d_model-build_cnn1d] _________
+
+module = 'models.cnn1d_model', fn = 'build_cnn1d'
+
+    @pytest.mark.parametrize("module,fn", [("models.cnn1d_model", "build_cnn1d"), ("models.tcn_model", "build_tcn")])
+    def test_sequence_models_shapes(module, fn):
+>       pytest.importorskip("keras")
+
+tests\test_extended_models.py:45: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\aitis\AppData\Local\Programs\Python\Python313\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen importlib._bootstrap>:1395: in _gcd_import
+    ???
+<frozen importlib._bootstrap>:1360: in _find_and_load
+    ???
+<frozen importlib._bootstrap>:1331: in _find_and_load_unlocked
+    ???
+<frozen importlib._bootstrap>:935: in _load_unlocked
+    ???
+<frozen importlib._bootstrap_external>:1023: in exec_module
+    ???
+<frozen importlib._bootstrap>:488: in _call_with_frames_removed
+    ???
+.venv\Lib\site-packages\keras\__init__.py:7: in <module>
+    from keras import _tf_keras as _tf_keras
+.venv\Lib\site-packages\keras\_tf_keras\__init__.py:1: in <module>
+    from keras._tf_keras import keras
+.venv\Lib\site-packages\keras\_tf_keras\keras\__init__.py:7: in <module>
+    from keras import activations as activations
+.venv\Lib\site-packages\keras\activations\__init__.py:7: in <module>
+    from keras.src.activations import deserialize as deserialize
+.venv\Lib\site-packages\keras\src\__init__.py:1: in <module>
+    from keras.src import activations
+.venv\Lib\site-packages\keras\src\activations\__init__.py:3: in <module>
+    from keras.src.activations.activations import celu
+.venv\Lib\site-packages\keras\src\activations\activations.py:1: in <module>
+    from keras.src import backend
+.venv\Lib\site-packages\keras\src\backend\__init__.py:38: in <module>
+    from keras.src.backend.tensorflow import *  # noqa: F403
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\keras\src\backend\tensorflow\__init__.py:1: in <module>
+    from keras.src.backend.tensorflow import core
+.venv\Lib\site-packages\keras\src\backend\tensorflow\core.py:4: in <module>
+    import tensorflow as tf
+.venv\Lib\site-packages\tensorflow\__init__.py:49: in <module>
+    from tensorflow._api.v2 import __internal__
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\__init__.py:11: in <module>
+    from tensorflow._api.v2.__internal__ import distribute
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\distribute\__init__.py:8: in <module>
+    from tensorflow._api.v2.__internal__.distribute import combinations
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\distribute\combinations\__init__.py:8: in <module>
+    from tensorflow.python.distribute.combinations import env # line: 456
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\tensorflow\python\distribute\combinations.py:35: in <module>
+    from tensorflow.python.distribute import multi_process_runner
+.venv\Lib\site-packages\tensorflow\python\distribute\multi_process_runner.py:35: in <module>
+    from tensorflow.python.distribute import multi_process_lib
+.venv\Lib\site-packages\tensorflow\python\distribute\multi_process_lib.py:25: in <module>
+    from tensorflow.python.eager import test
+.venv\Lib\site-packages\tensorflow\python\eager\test.py:18: in <module>
+    from tensorflow.python.platform import test as _test
+.venv\Lib\site-packages\tensorflow\python\platform\test.py:23: in <module>
+    from tensorflow.python.framework import test_util as _test_util
+.venv\Lib\site-packages\_pytest\assertion\rewrite.py:188: in exec_module
+    exec(co, module.__dict__)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    # Copyright 2015 The TensorFlow Authors. All Rights Reserved.
+    #
+    # Licensed under the Apache License, Version 2.0 (the "License");
+    # you may not use this file except in compliance with the License.
+    # You may obtain a copy of the License at
+    #
+    #     http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing, software
+    # distributed under the License is distributed on an "AS IS" BASIS,
+    # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    # See the License for the specific language governing permissions and
+    # limitations under the License.
+    # ==============================================================================
+    
+    # pylint: disable=invalid-name
+    """Test utils for tensorflow."""
+    
+    import collections
+    from collections import OrderedDict
+    from collections.abc import Iterable, Iterator, Callable, Collection, Sequence
+    import contextlib
+    import functools
+    import gc
+    import itertools
+    import math
+    import os
+    import random
+    import re
+    import tempfile
+    import threading
+    import time
+    from typing import Any, cast, Union, Optional, overload, TypeVar
+    import unittest
+    
+    from absl.testing import parameterized
+    import numpy as np
+    
+    from google.protobuf import descriptor_pool
+    from google.protobuf import message
+    from google.protobuf import text_format
+    from tensorflow.core.config import flags
+    from tensorflow.core.framework import graph_pb2
+    from tensorflow.core.framework import node_def_pb2
+    from tensorflow.core.framework import tensor_pb2
+    from tensorflow.core.protobuf import config_pb2
+    from tensorflow.core.protobuf import meta_graph_pb2
+    from tensorflow.core.protobuf import rewriter_config_pb2
+    from tensorflow.python import pywrap_sanitizers
+    from tensorflow.python import tf2
+    from tensorflow.python.client import device_lib
+    from tensorflow.python.client import pywrap_tf_session
+    from tensorflow.python.client import session as s
+    from tensorflow.python.compat import v2_compat
+    from tensorflow.python.compat.compat import forward_compatibility_horizon
+    from tensorflow.python.eager import backprop
+    from tensorflow.python.eager import context
+    from tensorflow.python.eager import def_function
+    from tensorflow.python.framework import _test_metrics_util
+    from tensorflow.python.framework import config
+    from tensorflow.python.framework import device as pydev
+    from tensorflow.python.framework import dtypes
+    from tensorflow.python.framework import errors
+    from tensorflow.python.framework import errors_impl
+    from tensorflow.python.framework import gpu_util
+    from tensorflow.python.framework import importer
+    from tensorflow.python.framework import indexed_slices
+    from tensorflow.python.framework import ops
+    from tensorflow.python.framework import random_seed
+    from tensorflow.python.framework import sparse_tensor
+    from tensorflow.python.framework import tensor as tensor_lib
+    from tensorflow.python.framework import tensor_shape
+    from tensorflow.python.framework import tensor_util
+    from tensorflow.python.framework import tfrt_utils
+    from tensorflow.python.framework import versions
+    from tensorflow.python.ops import array_ops
+    from tensorflow.python.ops import control_flow_util
+    from tensorflow.python.ops import control_flow_util_v2
+    from tensorflow.python.ops import gen_sync_ops
+    from tensorflow.python.ops import gradients_impl
+    from tensorflow.python.ops import math_ops
+    from tensorflow.python.ops import script_ops
+    from tensorflow.python.ops import summary_ops_v2
+    from tensorflow.python.ops import variables
+    
+    
+    from tensorflow.python.ops.ragged import ragged_ops  # pylint: disable=unused-import
+    from tensorflow.python.ops.ragged import ragged_tensor
+    from tensorflow.python.ops.ragged import ragged_tensor_value
+    from tensorflow.python.platform import _pywrap_stacktrace_handler
+    from tensorflow.python.platform import googletest
+    from tensorflow.python.platform import tf_logging as logging
+    from tensorflow.python.training import server_lib
+>   from tensorflow.python.util import _pywrap_util_port
+E   ImportError: DLL load failed while importing _pywrap_util_port: An Application Control policy has blocked this file.
+
+.venv\Lib\site-packages\tensorflow\python\framework\test_util.py:94: ImportError
+___________ test_sequence_models_shapes[models.tcn_model-build_tcn] ___________
+
+module = 'models.tcn_model', fn = 'build_tcn'
+
+    @pytest.mark.parametrize("module,fn", [("models.cnn1d_model", "build_cnn1d"), ("models.tcn_model", "build_tcn")])
+    def test_sequence_models_shapes(module, fn):
+>       pytest.importorskip("keras")
+
+tests\test_extended_models.py:45: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\aitis\AppData\Local\Programs\Python\Python313\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen importlib._bootstrap>:1395: in _gcd_import
+    ???
+<frozen importlib._bootstrap>:1360: in _find_and_load
+    ???
+<frozen importlib._bootstrap>:1331: in _find_and_load_unlocked
+    ???
+<frozen importlib._bootstrap>:935: in _load_unlocked
+    ???
+<frozen importlib._bootstrap_external>:1023: in exec_module
+    ???
+<frozen importlib._bootstrap>:488: in _call_with_frames_removed
+    ???
+.venv\Lib\site-packages\keras\__init__.py:7: in <module>
+    from keras import _tf_keras as _tf_keras
+.venv\Lib\site-packages\keras\_tf_keras\__init__.py:1: in <module>
+    from keras._tf_keras import keras
+.venv\Lib\site-packages\keras\_tf_keras\keras\__init__.py:7: in <module>
+    from keras import activations as activations
+.venv\Lib\site-packages\keras\activations\__init__.py:7: in <module>
+    from keras.src.activations import deserialize as deserialize
+.venv\Lib\site-packages\keras\src\__init__.py:1: in <module>
+    from keras.src import activations
+.venv\Lib\site-packages\keras\src\activations\__init__.py:3: in <module>
+    from keras.src.activations.activations import celu
+.venv\Lib\site-packages\keras\src\activations\activations.py:1: in <module>
+    from keras.src import backend
+.venv\Lib\site-packages\keras\src\backend\__init__.py:38: in <module>
+    from keras.src.backend.tensorflow import *  # noqa: F403
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\keras\src\backend\tensorflow\__init__.py:1: in <module>
+    from keras.src.backend.tensorflow import core
+.venv\Lib\site-packages\keras\src\backend\tensorflow\core.py:4: in <module>
+    import tensorflow as tf
+.venv\Lib\site-packages\tensorflow\__init__.py:49: in <module>
+    from tensorflow._api.v2 import __internal__
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\__init__.py:11: in <module>
+    from tensorflow._api.v2.__internal__ import distribute
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\distribute\__init__.py:8: in <module>
+    from tensorflow._api.v2.__internal__.distribute import combinations
+.venv\Lib\site-packages\tensorflow\_api\v2\__internal__\distribute\combinations\__init__.py:8: in <module>
+    from tensorflow.python.distribute.combinations import env # line: 456
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\tensorflow\python\distribute\combinations.py:36: in <module>
+    from tensorflow.python.distribute import multi_worker_test_base
+.venv\Lib\site-packages\tensorflow\python\distribute\multi_worker_test_base.py:33: in <module>
+    from tensorflow.python.distribute import distribute_coordinator as dc
+.venv\Lib\site-packages\tensorflow\python\distribute\distribute_coordinator.py:29: in <module>
+    from tensorflow.python.training import monitored_session
+.venv\Lib\site-packages\tensorflow\python\training\monitored_session.py:33: in <module>
+    from tensorflow.python.summary import summary
+.venv\Lib\site-packages\tensorflow\python\summary\summary.py:52: in <module>
+    from tensorflow.python.summary.writer.writer import FileWriter
+.venv\Lib\site-packages\tensorflow\python\summary\writer\writer.py:31: in <module>
+    from tensorflow.python.summary.writer.event_file_writer import EventFileWriter
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    # Copyright 2015 The TensorFlow Authors. All Rights Reserved.
+    #
+    # Licensed under the Apache License, Version 2.0 (the "License");
+    # you may not use this file except in compliance with the License.
+    # You may obtain a copy of the License at
+    #
+    #     http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing, software
+    # distributed under the License is distributed on an "AS IS" BASIS,
+    # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    # See the License for the specific language governing permissions and
+    # limitations under the License.
+    # ==============================================================================
+    """Writes events to disk in a logdir."""
+    
+    import collections
+    import os.path
+    import sys
+    import threading
+    import time
+    
+>   from tensorflow.python.client import _pywrap_events_writer
+E   ImportError: DLL load failed while importing _pywrap_events_writer: An Application Control policy has blocked this file.
+
+.venv\Lib\site-packages\tensorflow\python\summary\writer\event_file_writer.py:23: ImportError
+_______________ test_years_are_split_deduplicated_and_described _______________
+
+    def test_years_are_split_deduplicated_and_described():
+>       records = archive.year_records(SAMPLE, [2016, 2017, 2018], source="test")
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_history_archive.py:29: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+history\archive.py:99: in year_records
+    payload = to_parquet(part)
+              ^^^^^^^^^^^^^^^^
+history\archive.py:61: in to_parquet
+    frame.to_parquet(buf, engine="pyarrow", compression="zstd", index=False)
+.venv\Lib\site-packages\pandas\util\_decorators.py:333: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\pandas\core\frame.py:3113: in to_parquet
+    return to_parquet(
+.venv\Lib\site-packages\pandas\io\parquet.py:476: in to_parquet
+    impl = get_engine(engine)
+           ^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\pandas\io\parquet.py:78: in get_engine
+    return PyArrowImpl()
+           ^^^^^^^^^^^^^
+.venv\Lib\site-packages\pandas\io\parquet.py:166: in __init__
+    import pyarrow.parquet
+.venv\Lib\site-packages\pyarrow\parquet\__init__.py:20: in <module>
+    from .core import *
+.venv\Lib\site-packages\pyarrow\parquet\core.py:47: in <module>
+    from pyarrow.fs import (LocalFileSystem, FileType, _resolve_filesystem_and_path,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    # Licensed to the Apache Software Foundation (ASF) under one
+    # or more contributor license agreements.  See the NOTICE file
+    # distributed with this work for additional information
+    # regarding copyright ownership.  The ASF licenses this file
+    # to you under the Apache License, Version 2.0 (the
+    # "License"); you may not use this file except in compliance
+    # with the License.  You may obtain a copy of the License at
+    #
+    #   http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing,
+    # software distributed under the License is distributed on an
+    # "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+    # KIND, either express or implied.  See the License for the
+    # specific language governing permissions and limitations
+    # under the License.
+    
+    """
+    FileSystem abstraction to interact with various local and remote filesystems.
+    """
+    
+    from pyarrow.util import _is_path_like, _stringify_path
+    
+>   from pyarrow._fs import (  # noqa
+        FileSelector,
+        FileType,
+        FileInfo,
+        FileSystem,
+        LocalFileSystem,
+        SubTreeFileSystem,
+        _MockFileSystem,
+        FileSystemHandler,
+        PyFileSystem,
+        _copy_files,
+        _copy_files_selector,
+    )
+E   ImportError: DLL load failed while importing _fs: An Application Control policy has blocked this file.
+
+.venv\Lib\site-packages\pyarrow\fs.py:24: ImportError
+============================== warnings summary ===============================
+tests/test_extended_models.py::test_tabnet_imputer_uses_training_medians
+  C:\Users\aitis\OneDrive\Desktop\IBCP-SCADA\packages\ml-pipeline\models\tabnet_model.py:29: RuntimeWarning: All-NaN slice encountered
+    med = np.nanmedian(X_train, axis=0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_after_fix.py::test_regularised_recurrent_builder - ImportEr...
+FAILED tests/test_extended_models.py::test_sequence_models_shapes[models.cnn1d_model-build_cnn1d]
+FAILED tests/test_extended_models.py::test_sequence_models_shapes[models.tcn_model-build_tcn]
+FAILED tests/test_history_archive.py::test_years_are_split_deduplicated_and_described
+4 failed, 101 passed, 1 warning in 121.56s (0:02:01)

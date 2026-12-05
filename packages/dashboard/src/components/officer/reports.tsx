@@ -35,6 +35,7 @@ import officerApi, {
 } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
 import { ReportStatus } from './parts'
+import ReportTimeline from './ReportTimeline'
 
 type Kind = 'field_report' | 'incident'
 
@@ -412,6 +413,9 @@ export function ReportDetail({
               <ReportStatus status={r.verification_status} />
               <Badge>{CATEGORY_LABEL[r.category ?? ''] ?? r.hazard_type ?? 'Report'}</Badge>
               {r.severity && <Badge tone={levelTone(r.severity)}>{r.severity}</Badge>}
+            </div>
+            <div className="rounded border border-line-subtle bg-surface-sunken/40 px-2 py-3">
+              <ReportTimeline report={r} fmt={(d) => formatDate(d, true)} />
             </div>
             <dl className="grid gap-x-6 gap-y-2 text-caption sm:grid-cols-2">
               <div><dt className="text-content-subtle">Submitted</dt><dd>{formatDate(r.reported_at, true)}</dd></div>

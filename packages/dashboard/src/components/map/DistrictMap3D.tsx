@@ -63,6 +63,8 @@ const HIGHLIGHT = '#0ea5e9'
 const LABEL_MIN_ZOOM = 6.2
 const DEFAULT_PITCH = 50
 const DEFAULT_BEARING = -10
+/** The least tilt a selected district is shown at. */
+const SELECTED_PITCH = 58
 
 export interface DistrictMap3DProps {
   geojson: FeatureCollection
@@ -136,6 +138,7 @@ export default function DistrictMap3D({
   const overlayRef = useRef(overlay)
   overlayRef.current = overlay
   const selectedRef = useRef(selectedId)
+  const hadSelection = useRef(false)
   selectedRef.current = selectedId
 
   const districts = useMemo(() => districtsFrom(geojson), [geojson])
@@ -509,16 +512,36 @@ export default function DistrictMap3D({
       el.style.display = on || id === selectedId ? 'block' : 'none'
     })
     const bbox = selectedId ? bboxById.get(selectedId) : undefined
+    const reduced = prefersReducedMotion()
     if (bbox) {
+      // A flight, not a jump: out, across and down onto the district, tilting
+      // to at least SELECTED_PITCH so its column and terrain read in depth.
       map.fitBounds(
         [
           [bbox[0], bbox[1]],
           [bbox[2], bbox[3]],
         ],
-        { padding: 80, maxZoom: 8.5, pitch: map.getPitch(), bearing: map.getBearing(), duration: prefersReducedMotion() ? 0 : 1400 }
+        {
+          padding: 80,
+          maxZoom: 8.5,
+          pitch: Math.max(map.getPitch(), SELECTED_PITCH),
+          bearing: map.getBearing(),
+          duration: reduced ? 0 : 1800,
+          curve: 1.6,
+          essential: true,
+        }
       )
+    } else if (hadSelection.current && countryBounds) {
+      // Clearing the selection flies back to the national view.
+      map.fitBounds(countryBounds, {
+        padding: 24,
+        pitch: DEFAULT_PITCH,
+        bearing: DEFAULT_BEARING,
+        duration: reduced ? 0 : 1400,
+      })
     }
-  }, [ready, selectedId, bboxById])
+    hadSelection.current = Boolean(bbox)
+  }, [ready, selectedId, bboxById, countryBounds])
 
   // ---- camera buttons ----------------------------------------------------------------------
   const ease = (opts: maplibregl.EaseToOptions) =>

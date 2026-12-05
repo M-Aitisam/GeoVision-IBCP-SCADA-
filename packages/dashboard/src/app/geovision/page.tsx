@@ -69,7 +69,9 @@ function GeoVisionContent() {
   const [mapFocus, setMapFocus] = useState<{ region: string | null; layer: string | null; dim: '2d' | '3d' }>({
     region: null,
     layer: null,
-    dim: '2d',
+    // 3D by default: the command centre opens on the tilted district map.
+    // ?dim=2d still opens the flat map (and is the escape hatch without WebGL).
+    dim: '3d',
   })
 
   // ?view=map|situation (and the older /geovision#map) open that view.
@@ -81,7 +83,7 @@ function GeoVisionContent() {
     setMapFocus({
       region: params.get('region'),
       layer: params.get('layer'),
-      dim: params.get('dim') === '3d' ? '3d' : '2d',
+      dim: params.get('dim') === '2d' ? '2d' : '3d',
     })
   }, [])
 
