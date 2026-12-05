@@ -71,7 +71,7 @@ class TestPassword:
 
     def test_accepts_the_shortest_allowed_password(self, monkeypatch):
         # Shortest value that still clears the complexity rule.
-        shortest = "Aa1" + "b" * (MIN_PASSWORD_LENGTH - 3)
+        shortest = ("Kq7" + "rTvW9xYz2mNp")[:MIN_PASSWORD_LENGTH]
         monkeypatch.setenv("ADMIN_PASSWORD", shortest)
         assert len(_read_password(confirm=False)) == MIN_PASSWORD_LENGTH
 

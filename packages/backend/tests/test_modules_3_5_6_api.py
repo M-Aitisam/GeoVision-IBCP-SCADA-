@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 from app.core.deps import get_current_user
 from app.db.database import get_db
 from app.db.models import User
-from app.intelligence import damage as damage_engine
 from app.intelligence import hazards as hazard_engine
 from app.main import app
 
@@ -125,26 +124,11 @@ def test_a_hazard_level_that_is_not_a_risk_band_carries_no_action():
     assert drought.to_json()["recommended_action"] is None
 
 
-def test_the_damage_weighting_is_offered_and_sums_to_one():
-    weights = hazard_engine.MULTI_HAZARD_WEIGHTS_WITH_DAMAGE
-    assert hazard_engine.HAZARD_DAMAGE in weights
-    assert sum(weights.values()) == pytest.approx(1.0)
-
-
-def test_damage_can_be_fused_when_the_caller_asks_for_it():
-    components = {
-        hazard_engine.HAZARD_FLOOD: hazard_engine.HazardResult(
-            hazard="flood", score=60.0, level="MAJOR", confidence=0.7
-        ),
-        hazard_engine.HAZARD_DAMAGE: hazard_engine.HazardResult(
-            hazard="building_damage", score=80.0, level="DESTROYED", confidence=0.6
-        ),
-    }
-    result = hazard_engine.multi_hazard(
-        components, weights=hazard_engine.MULTI_HAZARD_WEIGHTS_WITH_DAMAGE
-    )
-    assert result.score is not None
-    assert {c.component for c in result.contributors} == {"flood", "building_damage"}
+def test_combined_risk_offers_no_building_damage_weighting():
+    """Building damage was removed from the platform and from the fusion."""
+    assert not hasattr(hazard_engine, "MULTI_HAZARD_WEIGHTS_WITH_DAMAGE")
+    assert "building_damage" not in hazard_engine.MULTI_HAZARD_WEIGHTS
+    assert sum(hazard_engine.MULTI_HAZARD_WEIGHTS.values()) == pytest.approx(1.0)
 
 
 # --- Module 3: flood extent ---------------------------------------------------
@@ -195,29 +179,18 @@ def test_the_extent_mask_matches_the_severity_mask():
     assert spec.max_slope_degrees == 5.0
 
 
-# --- Module 5: damage ---------------------------------------------------------
+# --- Building damage (removed) -----------------------------------------------
 
 
-def test_damage_requires_authentication(client):
-    assert client.get("/api/v1/intelligence/damage").status_code == 401
-
-
-def test_damage_says_why_it_is_empty_rather_than_showing_zero(client):
-    _as(_user("user"))
-    body = client.get("/api/v1/intelligence/damage").json()
-    assert body["data_source"] == "no_data"
-    assert body["count"] == 0
-    assert body["regions"] == []
-    assert "built-up fraction" in body["detail"]
-
-
-def test_built_up_sync_is_restricted_to_operators(client):
-    _as(_user("user"))
-    assert client.post("/api/v1/intelligence/built-up/sync").status_code == 403
-
-
-def test_the_damage_vocabulary_is_the_briefs_three_classes():
-    assert damage_engine.DAMAGE_LEVELS == ("DESTROYED", "PARTIAL", "SAFE")
+@pytest.mark.parametrize("method, path", [
+    ("get", "/api/v1/intelligence/damage"),
+    ("post", "/api/v1/intelligence/built-up/sync"),
+    ("get", "/api/v1/intelligence/damage/buildings"),
+    ("post", "/api/v1/intelligence/damage/buildings/assess"),
+])
+def test_building_damage_routes_no_longer_exist(client, method, path):
+    _as(_user("admin"))
+    assert getattr(client, method)(path).status_code in (404, 405)
 
 
 # --- Risk history (per-region stored cycles) ---------------------------------

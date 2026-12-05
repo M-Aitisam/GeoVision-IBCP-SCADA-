@@ -27,7 +27,6 @@ type HazardEntry = RegionHazardDetail['hazards'][number]
 const COMPONENTS: Array<{ hazard: string; label: string }> = [
   { hazard: 'flood', label: 'Flood risk' },
   { hazard: 'drought', label: 'Drought severity' },
-  { hazard: 'building_damage', label: 'Building damage' },
   { hazard: 'crop_stress', label: 'Vegetation stress' },
   { hazard: 'heat_stress', label: 'Heat stress' },
 ]

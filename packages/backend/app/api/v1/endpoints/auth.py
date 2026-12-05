@@ -9,16 +9,17 @@ from typing import Optional
 from urllib.parse import unquote, urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import captcha
 from app.core.config import settings
+from app.core import password_policy
 from app.core.deps import FIELD_OFFICER, get_current_user, limiter, require_admin
 from app.core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
@@ -112,22 +113,45 @@ def validate_email_domain(email: str) -> str:
     return email
 
 
-def validate_password_strength(password: str) -> str:
-    """Require a mix of character classes. Returns the password.
+def validate_password_strength(password: str, username: Optional[str] = None) -> str:
+    """The shared password policy (app.core.password_policy). Returns the password.
 
-    Length alone let through 'password' and '12345678'. Three classes rather
-    than four (no symbol requirement) because forcing symbols pushes people
-    towards 'Password1!' patterns without adding real entropy.
+    Kept under this name because the admin seeding script and the temporary
+    password generator call it; the rules themselves live in one module so
+    registration, account creation and password changes cannot drift apart.
     """
-    classes = sum(
-        any(c in group for c in password)
-        for group in (string.ascii_lowercase, string.ascii_uppercase, string.digits)
-    )
-    if classes < 3:
-        raise ValueError(
-            "password must contain lower case letters, upper case letters and digits"
-        )
-    return password
+    return password_policy.check_password(password, username)
+
+
+# Usernames: letters, digits, dot, dash, underscore; 3-50 characters; must
+# start with a letter or digit. Checked after surrounding whitespace is removed.
+USERNAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,49}$"
+# Full names: any letters (Urdu included), spaces and . ' - only. No markup
+# characters, no control characters.
+_FULL_NAME = re.compile(r"^[^\W\d_](?:[^\W\d_]|[ .'\-])*$", re.UNICODE)
+
+
+def _same_name(column, value: str):
+    """Case-insensitive equality: 'Admin' and 'admin' are the same account name."""
+    return func.lower(column) == value.lower()
+
+
+def _strip(v):
+    return v.strip() if isinstance(v, str) else v
+
+
+def validate_full_name(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    v = " ".join(v.split())
+    if not v:
+        return None
+    if len(v) > 100:
+        raise ValueError("full name must be at most 100 characters")
+    if not _FULL_NAME.match(v):
+        raise ValueError("full name may contain only letters, spaces, full stops, apostrophes and hyphens")
+    return v
+
 
 # ============================================
 # Email/Password Authentication
@@ -143,15 +167,39 @@ class RegisterRequest(BaseModel):
     the admin-only endpoint below.
     """
 
-    username: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
-    email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    # Unknown fields are refused rather than ignored: a client sending "role"
+    # or "is_active" should hear that it was not accepted.
+    model_config = ConfigDict(extra="forbid", str_max_length=512)
+
+    username: str = Field(min_length=3, max_length=50, pattern=USERNAME_PATTERN)
+    email: EmailStr = Field(max_length=254)
+    password: str = Field(min_length=password_policy.MIN_LENGTH, max_length=128)
+    # Optional for API clients; when sent it must match.
+    confirm_password: Optional[str] = Field(default=None, max_length=128)
     full_name: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("username", "email", mode="before")
+    @classmethod
+    def _trim(cls, v):
+        return _strip(v)
 
     @field_validator("email")
     @classmethod
     def _plausible_email_domain(cls, v: str) -> str:
-        return validate_email_domain(v)
+        return validate_email_domain(v.lower())
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, v: Optional[str]) -> Optional[str]:
+        return validate_full_name(v)
+
+    @model_validator(mode="after")
+    def _password_rules_needing_other_fields(self):
+        if self.password is not None:
+            if self.confirm_password is not None and self.confirm_password != self.password:
+                raise ValueError("passwords do not match")
+            password_policy.check_password(self.password, self.username)
+        return self
 
     @field_validator("password")
     @classmethod
@@ -209,7 +257,7 @@ class CreateUserRequest(RegisterRequest):
     the matching mailbox from taking it over.
     """
 
-    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+    password: Optional[str] = Field(default=None, min_length=password_policy.MIN_LENGTH, max_length=128)
     role: str = DEFAULT_ROLE
     team: Optional[str] = None
     # The district a field officer account works in (a gv_region_geometry_stats
@@ -365,7 +413,10 @@ async def _record_login(
 
 def _issue_token(user: User) -> str:
     return create_access_token(
-        data={"sub": user.username, "role": user.role, "team": user.team or ""},
+        # uid binds the token to this account row, not just to its username:
+        # once a deleted account's username is registered again, a token
+        # issued to the old account must not open the new one (core/deps).
+        data={"sub": user.username, "uid": user.id, "role": user.role, "team": user.team or ""},
         expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
     )
 
@@ -488,9 +539,9 @@ async def register(
 
     await captcha.verify_captcha(db, payload.captcha_id, payload.captcha_answer)
 
-    if await db.scalar(select(User).where(User.username == payload.username)):
+    if await db.scalar(select(User).where(_same_name(User.username, payload.username))):
         raise HTTPException(status_code=400, detail="Username already exists")
-    if await db.scalar(select(User).where(User.email == payload.email)):
+    if await db.scalar(select(User).where(_same_name(User.email, payload.email))):
         raise HTTPException(status_code=400, detail="Email already registered")
 
     user = User(
@@ -565,9 +616,23 @@ async def login(
     to every account whatever its role: the role is read from the database
     only after this point, so nothing the caller sends can skip it.
     """
+    # Shape checks before anything else. Empty or absurdly long values are a
+    # malformed request (422), and say nothing about any account.
+    username = (form_data.username or "").strip()
+    if not username or not form_data.password:
+        raise HTTPException(status_code=422, detail="Enter your username and password")
+    if len(username) > 254 or len(form_data.password) > 128:
+        raise HTTPException(status_code=422, detail="Username or password is too long")
+
     await captcha.verify_captcha(db, captcha_id, captcha_answer)
 
-    user = await db.scalar(select(User).where(User.username == form_data.username))
+    # A value that cannot be a username is treated exactly like an unknown one:
+    # same message, same timing, nothing looked up.
+    user = (
+        await db.scalar(select(User).where(User.username == username))
+        if re.fullmatch(r"[A-Za-z0-9_.@+-]+", username)
+        else None
+    )
 
     if user is None or not user.hashed_password:
         # Hash anyway so a missing user and a wrong password take the same
@@ -776,24 +841,22 @@ async def create_user(
 
     clash = await db.scalar(
         select(User).where(
-            or_(User.username == payload.username, User.email == payload.email)
+            or_(_same_name(User.username, payload.username), _same_name(User.email, payload.email))
         )
     )
     if clash is not None:
+        which = "username" if clash.username.lower() == payload.username.lower() else "email"
         if clash.deleted_at is not None:
-            # The values are deliberately retained on a soft delete so Restore
-            # can put the account back; without this message the administrator
-            # just sees "already exists" for an account they cannot see.
+            # Only accounts deleted before deletion became permanent still hold
+            # their names. Point at the one action that frees it.
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"A deleted account already uses that "
-                    f"{'username' if clash.username == payload.username else 'email'}. "
-                    "Restore it from the deleted accounts view instead."
+                    f"An account deleted earlier still holds that {which}. Delete it "
+                    "permanently from the deleted accounts view, then create this one."
                 ),
             )
-        field = "Username" if clash.username == payload.username else "Email"
-        raise HTTPException(status_code=400, detail=f"{field} already exists")
+        raise HTTPException(status_code=400, detail=f"{which.capitalize()} already exists")
 
     user = User(
         # Set here rather than left to the column default, which is applied at
@@ -1096,18 +1159,30 @@ class UpdateUserRequest(BaseModel):
     lets the UI send only what actually changed.
     """
 
+    model_config = ConfigDict(extra="forbid", str_max_length=512)
+
     username: Optional[str] = Field(
-        default=None, min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$"
+        default=None, min_length=3, max_length=50, pattern=USERNAME_PATTERN
     )
-    email: Optional[EmailStr] = None
+    email: Optional[EmailStr] = Field(default=None, max_length=254)
     full_name: Optional[str] = Field(default=None, max_length=255)
     role: Optional[str] = None
     team: Optional[str] = None
 
+    @field_validator("username", "email", mode="before")
+    @classmethod
+    def _trim(cls, v):
+        return _strip(v)
+
     @field_validator("email")
     @classmethod
     def _plausible_email_domain(cls, v: Optional[str]) -> Optional[str]:
-        return validate_email_domain(v) if v else v
+        return validate_email_domain(v.lower()) if v else v
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, v: Optional[str]) -> Optional[str]:
+        return validate_full_name(v)
 
     @field_validator("role")
     @classmethod
@@ -1176,14 +1251,14 @@ async def update_user(
 
     if payload.username is not None and payload.username != user.username:
         clash = await db.scalar(
-            select(User).where(User.username == payload.username, User.id != user_id)
+            select(User).where(_same_name(User.username, payload.username), User.id != user_id)
         )
         if clash is not None:
             raise HTTPException(status_code=400, detail="Username already exists")
 
     if payload.email is not None and payload.email != user.email:
         clash = await db.scalar(
-            select(User).where(User.email == payload.email, User.id != user_id)
+            select(User).where(_same_name(User.email, payload.email), User.id != user_id)
         )
         if clash is not None:
             raise HTTPException(status_code=400, detail="Email already registered")
@@ -1225,35 +1300,59 @@ async def update_user(
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: str,
+    reason: Optional[str] = Query(default=None, max_length=500),
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    """Soft-delete an account. Administrators only. Audited.
+    """Delete an account permanently. Administrators only. Audited.
 
-    The row is marked, never removed: auth_login_events and the audit log
-    reference users by id, and a hard delete would turn recorded history into
-    dangling identifiers. is_active is cleared at the same time, so every
-    existing access check refuses the account immediately and an already-issued
-    token stops working on its next request.
+    The account row is removed, and with it (by foreign key) its refresh
+    tokens, district assignments, alert subscriptions, read markers and device
+    tokens. Sign-in history keeps its rows with the account link cleared.
+    Field reports keep the reporter's name as text. Access ends at once: the
+    refresh tokens are gone and every access token is checked against the
+    account row on each request, which no longer exists.
 
-    Username and email are deliberately NOT released. Restore has to be able to
-    put the account back as it was, and rewriting a stored address to free it
-    would make the audit trail describe an account that never existed.
+    The username and email are free to be used again. A new account created
+    with them is a new row with a new id, and tokens of the old account do not
+    open it (core/deps.token_matches_account).
+
+    What remains is the audit entry, labelled USER DELETED, holding only what
+    an administrator needs: former username, former id, role, districts, who
+    deleted it, when and why. No password hash, token or email address.
+
+    Also used to purge an account soft-deleted before deletion was permanent.
     """
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    if user.deleted_at is not None:
-        raise HTTPException(status_code=400, detail="Account is already deleted")
-
     if user.id == _admin.id:
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
 
     _assert_may_manage(_admin, user)
-    await _assert_not_last_administrator(db, user, action="deleting this one")
+    if user.deleted_at is None:
+        await _assert_not_last_administrator(db, user, action="deleting this one")
 
-    user.deleted_at = _utcnow()
-    user.is_active = False
+    districts = list(
+        (await db.execute(
+            select(OfficerDistrict.region_id).where(OfficerDistrict.user_id == user.id)
+        )).scalars().all()
+    )
+    snapshot = {
+        "event": "USER DELETED",
+        "username": user.username,
+        "previous_user_id": user.id,
+        "role": user.role,
+        "team": user.team,
+        "districts": districts,
+        "reason": (reason or "").strip() or None,
+        "was_soft_deleted": user.deleted_at is not None,
+        "permanent": True,
+    }
+
+    # exchange_codes is the one reference without ON DELETE; clear it first.
+    await db.execute(delete(ExchangeCode).where(ExchangeCode.user_id == user.id))
+    await db.delete(user)
     db.add(
         AuditLog(
             actor=_admin.username,
@@ -1261,21 +1360,12 @@ async def delete_user(
             action="user.deleted",
             entity_type="user",
             entity_id=user_id,
-            detail={
-                "username": user.username,
-                "email": user.email,
-                "role": user.role,
-                "soft_delete": True,
-            },
+            outcome="success",
+            detail=snapshot,
         )
     )
     await db.commit()
-    await db.refresh(user)
-    return {
-        **_public_user(user),
-        "is_active": user.is_active,
-        "deleted_at": user.deleted_at.isoformat() if user.deleted_at else None,
-    }
+    return {"status": "deleted", **snapshot}
 
 
 @router.post("/users/{user_id}/restore")
@@ -1298,6 +1388,21 @@ async def restore_user(
         raise HTTPException(status_code=400, detail="Account is not deleted")
 
     _assert_may_manage(_admin, user)
+
+    # Names are free once an account is deleted; restoring must not create a
+    # second account with a name someone now uses.
+    clash = await db.scalar(
+        select(User).where(
+            User.id != user.id,
+            User.deleted_at.is_(None),
+            or_(_same_name(User.username, user.username), _same_name(User.email, user.email)),
+        )
+    )
+    if clash is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Another account now uses this username or email; the old account cannot be restored.",
+        )
 
     user.deleted_at = None
     db.add(
@@ -1406,8 +1511,17 @@ async def reset_user_password(
 
 
 class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=password_policy.MIN_LENGTH, max_length=128)
+    confirm_password: Optional[str] = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def _confirmation_and_change(self):
+        if self.confirm_password is not None and self.confirm_password != self.new_password:
+            raise ValueError("passwords do not match")
+        return self
 
     @field_validator("new_password")
     @classmethod
@@ -1449,6 +1563,11 @@ async def change_password(
         raise HTTPException(
             status_code=400, detail="The new password must differ from the current one"
         )
+
+    try:
+        password_policy.check_password(payload.new_password, user.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
     user.hashed_password = get_password_hash(payload.new_password)
     user.must_change_password = False

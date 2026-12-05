@@ -248,7 +248,7 @@ def test_registration_is_closed_by_default(client, session, monkeypatch):
     assert session.users == []
 
 
-def test_registration_ignores_a_supplied_admin_role(
+def test_registration_refuses_a_supplied_admin_role(
     client, session, open_signup, captcha_ok, no_email
 ):
     """The original bug: POST role="admin" minted an administrator."""
@@ -263,10 +263,10 @@ def test_registration_ignores_a_supplied_admin_role(
             "captcha_id": "c1", "captcha_answer": "solved",
         },
     )
-    assert response.status_code == 201
-    created = session.users[-1]
-    assert created.role == "user"
-    assert created.team is None
+    # Unknown fields are refused outright, not silently dropped, so the
+    # attempt is visible and nothing is created.
+    assert response.status_code == 422
+    assert session.users == []
 
 
 def test_registration_rejects_short_password(client):

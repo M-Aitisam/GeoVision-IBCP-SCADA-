@@ -64,9 +64,6 @@ STAGE_NOTIFICATIONS = "notifications"
 STAGE_BRIEF = "daily_brief"
 STAGE_GEOMETRY = "geometry_stats"
 STAGE_FLOOD = "flood_detection"
-# Module 5. Named for what it measures, not for the sensor, because the method
-# may later move to InSAR coherence without the stage changing meaning.
-STAGE_DAMAGE = "building_damage"
 STAGE_EVENTS = "events"
 STAGE_HOTSPOTS = "hotspots"
 STAGE_RECOVERY = "recovery"
@@ -82,10 +79,6 @@ DEPENDENCIES: dict[str, tuple[str, ...]] = {
     STAGE_FEATURES: (STAGE_BASELINES,),
     # Flood needs water-fraction features and region areas.
     STAGE_FLOOD: (STAGE_FEATURES, STAGE_GEOMETRY),
-    # Damage needs region areas and the stored built-up fraction, both of which
-    # live on the geometry stats. It does NOT depend on features: it reads raw
-    # pre/post backscatter directly, so a feature failure must not block it.
-    STAGE_DAMAGE: (STAGE_GEOMETRY,),
     STAGE_HAZARDS: (STAGE_FEATURES,),
     # Events consume every hazard score, flood included, so they run after
     # both scoring stages rather than after hazards alone.
@@ -111,7 +104,6 @@ STAGE_ORDER: tuple[str, ...] = (
     STAGE_BASELINES,
     STAGE_FEATURES,
     STAGE_FLOOD,
-    STAGE_DAMAGE,
     STAGE_HAZARDS,
     STAGE_EVENTS,
     STAGE_HOTSPOTS,
@@ -270,9 +262,6 @@ async def run_cycle(
         STAGE_BRIEF: lambda: analytics.generate_brief(db, reference_date=reference_date),
         STAGE_GEOMETRY: lambda: event_service.sync_geometry_stats(db),
         STAGE_FLOOD: lambda: event_service.detect_floods(db, reference_date=reference_date),
-        STAGE_DAMAGE: lambda: event_service.assess_building_damage(
-            db, reference_date=reference_date
-        ),
         STAGE_EVENTS: lambda: event_service.update_events(db, reference_date=reference_date),
         STAGE_HOTSPOTS: lambda: event_service.detect_hotspots(db, reference_date=reference_date),
         STAGE_RECOVERY: lambda: event_service.compute_recovery(db, reference_date=reference_date),

@@ -20,7 +20,7 @@ import { apiErrorMessage } from '@/utils/axios'
 
 const HAZARD: Record<string, string> = {
   drought: 'Drought', flood: 'Flood', heat_stress: 'Heat stress', crop_stress: 'Agricultural stress',
-  multi_hazard: 'Combined risk', building_damage: 'Building damage',
+  multi_hazard: 'Combined risk',
   field_incident: 'Field incident',
 }
 

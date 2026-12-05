@@ -8,7 +8,6 @@ import {
   BarChartHorizontal,
   BrainCircuit,
   ClipboardCheck,
-  Building2,
   Cpu,
   Gauge,
   GitBranch,
@@ -235,12 +234,6 @@ export const NAV_SECTIONS: NavSection[] = [
         href: '/geovision/risk-index?hazard=flood',
         icon: Waves,
         description: 'Flood hazard scores and Sentinel-1 flood extent (Module 9.3)',
-      },
-      {
-        name: 'Building Damage',
-        href: '/geovision?view=map&layer=damage',
-        icon: Building2,
-        description: 'Building-level SAR damage on the district map (Module 9.5)',
       },
       {
         name: 'Risk Index',

@@ -12,7 +12,6 @@ import Link from 'next/link'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import {
-  useDamageAssessments,
   useFloodProgression,
   useHazardEvents,
   useHierarchy,
@@ -24,7 +23,6 @@ import { formatDay } from '@/lib/dateRange'
 import { horizonText } from '@/lib/forecast'
 import { ageLabel, links, type EvidenceInput } from '@/lib/intelligence'
 import { hazardLabel } from '@/lib/severity'
-import { assessmentStatusText, type Assessment } from '@/services/api/buildingDamageApi'
 import { openEvent } from '@/store/intelligenceDrawer'
 import { apiErrorMessage } from '@/utils/axios'
 import DataConfidence from './DataConfidence'
@@ -37,53 +35,6 @@ export function useRegionIdentity(regionId: string) {
   const hierarchy = useHierarchy()
   const region = hierarchy.data?.regions.find((r) => r.region_id === regionId)
   return { hierarchy, region }
-}
-
-/** Building-damage block shared by the district and event drawers (Module 9.5). */
-export function DamageBlock({ assessment, loading, error, onRetry }: {
-  assessment: Assessment | undefined
-  loading: boolean
-  error: unknown
-  onRetry: () => void
-}) {
-  if (loading) return <PanelLoading rows={2} />
-  if (error) return <ErrorState message={apiErrorMessage(error)} onRetry={onRetry} />
-  if (!assessment) {
-    return (
-      <p className="text-caption text-content-subtle">
-        No building damage assessment has been run here. It needs a Sentinel-1 flood extent (Module 9.3) first.
-      </p>
-    )
-  }
-  const c = assessment.counts
-  return (
-    <>
-      <dl>
-        <Row label="Assessment" value={assessment.status} hint={formatDay(assessment.flood_extent_date ?? assessment.started_at)} />
-        {c ? (
-          <>
-            <Row label="Destroyed (>50% change)" value={c.destroyed.toLocaleString()} />
-            <Row label="Partial (25–50%)" value={c.partial.toLocaleString()} />
-            <Row label="Safe (<25%)" value={c.safe.toLocaleString()} />
-            <Row label="Insufficient data" value={c.insufficient_data.toLocaleString()} hint="never counted as safe" />
-            <Row
-              label="Damage density"
-              value={c.damage_density_pct === null ? <Unavailable /> : `${c.damage_density_pct.toFixed(1)}%`}
-            />
-            <Row
-              label="Affected population"
-              value={assessment.affected_population === null ? <Unavailable /> : assessment.affected_population.toLocaleString()}
-              hint={assessment.affected_population === null ? assessment.population_status ?? 'no population dataset' : undefined}
-            />
-          </>
-        ) : (
-          <p className="py-1 text-caption text-content-subtle">
-            {assessmentStatusText(assessment.status, assessment.status_detail)}
-          </p>
-        )}
-      </dl>
-    </>
-  )
 }
 
 const PHASE_TEXT: Record<string, string> = {
@@ -103,7 +54,6 @@ export default function RegionIntelligence({ regionId }: { regionId: string }) {
   const events = useHazardEvents('open')
   const drought = useDroughtDetail(regionId)
   const flood = useFloodProgression(regionId)
-  const damage = useDamageAssessments(regionId)
   const forecast = useForecast(regionId)
   // 404 = no stored forecast for this district from the loaded model: an
   // answer, not a failure.
@@ -114,7 +64,6 @@ export default function RegionIntelligence({ regionId }: { regionId: string }) {
   const regionEvents = (events.data?.events ?? []).filter((e) => e.region_id === regionId)
   const floodPoints = flood.data?.points ?? []
   const floodLatest = floodPoints[floodPoints.length - 1]
-  const latestAssessment = damage.data?.assessments?.[0]
   const lead = leadingHazard(hazards.data?.hazards ?? [])
 
   const inputs: EvidenceInput[] = [
@@ -145,20 +94,6 @@ export default function RegionIntelligence({ regionId }: { regionId: string }) {
       label: 'Post-flood Sentinel-1',
       available: flood.isLoading || flood.isError ? null : floodLatest ? floodLatest.status !== 'no_during_scenes' : false,
       detail: floodLatest ? undefined : 'flood change detection not run here',
-    },
-    {
-      label: 'Building footprints',
-      // Not checkable until an assessment has looked for footprints here.
-      available:
-        damage.isLoading || damage.isError || !latestAssessment
-          ? null
-          : latestAssessment.status !== 'footprints_unavailable',
-      detail: latestAssessment?.footprint_source ?? (latestAssessment ? undefined : 'not checked: no damage assessment run here'),
-    },
-    {
-      label: 'Population dataset',
-      available: latestAssessment?.affected_population != null,
-      detail: latestAssessment?.population_status ?? 'no population source configured',
     },
   ]
 
@@ -310,14 +245,6 @@ export default function RegionIntelligence({ regionId }: { regionId: string }) {
         )}
       </Section>
 
-      <Section title="Building damage (9.5)">
-        <DamageBlock
-          assessment={latestAssessment}
-          loading={damage.isLoading}
-          error={damage.isError ? damage.error : null}
-          onRetry={() => damage.refetch()}
-        />
-      </Section>
 
       <Section
         title="Data freshness"

@@ -51,6 +51,7 @@ class _Session:
         self._scalars = list(scalars)
         self._get_result = get_result
         self.added: list = []
+        self.deleted: list = []
         self.commits = 0
 
     async def scalar(self, _stmt):
@@ -61,6 +62,20 @@ class _Session:
 
     def add(self, obj):
         self.added.append(obj)
+
+    async def execute(self, _stmt):
+        # District lookups and the exchange-code cleanup on delete.
+        class _Result:
+            def scalars(self):
+                return self
+
+            def all(self):
+                return []
+
+        return _Result()
+
+    async def delete(self, obj):
+        self.deleted.append(obj)
 
     async def commit(self):
         self.commits += 1
@@ -202,8 +217,8 @@ def test_a_duplicate_from_a_deleted_account_says_so(client):
     response = client.post("/api/v1/auth/users", json=_payload())
 
     assert response.status_code == 400
-    assert "deleted account" in response.json()["detail"]
-    assert "Restore" in response.json()["detail"]
+    assert "deleted earlier" in response.json()["detail"]
+    assert "permanently" in response.json()["detail"]
 
 
 def test_create_enforces_the_minimum_password_length(client):
@@ -414,8 +429,9 @@ def _edit(client, user_id: str, **fields):
     return client.put(f"/api/v1/auth/users/{user_id}", json=fields)
 
 
-def _delete(client, user_id: str):
-    return client.delete(f"/api/v1/auth/users/{user_id}")
+def _delete(client, user_id: str, reason: str | None = None):
+    params = {"reason": reason} if reason else None
+    return client.delete(f"/api/v1/auth/users/{user_id}", params=params)
 
 
 def _restore(client, user_id: str):
@@ -524,29 +540,29 @@ def test_edit_records_only_what_moved(client):
 # --- delete -----------------------------------------------------------------
 
 
-def test_delete_is_soft_and_also_disables(client):
+def test_delete_removes_the_account_row(client):
     target = _user("user", "chand")
-    _as(_user("super_admin", "root"), _Session(get_result=target))
+    session = _Session(get_result=target)
+    _as(_user("super_admin", "root"), session)
 
     response = _delete(client, target.id)
 
     assert response.status_code == 200
-    # The row survives so the audit log's references stay meaningful.
-    assert target.deleted_at is not None
-    # And every existing access check refuses it without knowing about
-    # deleted_at at all.
-    assert target.is_active is False
+    # Removed for good: the row goes, and with it (ON DELETE CASCADE) its
+    # sessions and assignments. Nothing is merely flagged.
+    assert session.deleted == [target]
+    assert response.json()["status"] == "deleted"
 
 
-def test_delete_retains_the_username_and_email(client):
-    """Restore has to be able to put the account back as it was."""
-    target = _user("user", "chand")
-    original = (target.username, target.email)
+def test_delete_frees_the_username_and_reports_what_was_deleted(client):
+    target = _user("field_officer", "chand")
     _as(_user("super_admin", "root"), _Session(get_result=target))
 
-    _delete(client, target.id)
+    body = _delete(client, target.id, reason="left the department").json()
 
-    assert (target.username, target.email) == original
+    assert body["username"] == "chand"
+    assert body["previous_user_id"] == target.id
+    assert body["reason"] == "left the department"
 
 
 def test_a_super_admin_cannot_delete_themselves(client):
@@ -577,7 +593,6 @@ def test_an_administrator_can_be_deleted_while_another_remains(client):
     _as(_user("super_admin", "root"), _Session(get_result=target, scalars=[1]))
 
     assert _delete(client, target.id).status_code == 200
-    assert target.deleted_at is not None
 
 
 def test_a_plain_admin_cannot_delete_an_administrator(client):
@@ -593,15 +608,23 @@ def test_a_plain_admin_can_delete_the_tiers_below(client):
     _as(_user("admin", "boss"), _Session(get_result=target))
 
     assert _delete(client, target.id).status_code == 200
-    assert target.deleted_at is not None
 
 
-def test_deleting_twice_is_refused(client):
+def test_an_account_soft_deleted_earlier_can_be_purged(client):
+    """Accounts deleted before deletion was permanent still hold their names."""
     target = _user("user", "chand")
     target.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    _as(_user("super_admin", "root"), _Session(get_result=target))
+    session = _Session(get_result=target)
+    _as(_user("super_admin", "root"), session)
 
-    assert _delete(client, target.id).status_code == 400
+    assert _delete(client, target.id).status_code == 200
+    assert session.deleted == [target]
+    assert session.audits[0].detail["was_soft_deleted"] is True
+
+
+def test_deleting_a_missing_account_is_404(client):
+    _as(_user("super_admin", "root"), _Session(get_result=None))
+    assert _delete(client, "nobody").status_code == 404
 
 
 def test_delete_is_audited(client):
@@ -613,8 +636,12 @@ def test_delete_is_audited(client):
 
     entry = next(o for o in session.added if isinstance(o, AuditLog))
     assert entry.action == "user.deleted"
-    assert entry.detail["soft_delete"] is True
+    assert entry.detail["event"] == "USER DELETED"
+    assert entry.detail["permanent"] is True
     assert entry.actor == "root"
+    # Minimum needed for the record: no email, hash or token survives.
+    assert "email" not in entry.detail
+    assert not any("password" in k or "token" in k for k in entry.detail)
 
 
 # --- restore ----------------------------------------------------------------

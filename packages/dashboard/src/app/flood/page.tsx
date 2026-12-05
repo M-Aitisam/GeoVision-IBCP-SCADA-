@@ -6,7 +6,6 @@ import { Droplets, Satellite } from 'lucide-react'
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import BuildingDamageSummary from '@/components/geovision/BuildingDamageSummary'
 import { Panel, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
@@ -144,8 +143,6 @@ function FloodContent() {
       <PageBody width="narrow">
         <div className="space-y-4">
           <SatelliteFloodPanel />
-          {/* Flood event → affected area → building damage (Module 9.5). */}
-          <BuildingDamageSummary />
           <Panel flush>
             <PanelHeader
               title="Barrage gate control"

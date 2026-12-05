@@ -20,7 +20,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   ClipboardList,
-  Database,
   ShieldAlert,
   TrendingUp,
 } from 'lucide-react'
@@ -162,7 +161,10 @@ export default function SituationCenter() {
         >
           <>
             <p className="text-sm text-content">{b?.headline}</p>
-            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mt-3">
+            {/* The "datasets healthy n/m" counter was removed from the UI by
+                request; the health data itself is still computed and served
+                (GET /ingestion/health, the daily brief). */}
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mt-3">
               <Counter
                 label="Active alerts"
                 value={b?.active_alerts ?? 0}
@@ -189,12 +191,6 @@ export default function SituationCenter() {
                 detail="since last cycle"
                 icon={ArrowDownRight}
                 tone="good"
-              />
-              <Counter
-                label="Datasets healthy"
-                value={`${b?.datasets_healthy ?? 0}/${(b?.datasets_healthy ?? 0) + (b?.datasets_degraded ?? 0)}`}
-                icon={Database}
-                tone={(b?.datasets_degraded ?? 0) > 0 ? 'warn' : 'good'}
               />
               <Counter
                 label="Last pipeline run"

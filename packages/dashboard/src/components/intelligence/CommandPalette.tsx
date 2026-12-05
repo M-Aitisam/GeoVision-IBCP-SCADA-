@@ -117,7 +117,6 @@ function PaletteContent({ setOpen }: { setOpen: (open: boolean) => void }) {
           extra: [
             { label: 'Risk', run: go(links.risk(r.region_id)) },
             { label: 'Map', run: go(links.map(r.region_id)) },
-            { label: 'Damage', run: go(links.map(r.region_id, 'damage')) },
             { label: 'Report', run: go(links.report(r.region_id)) },
           ],
         })

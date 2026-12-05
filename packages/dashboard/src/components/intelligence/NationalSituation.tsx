@@ -3,7 +3,7 @@
 
 // Phases 3–4 — "what is happening right now?", answered before anything about
 // the pipeline: severity tiers, active events by hazard, the alerts that need a
-// decision, the districts to look at first, building damage and data freshness.
+// decision, the districts to look at first and data freshness.
 //
 // Scope is national by default; choosing a province narrows every block to it
 // (an NDMA user reads the country, a PDMA user their province). The choice
@@ -12,7 +12,7 @@
 //
 // Every count is computed from rows the API returned. When the multi-hazard
 // index has no scores, the tiers show the hazard that does — and say so.
-import { AlertTriangle, ArrowRight, Building2, Droplets, Flame, Layers, Siren, Sun } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Droplets, Flame, Layers, Siren, Sun } from 'lucide-react'
 import Link from 'next/link'
 import { useMemo } from 'react'
 
@@ -20,7 +20,6 @@ import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import {
-  useBuildingDamageSummary,
   useHazardCoverage,
   useHazardEvents,
   useHazards,
@@ -42,7 +41,6 @@ import HazardCoverage from './HazardCoverage'
 const EVENT_HAZARDS: Array<{ key: string; label: string; icon: typeof Siren }> = [
   { key: 'flood', label: 'Flood', icon: Droplets },
   { key: 'drought', label: 'Drought', icon: Sun },
-  { key: 'building_damage', label: 'Building damage', icon: Building2 },
   { key: 'multi_hazard', label: 'Multi-hazard', icon: Layers },
   { key: 'heat_stress', label: 'Heat stress', icon: Flame },
 ]
@@ -61,13 +59,11 @@ export default function NationalSituation() {
     multi_hazard: useHazards('multi_hazard'),
     drought: useHazards('drought'),
     flood: useHazards('flood'),
-    building_damage: useHazards('building_damage'),
     heat_stress: useHazards('heat_stress'),
     crop_stress: useHazards('crop_stress'),
   } satisfies Record<RiskHazard, ReturnType<typeof useHazards>>
   const events = useHazardEvents('open')
   const alerts = useAlertList({ status: 'active', limit: 500 })
-  const damage = useBuildingDamageSummary(province ? { province } : {})
 
   const inScope = <T extends { province?: string | null }>(rows: T[]) =>
     province ? rows.filter((r) => r.province === province) : rows
@@ -450,51 +446,6 @@ export default function NationalSituation() {
           </PanelBody>
         </Panel>
 
-        {/* Building damage */}
-        <Panel flush>
-          <PanelHeader
-            title="Building damage (9.5)"
-            subtitle="Latest Sentinel-1 assessment per district"
-            actions={
-              <Link href={links.map(null, 'damage')} className="inline-flex items-center gap-1 text-caption text-brand hover:underline">
-                Map <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
-            }
-          />
-          <PanelBody>
-            {damage.isLoading ? (
-              <PanelLoading rows={3} />
-            ) : damage.isError ? (
-              <ErrorState title="Unable to load damage." message={apiErrorMessage(damage.error)} onRetry={() => damage.refetch()} />
-            ) : !damage.data?.totals ? (
-              <p className="text-caption text-content-subtle">
-                {damage.data?.detail ??
-                  'No building damage assessment has completed. It runs after a Sentinel-1 flood extent exists.'}
-              </p>
-            ) : (
-              <dl className="grid grid-cols-2 gap-3">
-                {(
-                  [
-                    ['Destroyed', damage.data.totals.destroyed, 'DESTROYED'],
-                    ['Partial', damage.data.totals.partial, 'PARTIAL'],
-                    ['Safe', damage.data.totals.safe, 'SAFE'],
-                    ['Insufficient data', damage.data.totals.insufficient_data, null],
-                  ] as const
-                ).map(([label, n, level]) => (
-                  <div key={label}>
-                    <dt className="text-micro uppercase tracking-wider text-content-subtle">{label}</dt>
-                    <dd className="gv-numeric text-lg font-semibold text-content" style={level ? { color: severityColour(level) } : undefined}>
-                      {n.toLocaleString()}
-                    </dd>
-                  </div>
-                ))}
-                <div className="col-span-2 text-micro text-content-subtle">
-                  {damage.data.totals.districts_affected} of {damage.data.totals.districts_assessed} assessed districts affected
-                </div>
-              </dl>
-            )}
-          </PanelBody>
-        </Panel>
 
         {/* Freshness */}
         <Panel flush>

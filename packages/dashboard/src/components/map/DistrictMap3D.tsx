@@ -28,12 +28,12 @@ import type {
   LngLatBoundsLike,
   Map as MapLibreMap,
   MapLayerMouseEvent,
-  RasterTileSource,
+  RasterSourceSpecification,
 } from 'maplibre-gl'
 import { Box, Compass, Maximize2, RotateCcw, RotateCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { BASEMAP_ATTRIBUTION, BASEMAP_URLS, useResolvedTheme } from '@/components/map/basemapUrls'
+import { basemapSpec, useResolvedTheme, type BasemapStyle } from '@/components/map/basemapUrls'
 import type { MapOverlay, RegionProps } from '@/components/map/ChoroplethMap'
 import { boundsOf, deriveBorders, districtsFrom, labelPoints } from '@/lib/districtGeometry'
 import type { LayerHeight } from '@/lib/hazardLayers'
@@ -86,6 +86,12 @@ export interface DistrictMap3DProps {
    * user on an explanation.
    */
   onUnavailable?: (reason: string) => void
+  /** Basemap tiles under the districts. Defaults to the theme's grey canvas. */
+  basemap?: BasemapStyle
+  /** District fill opacity; lighter over imagery so the ground shows through. */
+  fillOpacity?: number
+  /** Draw district and province boundary lines (the national outline stays). */
+  boundaries?: boolean
 }
 
 function prefersReducedMotion(): boolean {
@@ -129,6 +135,9 @@ export default function DistrictMap3D({
   overlay,
   ariaLabel,
   onUnavailable,
+  basemap = 'default',
+  fillOpacity = 0.78,
+  boundaries = true,
 }: DistrictMap3DProps) {
   const container = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -196,6 +205,7 @@ export default function DistrictMap3D({
   useEffect(() => {
     if (!container.current) return
     let map: MapLibreMap
+    const spec = basemapSpec(basemap, theme)
     try {
       map = new maplibregl.Map({
         container: container.current,
@@ -204,10 +214,10 @@ export default function DistrictMap3D({
           sources: {
             basemap: {
               type: 'raster',
-              tiles: [BASEMAP_URLS[theme]],
+              tiles: [spec.base],
               tileSize: 256,
-              maxzoom: 16,
-              attribution: BASEMAP_ATTRIBUTION,
+              maxzoom: spec.maxZoom,
+              attribution: spec.attribution,
             },
           },
           layers: [{ id: 'basemap', type: 'raster', source: 'basemap' }],
@@ -383,19 +393,53 @@ export default function DistrictMap3D({
       mapRef.current = null
       setReady(false)
     }
-    // Created once; theme changes swap tiles below instead of rebuilding the map.
+    // Created once; theme and basemap changes swap tiles below instead of rebuilding the map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ---- basemap follows the app theme ------------------------------------------
+  // ---- basemap style, and the default canvas following the app theme -----------------
+  const shownBase = useRef<string | null>(null)
   useEffect(() => {
     const map = mapRef.current
     if (!map || !ready) return
-    ;(map.getSource('basemap') as RasterTileSource | undefined)?.setTiles([BASEMAP_URLS[theme]])
-    const dark = theme === 'dark'
+    const spec = basemapSpec(basemap, theme)
+    if (shownBase.current !== null && shownBase.current !== spec.base) {
+      // Re-added rather than setTiles(), so the attribution and the zoom
+      // range follow the new tiles.
+      if (map.getLayer('basemap')) map.removeLayer('basemap')
+      if (map.getSource('basemap')) map.removeSource('basemap')
+      map.addSource('basemap', {
+        type: 'raster',
+        tiles: [spec.base],
+        tileSize: 256,
+        maxzoom: spec.maxZoom,
+        attribution: spec.attribution,
+      } as RasterSourceSpecification)
+      map.addLayer({ id: 'basemap', type: 'raster', source: 'basemap' }, map.getLayer('hillshade') ? 'hillshade' : 'district-fill')
+    }
+    shownBase.current = spec.base
+    // Hybrid: place names drawn above the district fill, below the highlight.
+    if (map.getLayer('basemap-labels')) map.removeLayer('basemap-labels')
+    if (map.getSource('basemap-labels')) map.removeSource('basemap-labels')
+    if (spec.labels) {
+      map.addSource('basemap-labels', { type: 'raster', tiles: [spec.labels], tileSize: 256, maxzoom: spec.maxZoom })
+      map.addLayer({ id: 'basemap-labels', type: 'raster', source: 'basemap-labels' }, 'hover-outline')
+    }
+    const dark = theme === 'dark' || basemap === 'satellite' || basemap === 'hybrid'
     map.setPaintProperty('province-borders', 'line-color', dark ? '#e2e8f0' : '#0f172a')
     map.setPaintProperty('outer-border', 'line-color', dark ? '#f8fafc' : '#0f172a')
-  }, [theme, ready])
+  }, [theme, ready, basemap])
+
+  // ---- fill opacity and boundary lines ------------------------------------------------
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready) return
+    map.setPaintProperty('district-fill', 'fill-opacity', fillOpacity)
+    map.setPaintProperty('district-columns', 'fill-extrusion-opacity', Math.min(0.88, fillOpacity + 0.1))
+    const v = boundaries ? 'visible' : 'none'
+    map.setLayoutProperty('district-outline', 'visibility', v)
+    map.setLayoutProperty('province-borders', 'visibility', v)
+  }, [ready, fillOpacity, boundaries])
 
   // ---- static geometry: borders, labels, first view ------------------------------
   useEffect(() => {

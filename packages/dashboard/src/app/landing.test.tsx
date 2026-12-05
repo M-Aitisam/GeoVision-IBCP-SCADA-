@@ -52,13 +52,14 @@ describe('landing page', () => {
     auth.user = null
   })
 
-  it('lists all seven capabilities and marks the unvalidated ones honestly', () => {
+  it('lists all six capabilities and marks the unvalidated ones honestly', () => {
     render(<Home />)
     for (const title of ['Drought Monitoring', 'AI Drought Forecasting', 'Flood Detection', 'Agricultural Stress Monitoring',
-      'Building Damage Assessment', 'Combined District Risk', 'Emergency and Risk Alerts']) {
+      'Combined District Risk', 'Emergency and Risk Alerts']) {
       expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
     }
-    expect(screen.getAllByText('Needs field validation')).toHaveLength(2)
+    expect(screen.getAllByText('Needs field validation')).toHaveLength(1)
+    expect(screen.queryByRole('heading', { name: 'Building Damage Assessment' })).not.toBeInTheDocument()
     expect(screen.getByText('Delivery needs configuration')).toBeInTheDocument()
   })
 

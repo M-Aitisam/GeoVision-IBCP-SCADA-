@@ -41,12 +41,6 @@ const LABEL_STEP: Record<string, SeverityStep> = {
   WARNING: 3,
   EXTREME: 4,
   CRITICAL: 4,
-  // Building damage (intelligence/damage.py): SAFE < PARTIAL < DESTROYED.
-  // SAFE sits at 0 with NORMAL, PARTIAL at 2 with MODERATE, and DESTROYED at
-  // 4 with the other worst-case labels, so one ramp still means one thing.
-  SAFE: 0,
-  PARTIAL: 2,
-  DESTROYED: 4,
   // Flood (intelligence/flood.py): NONE < MINOR < MODERATE < MAJOR < SEVERE.
   // SEVERE keeps its one colour, so flood's top two levels share the red step.
   NONE: 0,
@@ -151,8 +145,6 @@ export const RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const
 export const HAZARD_LEVELS = ['NORMAL', 'WATCH', 'MODERATE', 'SEVERE', 'EXTREME'] as const
 /** Flood severities (intelligence/flood.py), lowest first. */
 export const FLOOD_LEVELS = ['NONE', 'MINOR', 'MODERATE', 'MAJOR', 'SEVERE'] as const
-/** Building damage classes (intelligence/damage.py), least severe first. */
-export const DAMAGE_LEVELS = ['SAFE', 'PARTIAL', 'DESTROYED'] as const
 export const ALERT_SEVERITIES = ['CRITICAL', 'WARNING', 'ADVISORY', 'WATCH'] as const
 
 // ---------------------------------------------------------------------------
@@ -238,7 +230,6 @@ export const HAZARD_LABELS: Record<string, string> = {
   heat_stress: 'Heat stress',
   crop_stress: 'Crop stress',
   multi_hazard: 'Multi-hazard risk',
-  building_damage: 'Building damage',
   // §9.7 ML-predicted escalation. A separate hazard key, not a flag on drought,
   // because a district can be Moderate now and predicted Severe in two weeks —
   // two alerts an operator needs to tell apart at a glance.

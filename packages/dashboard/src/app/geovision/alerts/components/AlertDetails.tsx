@@ -144,12 +144,6 @@ export default function AlertDetails({
               View map <ArrowRight className="h-3 w-3" aria-hidden="true" />
             </Link>
             <Link
-              href={links.map(alert.region_id, 'damage')}
-              className="inline-flex items-center gap-1 text-brand hover:underline"
-            >
-              View damage <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
-            <Link
               href={links.risk(alert.region_id, alert.hazard)}
               className="inline-flex items-center gap-1 text-brand hover:underline"
             >

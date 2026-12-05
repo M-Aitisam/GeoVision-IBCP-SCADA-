@@ -54,7 +54,7 @@ from app.db.models import User
 
 # Matches RegisterRequest.password, so an account made here cannot be one the
 # API would have rejected.
-MIN_PASSWORD_LENGTH = 8
+MIN_PASSWORD_LENGTH = 12  # app.core.password_policy.MIN_LENGTH
 
 # Recorded as the actor for the row this script writes. Not a username: no
 # person performed it, and attributing it to one would be a lie in the audit

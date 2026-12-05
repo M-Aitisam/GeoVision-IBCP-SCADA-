@@ -28,7 +28,6 @@ import { formatDateTime, formatDay } from '@/lib/dateRange'
 import type { DatasetRegistryEntry } from '@/services/api/geovisionApi'
 import { apiErrorMessage } from '@/utils/axios'
 import AdminNav from '../components/AdminNav'
-import DamageProcessingPanel from '../components/DamageProcessingPanel'
 
 /** FRESH/DELAYED/STALE/UNAVAILABLE onto the one severity ramp. */
 function freshnessLevel(state: string | null): string | null {
@@ -305,7 +304,6 @@ function DataQuality() {
           )}
         </Panel>
 
-        <DamageProcessingPanel />
       </PageBody>
     </AppShell>
   )

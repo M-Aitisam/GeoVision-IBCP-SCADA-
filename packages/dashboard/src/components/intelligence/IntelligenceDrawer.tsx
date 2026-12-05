@@ -7,7 +7,7 @@
 // The open target is mirrored into ?investigate=region:<id> / event:<id> with
 // replaceState, so a link pasted into a handover note reopens the same drawer
 // and a reload does not lose it.
-import { AlertTriangle, Building2, FileText, LineChart, Map as MapIcon, ShieldAlert, Waves } from 'lucide-react'
+import { AlertTriangle, FileText, LineChart, Map as MapIcon, ShieldAlert, Waves } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
 
@@ -44,9 +44,8 @@ function RegionDrawer({ regionId, onClose, onBack }: { regionId: string; onClose
       title={region?.district ?? region?.name ?? regionId}
       subtitle={`${region?.province ?? 'Province unknown'} · ID ${regionId}`}
       footer={
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           <Action href={links.map(regionId, 'flood')} icon={Waves}>View flood</Action>
-          <Action href={links.map(regionId, 'damage')} icon={Building2}>View damage</Action>
           <Action href={links.risk(regionId)} icon={ShieldAlert}>View risk</Action>
           <Action href={links.trends(regionId)} icon={LineChart}>View trends</Action>
           <Action href={links.map(regionId)} icon={MapIcon}>On map</Action>
@@ -75,7 +74,6 @@ function EventDrawer({ eventId, onClose, onBack }: { eventId: string; onClose: (
         e ? (
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <Action href={links.map(e.region_id, layer)} icon={MapIcon}>View map</Action>
-            <Action href={links.map(e.region_id, 'damage')} icon={Building2}>View damage</Action>
             <Action href={links.risk(e.region_id, e.hazard_type)} icon={ShieldAlert}>View risk</Action>
             <Action href={links.report(e.region_id, reportTypeForHazard(e.hazard_type))} icon={FileText}>
               Report

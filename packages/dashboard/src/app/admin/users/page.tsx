@@ -222,8 +222,11 @@ function Users() {
 
         {view === 'deleted' && (
           <p className="text-caption text-content-subtle">
-            Deleted accounts keep their username and email so they can be
-            restored unchanged. A restored account comes back disabled.
+            These accounts were deleted before deletion became permanent and
+            still hold their username and email. Restore brings one back
+            disabled; Delete permanently removes it and frees the username.
+            Accounts deleted now are removed at once and appear only in the
+            audit log, as USER DELETED.
           </p>
         )}
 

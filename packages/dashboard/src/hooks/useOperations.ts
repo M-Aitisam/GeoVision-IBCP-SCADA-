@@ -277,7 +277,7 @@ export function useUpdateUser() {
 }
 
 /**
- * Soft-delete an account (DELETE /auth/users/{id}).
+ * Permanently delete an account (DELETE /auth/users/{id}).
  *
  * Invalidates the whole 'users' subtree, not one view: a delete moves a row
  * from the live list to the deleted one, so both are now stale.
@@ -285,7 +285,8 @@ export function useUpdateUser() {
 export function useDeleteUser() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (userId: string) => adminApi.deleteUser(userId),
+    mutationFn: ({ userId, reason }: { userId: string; reason?: string }) =>
+      adminApi.deleteUser(userId, reason),
     onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'admin', 'users'] }),
   })
 }

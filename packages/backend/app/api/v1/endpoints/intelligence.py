@@ -34,13 +34,11 @@ from app.databases.timestampdb.models import IngestionRun, SatelliteObservation,
 from app.db.database import get_db
 from app.db.models import User
 from app.intelligence import alerts as alert_rules
-from app.intelligence import damage as damage_engine
 from app.intelligence import baselines as baseline_engine
 from app.intelligence import hazards as hazard_engine
 from app.intelligence import orchestrator
 from app.intelligence import registry_service
 from app.intelligence.analytics_service import FEATURE_VERSION
-from app.services import built_up as built_up_service
 from app.services import flood_extent as flood_extent_service
 from app.ingestion.registry import DATASETS
 
@@ -848,158 +846,6 @@ async def vectorise_flood_extent(
         )
         await db.commit()
     return {"status": "success", **result}
-
-
-@router.get("/damage")
-async def building_damage(
-    reference_date: Optional[date] = Query(None),
-    province: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db),
-    _user: User = Depends(get_current_user),
-):
-    """Module 5 — area-level building damage per district, plus the totals.
-
-    `GET /hazards?hazard=building_damage` returns the same scores in the shape
-    every hazard uses. This adds what is specific to damage: built-up and
-    damaged areas in km², damage density, and the explicit nulls for building
-    counts and affected population with the reason each is unavailable.
-
-    Nothing here is a building count. The unit of assessment is area, stated in
-    every payload, because Sentinel-1 GRD cannot support a per-building verdict.
-    """
-    target = reference_date or await _latest_scored_date(db, "building_damage")
-    if target is None:
-        return {
-            "status": "success",
-            "data_source": "no_data",
-            "reference_date": None,
-            "count": 0,
-            "regions": [],
-            "detail": (
-                "no damage assessment has been computed. It needs Sentinel-1 "
-                "passes on both sides of an event date and a stored built-up "
-                "fraction per district."
-            ),
-        }
-
-    rows = (
-        await db.execute(
-            select(HazardScore)
-            .where(
-                HazardScore.hazard == "building_damage",
-                HazardScore.reference_date == target,
-            )
-            .order_by(desc(HazardScore.score))
-        )
-    ).scalars().all()
-
-    geography = await _region_geography(db)
-    if province:
-        rows = [
-            r for r in rows
-            if geography.get(r.region_id, {}).get("province") == province
-        ]
-
-    regions: list[dict[str, Any]] = []
-    totals = {
-        "built_up_area_km2": 0.0,
-        "damaged_area_km2": 0.0,
-        "destroyed_equivalent_area_km2": 0.0,
-        "partial_damage_area_km2": 0.0,
-        "safe_area_km2": 0.0,
-    }
-    by_level: dict[str, int] = {}
-
-    for row in rows:
-        assessment = ((row.contributors or {}).get("assessment") or {})
-        by_level[row.level] = by_level.get(row.level, 0) + 1
-        for key in totals:
-            value = assessment.get(key)
-            if isinstance(value, (int, float)):
-                totals[key] += value
-        regions.append(
-            {
-                "region_id": row.region_id,
-                **geography.get(row.region_id, {}),
-                "level": row.level,
-                "damage_index": row.score,
-                "confidence": row.confidence,
-                "change_db": assessment.get("change_db"),
-                "built_up_area_km2": assessment.get("built_up_area_km2"),
-                "damaged_area_km2": assessment.get("damaged_area_km2"),
-                "damage_density": assessment.get("damage_density"),
-                "pre_event_date": assessment.get("pre_event_date"),
-                "post_event_date": assessment.get("post_event_date"),
-                "reason": row.reason,
-                "status": row.status,
-            }
-        )
-
-    return {
-        "status": "success",
-        "data_source": "timestampdb" if rows else "no_data",
-        "reference_date": target.isoformat(),
-        "count": len(regions),
-        "unit_of_assessment": "area",
-        "levels": list(damage_engine.DAMAGE_LEVELS),
-        "districts_by_level": by_level,
-        "totals": {k: round(v, 3) for k, v in totals.items()},
-        "regions": regions,
-        "building_counts": None,
-        "building_counts_unavailable_reason": (
-            "Counts of destroyed, partially damaged and safe buildings require "
-            "ingested building footprints (Google Open Buildings or Microsoft "
-            "Building Footprints). None are stored."
-        ),
-        "affected_population": None,
-        "affected_population_unavailable_reason": (
-            "No authoritative population raster (WorldPop, GHS-POP or GPWv4) is "
-            "ingested, so an affected-population estimate cannot be produced "
-            "without inventing it."
-        ),
-        "parameters": damage_engine.DEFAULT_PARAMETERS.__dict__,
-        "limitations": [
-            "Area-level index over built-up surface, not a per-building "
-            "classification.",
-            "Sentinel-1 GRD amplitude change is a weaker damage proxy than "
-            "InSAR coherence change, which requires SLC products this project "
-            "does not ingest.",
-        ],
-        "calculation_version": damage_engine.DAMAGE_VERSION,
-        "disclaimer": DISCLAIMER,
-    }
-
-
-@router.post("/built-up/sync", status_code=202)
-async def sync_built_up_surface(
-    epoch: int = Query(built_up_service.DEFAULT_EPOCH, ge=1975, le=2020),
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_operator),
-):
-    """Refresh built-up surface per district from GHSL. Operators only.
-
-    Damage assessment cannot run without this: a backscatter change over a
-    district says nothing about buildings unless the built-up area is known.
-    GHSL publishes at five-year epochs, so this is run when a new epoch lands,
-    not on the ingestion cadence.
-    """
-    try:
-        result = await built_up_service.sync_built_up(db, epoch=epoch)
-    except built_up_service.BuiltUpUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    db.add(
-        AuditLog(
-            actor=user.username,
-            actor_role=user.role,
-            action="built_up.sync",
-            entity_type="region_geometry_stats",
-            entity_id=str(epoch),
-            detail=result.to_json(),
-        )
-    )
-    await db.commit()
-    return {"status": "success", **result.to_json()}
 
 
 @router.get("/audit-logs")
