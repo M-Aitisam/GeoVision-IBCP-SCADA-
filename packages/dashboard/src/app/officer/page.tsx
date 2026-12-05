@@ -6,6 +6,8 @@
 import Link from 'next/link'
 import { Bell, FilePlus2, CloudSun, Gauge, Satellite, Siren, Sprout, Waves } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
+import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
+import { MetricChart } from '@/components/officer/charts'
 import { AsOf, DatasetList, HazardTile, NotAssigned, QuickLink, ReportStatus, SectionTitle } from '@/components/officer/parts'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
@@ -18,7 +20,7 @@ import { MAX_AGE_DAYS, districtName, formatDate, levelTone } from '@/lib/officer
 import { apiErrorMessage } from '@/utils/axios'
 
 function Overview() {
-  const { regionId } = useSelectedDistrict()
+  const { regionId, select } = useSelectedDistrict()
   const overview = useOfficerOverview()
 
   if (overview.isLoading) return <Panel flush><PanelLoading rows={6} /></Panel>
@@ -32,7 +34,7 @@ function Overview() {
   const q = `?region=${encodeURIComponent(card.region_id)}`
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <section className="gv-enter flex flex-col gap-4 rounded border border-line bg-surface p-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-micro font-semibold uppercase tracking-[0.2em] text-content-subtle">Assigned district</p>
@@ -42,15 +44,31 @@ function Overview() {
             {card.area_km2 ? ` · ${Math.round(card.area_km2).toLocaleString('en-US')} km²` : ''}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href={`/officer/reports${q}&new=1`}>
-            <Button size="md"><FilePlus2 className="h-4 w-4" /> New field report</Button>
+        {/* Field-app sized: the two actions an officer takes most, big
+            enough to hit with a thumb, full width on a phone. */}
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+          <Link href={`/officer/reports${q}&new=1`} className="contents">
+            <Button size="lg" className="w-full sm:w-auto"><FilePlus2 className="h-5 w-5" /> New field report</Button>
           </Link>
-          <Link href={`/officer/incidents${q}`}>
-            <Button size="md" variant="secondary"><Siren className="h-4 w-4" /> Report incident</Button>
+          <Link href={`/officer/incidents${q}`} className="contents">
+            <Button size="lg" variant="secondary" className="w-full sm:w-auto"><Siren className="h-5 w-5" /> Report incident</Button>
           </Link>
         </div>
       </section>
+
+      {/* What the satellites see: the districts in 3D, and the vegetation
+          trend behind the drought and crop scores. */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <DistrictGlance3D regionId={card.region_id} onSelect={select} mapHref={`/officer/map${q}`} />
+        <MetricChart
+          regionId={card.region_id}
+          metric="ndvi"
+          dataset="mod13q1"
+          title="Vegetation health (NDVI, MODIS 16-day)"
+          days={730}
+          colour="hsl(var(--gv-domain-agriculture))"
+        />
+      </div>
 
       <section>
         <SectionTitle action={<QuickLink href={`/officer/map${q}`}>Open risk map</QuickLink>}>Current risk</SectionTitle>

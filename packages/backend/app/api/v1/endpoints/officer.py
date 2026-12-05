@@ -345,7 +345,12 @@ async def officer_map(response: Response, db: AsyncSession = Depends(get_db),
         select(Alert).where(Alert.region_id.in_(region_ids or [""]), Alert.status.in_(OPEN_ALERT_STATES))
         .order_by(desc(Alert.reference_date))
     )).scalars().all()
-    response.headers["Cache-Control"] = "private, max-age=300"
+    # no-cache, not max-age: the answer depends on the officer's district
+    # assignment, which an administrator can change at any moment. A browser
+    # holding a five-minute copy from before the assignment showed "District
+    # boundaries are unavailable" next to a profile that said the districts
+    # were assigned. The dashboard's own query cache still avoids refetching.
+    response.headers["Cache-Control"] = "private, no-cache"
     return {
         "region_ids": region_ids,
         "boundaries": {"type": "FeatureCollection", "features": boundaries},

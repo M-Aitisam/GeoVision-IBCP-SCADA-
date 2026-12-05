@@ -243,6 +243,9 @@ export const HAZARD_LABELS: Record<string, string> = {
   // because a district can be Moderate now and predicted Severe in two weeks —
   // two alerts an operator needs to tell apart at a glance.
   drought_forecast: 'Drought forecast',
+  // Raised when an operator confirms a high or critical field report
+  // (backend services/field_alerts), not by satellite analytics.
+  field_incident: 'Field incident',
 }
 
 export function hazardLabel(hazard: string | null | undefined): string {

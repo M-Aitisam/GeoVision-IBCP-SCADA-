@@ -19,6 +19,7 @@ import Badge from '@/components/ui/Badge'
 import { Panel } from '@/components/ui/Card'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useOfficerMap } from '@/hooks/useOfficer'
+import Button from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
 import { MAX_AGE_DAYS, floodCheckResult, formatDate, freshness, levelLabel, levelTone } from '@/lib/officer'
 import { STEP_COLOURS, severityColour } from '@/lib/severity'
@@ -115,9 +116,14 @@ function RiskMap() {
           </div>
           <div className="h-[60vh] min-h-[360px]">
             {data.boundaries.features.length === 0 ? (
-              <p className="p-6 text-caption text-content-subtle">
-                District boundaries are unavailable{data.boundary_note ? `: ${data.boundary_note}` : '.'}
-              </p>
+              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                <p className="max-w-md text-caption text-content-subtle">
+                  District boundaries are unavailable{data.boundary_note ? `: ${data.boundary_note}` : '.'}
+                </p>
+                <Button variant="secondary" size="sm" onClick={() => map.refetch()} disabled={map.isFetching}>
+                  {map.isFetching ? 'Loading…' : 'Reload map'}
+                </Button>
+              </div>
             ) : (
               <ChoroplethMapLazy
                 geojson={data.boundaries as unknown as FeatureCollection}

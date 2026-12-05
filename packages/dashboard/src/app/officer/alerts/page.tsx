@@ -21,6 +21,16 @@ import { apiErrorMessage } from '@/utils/axios'
 const HAZARD: Record<string, string> = {
   drought: 'Drought', flood: 'Flood', heat_stress: 'Heat stress', crop_stress: 'Agricultural stress',
   multi_hazard: 'Combined risk', building_damage: 'Building damage',
+  field_incident: 'Field incident',
+}
+
+/** The card's left edge in the severity colour: red for critical, amber for watch. */
+const EDGE: Record<string, string> = {
+  critical: 'border-l-sev-critical',
+  high: 'border-l-sev-high',
+  watch: 'border-l-sev-watch',
+  ok: 'border-l-sev-ok',
+  unknown: 'border-l-sev-unknown',
 }
 
 function Alerts() {
@@ -90,7 +100,11 @@ function Alerts() {
         <ul key={state} className="gv-swap space-y-2">
           {shown.map((a) => (
             <li key={a.alert_id}
-              className={cn('rounded border px-4 py-3 transition-colors duration-gv', a.read ? 'border-line bg-surface' : 'border-brand/40 bg-brand/5')}>
+              className={cn(
+                'rounded border border-l-4 px-4 py-3 transition-colors duration-gv',
+                a.read ? 'border-line bg-surface' : 'border-brand/40 bg-brand/5',
+                EDGE[levelTone(a.severity)]
+              )}>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="flex items-center gap-2 text-label font-semibold">
