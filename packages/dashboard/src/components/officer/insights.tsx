@@ -22,6 +22,7 @@ export const HAZARD_NAME: Record<string, string> = {
   crop_stress: 'Agricultural stress',
   heat_stress: 'Heat stress',
   building_damage: 'Building damage',
+  field_incident: 'Field incident',
 }
 
 function signed(n: number): string {

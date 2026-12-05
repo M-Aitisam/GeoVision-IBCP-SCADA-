@@ -34,6 +34,7 @@ from app.databases.timestampdb.intelligence import Alert, AuditLog
 from app.databases.timestampdb.models import utcnow
 from app.db.database import get_db
 from app.db.models import User
+from app.services import field_alerts
 
 router = APIRouter()
 
@@ -184,6 +185,12 @@ async def review_report(
     report.review_notes = request.review_notes
     report.updated_at = utcnow()
 
+    # A confirmed high or critical report becomes an alert for its district,
+    # in the same transaction as the review. See services/field_alerts.
+    alert_id = None
+    if request.verification_status == "CONFIRMED":
+        alert_id = await field_alerts.raise_for_confirmed_report(db, report, user.username)
+
     db.add(
         AuditLog(
             actor=user.username, actor_role=user.role, action="field_report.review",
@@ -192,11 +199,13 @@ async def review_report(
                 "from": previous,
                 "to": request.verification_status,
                 "notes": request.review_notes,
+                "region_id": report.region_id,
+                "alert_id": alert_id,
             },
         )
     )
     await db.commit()
-    return {"status": "success", "report": _report_json(report)}
+    return {"status": "success", "report": _report_json(report), "alert_id": alert_id}
 
 
 # ---------------------------------------------------------------------------

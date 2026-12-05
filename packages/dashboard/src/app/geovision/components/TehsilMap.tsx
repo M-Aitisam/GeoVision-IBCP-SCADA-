@@ -518,6 +518,9 @@ export default function TehsilMap({
               onSelect={selectAndOpen}
               styleKey={`${layer}:${view.valueCount}:${layerLoading}:${columnHeights ? 'c' : 'f'}`}
               ariaLabel={`3D district map, ${view.label} layer`}
+              // No WebGL on this device: fall back to the flat map rather
+              // than leave an explanation where the map should be.
+              onUnavailable={() => setDimension('2d')}
               overlay={damageOverlay ?? overlay}
             />
           ) : (

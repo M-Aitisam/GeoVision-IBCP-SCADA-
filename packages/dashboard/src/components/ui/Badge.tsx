@@ -58,10 +58,12 @@ export function severityTone(severity: string | null | undefined): BadgeTone {
       return 'ok'
     case 'MINOR':
     case 'WATCH':
+    case 'ADVISORY':
     case 'MODERATE':
       return 'watch'
     case 'MAJOR':
     case 'HIGH':
+    case 'WARNING':
     case 'SEVERE':
       return 'high'
     case 'CRITICAL':

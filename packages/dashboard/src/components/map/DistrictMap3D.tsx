@@ -80,6 +80,12 @@ export interface DistrictMap3DProps {
   styleKey: string
   overlay?: MapOverlay | null
   ariaLabel: string
+  /**
+   * Called once when the 3D map cannot start (no WebGL). Callers that can
+   * show the 2D map instead pass this and switch, rather than leaving the
+   * user on an explanation.
+   */
+  onUnavailable?: (reason: string) => void
 }
 
 function prefersReducedMotion(): boolean {
@@ -122,12 +128,15 @@ export default function DistrictMap3D({
   styleKey,
   overlay,
   ariaLabel,
+  onUnavailable,
 }: DistrictMap3DProps) {
   const container = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markers = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLDivElement }>>(new Map())
   const [ready, setReady] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const onUnavailableRef = useRef(onUnavailable)
+  onUnavailableRef.current = onUnavailable
   const theme = useResolvedTheme()
 
   // Latest callbacks, read by map event handlers bound once.
@@ -212,7 +221,9 @@ export default function DistrictMap3D({
       })
     } catch (err) {
       // No WebGL (old GPU, disabled acceleration, some VMs). Say so; the 2D map still works.
-      setFailure(err instanceof Error ? err.message : String(err))
+      const reason = err instanceof Error ? err.message : String(err)
+      setFailure(reason)
+      onUnavailableRef.current?.(reason)
       return
     }
     mapRef.current = map
