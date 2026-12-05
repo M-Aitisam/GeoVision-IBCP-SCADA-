@@ -12,6 +12,14 @@ from __future__ import annotations
 # weights are its multi-class equivalent. "none" disables it.
 CLASS_WEIGHT = "balanced"
 
+# Manual per-class weights, {class index: weight} (0 Normal, 1 Watch,
+# 2 Moderate, 3 Severe, 4 Extreme). None = use CLASS_WEIGHT above. When set,
+# the tabular trainers (training/extended_common.py) use these instead of
+# "balanced"; override per run with --class-weights "0:20,1:1,2:1,3:5,4:1".
+# Balanced gives Normal about x75 (0.49% of training rows), which overfits it
+# (MODEL_INVESTIGATION_2026_12.md, section 1).
+MANUAL_CLASS_WEIGHTS: dict[int, float] | None = None
+
 # Recency weighting: weight = exp(-(years before train_end) / tau).
 # None disables it. See training/weights.py.
 TIME_DECAY_TAU_YEARS: float | None = None

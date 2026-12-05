@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from preprocess.config import PACKAGE_DIR
-from training import evaluate, seeds as seed_utils
+from training import config as cfg, evaluate, seeds as seed_utils
 from training.data import RESULTS_ROOT, TRAINED_DIR, file_size_mb, load_metadata, load_splits, targets
 from training.weights import sample_weights
 
@@ -34,16 +34,37 @@ evaluate.RESULTS_DIR = EXT_DIR  # redirect save_proba / save_report / load_proba
 EXCLUDED_FEATURES = ("year",)
 
 
+def parse_class_weights(text: str) -> dict[int, float]:
+    """"0:20,1:1,2:1,3:5,4:1" -> {0: 20.0, 1: 1.0, 2: 1.0, 3: 5.0, 4: 1.0}."""
+    try:
+        pairs = (item.split(":") for item in text.split(",") if item.strip())
+        return {int(k): float(v) for k, v in pairs}
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected 'class:weight,...', got {text!r}") from exc
+
+
+def class_weight_setting(manual: dict[int, float] | None = None) -> str | dict[int, float]:
+    """Manual weights if given (flag, then config.MANUAL_CLASS_WEIGHTS), else "balanced"."""
+    if manual is not None:
+        return manual
+    return cfg.MANUAL_CLASS_WEIGHTS if cfg.MANUAL_CLASS_WEIGHTS is not None else "balanced"
+
+
 def parse_args(description: str, argv=None, default_seeds=(42, 43, 44)) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--seeds", type=int, nargs="+", default=list(default_seeds))
+    parser.add_argument("--class-weights", type=parse_class_weights, default=None,
+                        help="manual class weights, e.g. 0:20,1:1,2:1,3:5,4:1 "
+                             "(default: config.MANUAL_CLASS_WEIGHTS, else balanced)")
+    parser.add_argument("--run-name", default=None,
+                        help="name for the saved model and metrics (default: the model's own name)")
     return parser.parse_args(argv)
 
 
 class TabularData:
-    """The Parquet splits as float32 matrices, plus balanced weights."""
+    """The Parquet splits as float32 matrices, plus class weights (balanced unless manual)."""
 
-    def __init__(self):
+    def __init__(self, class_weight: str | dict[int, float] = "balanced"):
         self.metadata = load_metadata()
         splits = load_splits()
         self.features = [f for f in self.metadata["features"] if f not in EXCLUDED_FEATURES]
@@ -53,7 +74,7 @@ class TabularData:
         self.remap = np.full(evaluate.N_CLASSES, -1)
         self.remap[self.classes] = np.arange(len(self.classes))
         self.w_train, self.class_weight = sample_weights(
-            self.y["training"], splits["training"]["observation_date"], class_weight="balanced",
+            self.y["training"], splits["training"]["observation_date"], class_weight=class_weight,
             tau_years=None, reference=pd.Timestamp(self.metadata["config"]["train_end"]))
         # Validation rows whose class never occurs in training can't be scored by
         # a model that only knows the training classes (none here, but be safe).
@@ -102,4 +123,5 @@ def timed_predict(predict: Callable[[np.ndarray], np.ndarray], X: dict) -> tuple
     return proba, time.perf_counter() - started
 
 
-__all__ = ["EXT_DIR", "TRAINED_DIR", "TabularData", "parse_args", "run_seeds", "timed_predict"]
+__all__ = ["EXT_DIR", "TRAINED_DIR", "TabularData", "class_weight_setting", "parse_args", "run_seeds",
+           "timed_predict"]

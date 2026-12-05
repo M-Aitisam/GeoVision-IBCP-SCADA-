@@ -6,13 +6,21 @@ learning rate stays the same whichever factors are on.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 from sklearn.utils.class_weight import compute_class_weight
 
 
-def class_weight_map(y: np.ndarray, mode: str) -> dict[int, float]:
+def class_weight_map(y: np.ndarray, mode: str | Mapping[int, float]) -> dict[int, float]:
+    """Weight per class present in y. `mode` is "balanced", "none", or a
+    manual {class index: weight} mapping (classes it leaves out get 1)."""
     classes = np.unique(y)
+    if isinstance(mode, Mapping):
+        if any(float(w) <= 0 for w in mode.values()):
+            raise ValueError(f"class weights must be positive, got {dict(mode)!r}")
+        return {int(c): float(mode.get(int(c), 1.0)) for c in classes}
     if mode == "none":
         return {int(c): 1.0 for c in classes}
     if mode != "balanced":
@@ -38,7 +46,7 @@ def sample_weights(
     y: np.ndarray,
     dates,
     *,
-    class_weight: str,
+    class_weight: str | Mapping[int, float],
     tau_years: float | None,
     reference: pd.Timestamp,
 ) -> tuple[np.ndarray, dict[int, float]]:
