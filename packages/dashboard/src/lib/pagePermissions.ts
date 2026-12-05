@@ -30,7 +30,7 @@ export type PageMatrix = Record<string, Record<string, boolean>>
  * Which key governs a given nav href.
  *
  * Several sidebar entries open the same route with a different query — Drought
- * and Flood are both /geovision/risk-index, Events and Building Damage are
+ * and Flood are both /geovision/risk-index, Events and District Map are
  * both /geovision — and those ride on their route's key rather than getting
  * one each: they are views of a page, and a policy that permitted the page but
  * hid one of its views would not survive the first person who used a URL.

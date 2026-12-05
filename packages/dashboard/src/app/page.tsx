@@ -15,7 +15,6 @@ import {
   ArrowRight,
   Bell,
   BrainCircuit,
-  Building2,
   CloudRain,
   Cpu,
   Database,
@@ -81,12 +80,6 @@ const FEATURES: { title: string; body: string; icon: LucideIcon; tone: string; s
     title: 'Agricultural Stress Monitoring',
     body: 'Crop stress per district from vegetation condition, rainfall deficit and heat, with the contribution of each input shown beside the score.',
     icon: Sprout, tone: 'text-domain-agriculture', status: 'operational',
-  },
-  {
-    title: 'Building Damage Assessment',
-    body: 'Built-up surface intersected with mapped flood extent, estimating structures as destroyed, partially affected or safe.',
-    icon: Building2, tone: 'text-domain-disaster', status: 'validation',
-    note: 'Estimates from satellite data, to be confirmed on the ground.',
   },
   {
     title: 'Combined District Risk',

@@ -14,7 +14,7 @@ import { RISK_LEVELS } from './severity'
 // ---------------------------------------------------------------------------
 
 /** Map layers the District map understands via ?layer= (see hazardLayers). */
-export type MapLayerParam = 'drought' | 'flood' | 'damage' | 'risk' | 'heat' | 'ndvi' | 'lst' | 'rain' | 'spi'
+export type MapLayerParam = 'drought' | 'flood' | 'risk' | 'heat' | 'ndvi' | 'lst' | 'rain' | 'spi'
 
 function query(params: Record<string, string | null | undefined>): string {
   const q = new URLSearchParams()
@@ -42,8 +42,6 @@ export function layerForHazard(hazard: string | null | undefined): MapLayerParam
   switch (hazard) {
     case 'flood':
       return 'flood'
-    case 'building_damage':
-      return 'damage'
     case 'drought':
       return 'drought'
     case 'heat_stress':
@@ -64,7 +62,6 @@ export function reportTypeForHazard(hazard: string | null | undefined): string {
     case 'drought':
     case 'heat_stress':
     case 'multi_hazard':
-    case 'building_damage':
       return hazard
     default:
       return 'district'

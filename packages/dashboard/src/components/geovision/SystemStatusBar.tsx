@@ -114,8 +114,6 @@ export default function SystemStatusBar({
       ? 'DATA FLOWING'
       : 'NO DATA YET'
 
-  const dbTone: Tone = isError ? 'bad' : 'ok'
-  const dbValue = isError ? 'UNREACHABLE' : 'HEALTHY'
 
   let ingestionTone: Tone = 'ok'
   let ingestionValue = 'HEALTHY'
@@ -141,7 +139,7 @@ export default function SystemStatusBar({
 
   return (
     <div className="bg-canvas border-b border-line">
-      <div className="max-w-[1600px] mx-auto px-1 grid grid-cols-2 md:grid-cols-4 divide-x divide-line">
+      <div className="max-w-[1600px] mx-auto px-1 grid grid-cols-1 sm:grid-cols-3 divide-x divide-line">
         <Item
           icon={Satellite}
           label="Earth Engine"
@@ -153,7 +151,6 @@ export default function SystemStatusBar({
               : 'pipeline has not stored data'
           }
         />
-        <Item icon={Database} label="Database" value={dbValue} tone={dbTone} detail="timestampdb" />
         <Item
           icon={HardDrive}
           label="Ingestion"

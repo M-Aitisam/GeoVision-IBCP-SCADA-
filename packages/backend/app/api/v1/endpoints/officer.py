@@ -61,7 +61,8 @@ CATEGORY_HAZARD = {
     "drought_conditions": "drought",
     "crop_damage": "crop_stress",
     "agricultural_stress": "crop_stress",
-    "infrastructure_damage": "building_damage",
+    # Recorded as a field incident; the building damage module was removed.
+    "infrastructure_damage": None,
     "other_environmental": None,
 }
 SEVERITIES = ("low", "moderate", "high", "critical")

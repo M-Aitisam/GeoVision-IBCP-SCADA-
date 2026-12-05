@@ -359,6 +359,19 @@ export interface PasswordReset {
   message: string
 }
 
+/** What remains of a permanently deleted account: its audit snapshot. */
+export interface DeletedUserRecord {
+  status: 'deleted'
+  event: 'USER DELETED'
+  username: string
+  previous_user_id: string
+  role: string
+  districts: string[]
+  reason: string | null
+  was_soft_deleted: boolean
+  permanent: true
+}
+
 export interface NewAdminUser {
   username: string
   email: string
@@ -595,9 +608,15 @@ export const adminApi = {
    * Soft delete. The row survives so the audit log's references stay
    * meaningful; the account is hidden from the list and disabled at once.
    */
-  deleteUser: async (userId: string) => {
-    const { data } = await apiClient.delete<AdminUser>(
-      `/auth/users/${encodeURIComponent(userId)}`
+  /**
+   * Delete an account permanently. The row, its sessions and assignments are
+   * removed, its username can be used again, and a USER DELETED entry stays
+   * in the audit log. Also purges an account soft-deleted earlier.
+   */
+  deleteUser: async (userId: string, reason?: string) => {
+    const { data } = await apiClient.delete<DeletedUserRecord>(
+      `/auth/users/${encodeURIComponent(userId)}`,
+      { params: reason ? { reason } : undefined }
     )
     return data
   },

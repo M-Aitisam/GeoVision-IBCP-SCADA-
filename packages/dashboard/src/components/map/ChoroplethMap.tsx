@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { GeoJSON, MapContainer, Pane, Popup, useMap } from 'react-leaflet'
 
 import Basemap from '@/components/map/Basemap'
+import type { BasemapStyle } from '@/components/map/basemapUrls'
 
 import { STEP_COLOURS } from '@/lib/severity'
 
@@ -117,10 +118,15 @@ export interface ChoroplethMapProps {
   /** Regions outside the active filter recede instead of vanishing. */
   dimmed?: (regionId: string) => boolean
   ariaLabel: string
-  /** Extra geometry drawn above the districts (flood extent, building
-   *  damage). Not interactive unless `onFeatureClick` is given, so by default
+  /** Extra geometry drawn above the districts (flood extent). Not interactive unless `onFeatureClick` is given, so by default
    *  clicks still reach the district underneath. */
   overlay?: MapOverlay | null
+  /** Basemap tiles under the districts. Defaults to the theme's grey canvas. */
+  basemap?: BasemapStyle
+  /** District fill opacity; lighter over imagery so the ground shows through. */
+  fillOpacity?: number
+  /** Draw district boundary lines. The selected district is always outlined. */
+  boundaries?: boolean
 }
 
 export interface MapOverlay {
@@ -163,6 +169,9 @@ export default function ChoroplethMap({
   dimmed,
   ariaLabel,
   overlay,
+  basemap = 'default',
+  fillOpacity = 0.78,
+  boundaries = true,
 }: ChoroplethMapProps) {
   const safe = useMemo(() => renderableFeatures(geojson), [geojson])
   const safeOverlay = useMemo(
@@ -176,9 +185,9 @@ export default function ChoroplethMap({
     const selected = id === selectedId
     return {
       fillColor: colourFor(id) ?? STEP_COLOURS.unknown,
-      fillOpacity: isDimmed ? 0.15 : 0.78,
+      fillOpacity: isDimmed ? 0.15 : fillOpacity,
       color: selected ? HIGHLIGHT : '#64748b',
-      weight: selected ? 2.5 : 0.6,
+      weight: selected ? 2.5 : boundaries ? 0.6 : 0,
       opacity: isDimmed ? 0.35 : 1,
     }
   }
@@ -207,10 +216,10 @@ export default function ChoroplethMap({
         style={{ height: '100%', width: '100%', background: 'transparent' }}
         className="z-0"
       >
-        <Basemap />
+        <Basemap style={basemap} />
         <GeoJSON
           // react-leaflet does not diff styles; remounting re-runs style().
-          key={`${styleKey}:${selectedId ?? ''}:${safe.features.length}`}
+          key={`${styleKey}:${selectedId ?? ''}:${safe.features.length}:${fillOpacity}:${boundaries ? 1 : 0}`}
           data={safe}
           style={style}
           onEachFeature={onEachFeature}

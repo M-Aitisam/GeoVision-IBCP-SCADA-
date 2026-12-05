@@ -43,8 +43,6 @@ vi.mock('@/hooks/useGeovision', () => ({
       regions: extentState.features.length ? [{ region_id: '40308', observation_date: '2026-09-02' }] : [],
       provenance: { threshold_db: -15 },
     }),
-  useBuildingDamageGeojson: () => ok({ geojson: { type: 'FeatureCollection', features: [] } }),
-  useDamageAssessments: () => ok({ assessments: [] }),
   useFloodProgression: () => ok({ points: [] }),
 }))
 
@@ -78,8 +76,22 @@ vi.mock('@/hooks/useOperations', () => ({
 
 // The map engines need a canvas/WebGL; the legend and controls do not.
 vi.mock('@/components/map/ChoroplethMapLazy', () => ({
-  default: (props: { ariaLabel: string; onSelect: (id: string | null, at: null) => void }) => (
-    <div data-testid="map-2d" aria-label={props.ariaLabel}>
+  default: (props: {
+    ariaLabel: string
+    onSelect: (id: string | null, at: null) => void
+    basemap?: string
+    boundaries?: boolean
+    fillOpacity?: number
+    geojson: { features: unknown[] }
+  }) => (
+    <div
+      data-testid="map-2d"
+      aria-label={props.ariaLabel}
+      data-basemap={props.basemap}
+      data-boundaries={String(props.boundaries)}
+      data-opacity={String(props.fillOpacity)}
+      data-count={String(props.geojson.features.length)}
+    >
       <button type="button" onClick={() => props.onSelect('23614', null)}>
         pick Lahore
       </button>
@@ -163,7 +175,7 @@ describe('TehsilMap legend and 3D view', () => {
     expect(legend().getByText('3D view')).toBeInTheDocument()
     expect(legend().getByText('Height: 100 − drought score (taller = drier)')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Terrain' }))
+    fireEvent.click(screen.getByRole('button', { name: '3D relief' }))
     expect(screen.getByTestId('map-3d')).toHaveAttribute('data-terrain', 'true')
     expect(legend().getByText(/measured elevation/)).toBeInTheDocument()
 
@@ -184,5 +196,75 @@ describe('TehsilMap legend and 3D view', () => {
     fireEvent.change(input, { target: { value: 'nasir' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.getByRole('region', { name: 'Details for Nasirabad District' })).toBeInTheDocument()
+  })
+})
+
+describe('TehsilMap map controls', () => {
+  beforeEach(() => {
+    extentState.features = []
+    window.localStorage.clear()
+  })
+
+  it('switches the basemap style, lightens the fill over imagery and remembers the choice', () => {
+    render(<TehsilMap />)
+    const styles = within(screen.getByRole('group', { name: 'Map style' }))
+    for (const name of ['Default', 'Street', 'Satellite', 'Hybrid', 'Terrain']) {
+      expect(styles.getByRole('button', { name })).toBeInTheDocument()
+    }
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-basemap', 'default')
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-opacity', '0.78')
+
+    fireEvent.click(styles.getByRole('button', { name: 'Satellite' }))
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-basemap', 'satellite')
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-opacity', '0.5')
+    expect(styles.getByRole('button', { name: 'Satellite' })).toHaveAttribute('aria-pressed', 'true')
+    expect(window.localStorage.getItem('gv.map.basemap')).toBe('satellite')
+  })
+
+  it('keeps the hazard layer and its legend when the basemap changes', () => {
+    render(<TehsilMap />)
+    fireEvent.click(screen.getByRole('radio', { name: /^Risk/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hybrid' }))
+    expect(legend().getByText('Combined multi-hazard risk')).toBeInTheDocument()
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('aria-label', 'District map, Risk layer')
+  })
+
+  it('filters the map and the search list to one province', () => {
+    render(<TehsilMap />)
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-count', '2')
+    fireEvent.change(screen.getByLabelText('Province filter'), { target: { value: 'Punjab' } })
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-count', '1')
+    expect(screen.getByText(/1 districts in Punjab/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Province filter'), { target: { value: '' } })
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-count', '2')
+  })
+
+  it('toggles district boundary lines', () => {
+    render(<TehsilMap />)
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-boundaries', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Boundaries' }))
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-boundaries', 'false')
+  })
+
+  it('opens street-level view for the selected district without exposing any key', () => {
+    render(<TehsilMap />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick Lahore' }))
+    fireEvent.click(screen.getByRole('button', { name: /Street level/ }))
+    const panel = screen.getByRole('region', { name: 'Street-level view' })
+    expect(within(panel).getByText(/Centre of Lahore District/)).toBeInTheDocument()
+    // No key is configured in tests: no embed, but the keyless Maps link works.
+    expect(panel.querySelector('iframe')).toBeNull()
+    expect(within(panel).getByText(/not configured/)).toBeInTheDocument()
+    expect(within(panel).getByRole('link', { name: /Open in Google Maps/ }).getAttribute('href')).toMatch(
+      /^https:\/\/www\.google\.com\/maps\/@\?api=1&map_action=pano&viewpoint=31\.\d+,74\.\d+$/
+    )
+  })
+
+  it('resets the view by clearing the selection', () => {
+    render(<TehsilMap />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick Lahore' }))
+    expect(screen.getByRole('region', { name: 'Details for Lahore District' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Reset view/ }))
+    expect(screen.queryByRole('region', { name: 'Details for Lahore District' })).not.toBeInTheDocument()
   })
 })

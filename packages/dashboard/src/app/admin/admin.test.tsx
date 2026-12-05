@@ -954,8 +954,15 @@ describe('user CRUD on the admin users page', () => {
 
   it('will not delete until the username is typed', async () => {
     const remove = vi.spyOn(adminApi, 'deleteUser').mockResolvedValue({
-      ...USERS[2],
-      deleted_at: '2026-10-16T00:00:00Z',
+      status: 'deleted',
+      event: 'USER DELETED',
+      username: 'chand',
+      previous_user_id: '3',
+      role: USERS[2].role,
+      districts: [],
+      reason: null,
+      was_soft_deleted: false,
+      permanent: true,
     })
     await openUsersAs('super_admin')
 
@@ -970,7 +977,7 @@ describe('user CRUD on the admin users page', () => {
     expect(confirm).toBeEnabled()
 
     await userEvent.click(confirm)
-    await waitFor(() => expect(remove).toHaveBeenCalledWith('3'))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('3', undefined))
   })
 
   it('stays disabled when the wrong username is typed', async () => {

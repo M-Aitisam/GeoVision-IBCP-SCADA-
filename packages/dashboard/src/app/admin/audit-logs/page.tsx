@@ -235,6 +235,13 @@ function AuditLogs() {
                         )}
                       </td>
                       <td className="px-3 py-1.5">
+                        {e.action === 'user.deleted' && (
+                          // Permanent deletions are the one record of an
+                          // account that no longer exists; label them plainly.
+                          <span className="mb-0.5 block w-fit rounded-sm bg-sev-critical-soft px-1.5 py-0.5 text-micro font-semibold uppercase tracking-wide text-sev-critical">
+                            User deleted
+                          </span>
+                        )}
                         <code className="text-micro text-content">{e.action}</code>
                       </td>
                       <td className="px-3 py-1.5 text-content-muted">

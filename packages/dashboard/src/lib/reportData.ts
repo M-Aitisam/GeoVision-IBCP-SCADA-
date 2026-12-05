@@ -11,7 +11,6 @@
 //   - recommendations appear only where the project has a documented source
 //     (proposal §9.6 risk actions keyed by the backend level)
 import { categoricalColour, paletteFor } from '@/components/geovision/mapScales'
-import { CLASS_COLOUR, type DamageSummary } from '@/services/api/buildingDamageApi'
 import type {
   HazardRegion,
   HierarchyResponse,
@@ -45,7 +44,6 @@ export type ReportType =
   | 'flood'
   | 'heat_stress'
   | 'multi_hazard'
-  | 'building_damage'
   | 'district'
 export type SectionKey = 'summary' | 'map' | 'scores' | 'charts' | 'alerts' | 'recommendations'
 
@@ -64,7 +62,6 @@ export const REPORT_TYPES: Array<{ key: ReportType; label: string; description: 
   { key: 'heat_stress', label: 'Heat stress report', description: 'Heat stress hazard scores, latest analytics cycle' },
   { key: 'flood', label: 'Flood report', description: 'Flood hazard scores, latest analytics cycle' },
   { key: 'multi_hazard', label: 'Multi-hazard risk report', description: 'Risk index with drought and flood components' },
-  { key: 'building_damage', label: 'Building damage report', description: 'Module 9.5 building-level damage from pre/post-flood Sentinel-1' },
   { key: 'district', label: 'District summary', description: 'Everything known about one district' },
 ]
 
@@ -87,8 +84,6 @@ export interface ReportSources {
   latest?: RegionsResponse
   referenceDate?: string | null
   alerts?: AlertRecord[]
-  /** Module 9.5 summary (latest assessment per district). */
-  damage?: DamageSummary
   district?: {
     detail: DroughtScoreDetail | null | undefined
     observations: RegionDetail | undefined
@@ -159,12 +154,6 @@ export function reportAvailability(
       ? { available: true, reason: null }
       : { available: false, reason: 'No Module 9.2 drought scores exist for this area yet.' }
   }
-  if (type === 'building_damage') {
-    const n = (sources.damage?.districts ?? []).filter((d) => scope(d.region_id, d.province)).length
-    return n > 0
-      ? { available: true, reason: null }
-      : { available: false, reason: 'No building damage assessment is available for this event.' }
-  }
   if (type === 'conditions') {
     const n = (sources.latest?.regions ?? []).filter(
       (r) => scope(r.region_id, r.province) && Object.values(r.metrics).some((m) => m?.value != null)
@@ -214,7 +203,6 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
     flood: ['flood'],
     heat_stress: ['heat_stress'],
     multi_hazard: ['multi_hazard', 'drought', 'flood'],
-    building_damage: ['building_damage'],
     district: null,
   }
   const hazards = alertHazards[config.type]
@@ -276,79 +264,6 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
       },
       chart: { kind: 'bar', title: 'Districts per drought tier', bars: countBars(rows, (r) => r.severity, [...DROUGHT_TIERS]) },
       recommendations: { items: [], source: null, note: 'The backend produces no recommended actions for drought scores, so none are included.' },
-      notes,
-    }
-  }
-
-  if (config.type === 'building_damage') {
-    const rows = (sources.damage?.districts ?? []).filter((d) => scope(d.region_id, d.province))
-    // Totals summed from building counts in scope — never averaged percentages.
-    const sum = (f: (d: (typeof rows)[number]) => number) => rows.reduce((a, d) => a + f(d), 0)
-    const destroyed = sum((d) => d.destroyed)
-    const partial = sum((d) => d.partial)
-    const safe = sum((d) => d.safe)
-    const insufficient = sum((d) => d.insufficient_data)
-    const assessed = destroyed + partial + safe
-    const density = assessed ? ((destroyed + partial) / assessed) * 100 : null
-    const band = (v: number | null) =>
-      v === null ? STEP_COLOURS.unknown : v >= 50 ? CLASS_COLOUR.DESTROYED : v >= 25 ? CLASS_COLOUR.PARTIAL : CLASS_COLOUR.SAFE
-    notes.push(
-      'Building-level change: |σ⁰ post − σ⁰ pre| / σ⁰ pre × 100 on linear Sentinel-1 VV intensity per footprint; >50% destroyed, 25–50% partial, <25% safe.',
-      'Damage density = (destroyed + partial) / assessed buildings × 100. Insufficient-data buildings are excluded and never counted as safe.',
-      sources.damage?.population_status ?? 'Population estimate unavailable',
-      sources.damage?.tehsil_note ?? 'Tehsil aggregation is unavailable.',
-      `GeoJSON: /api/v1/intelligence/damage/buildings/geojson${config.regionId ? `?region_id=${config.regionId}` : ''}`
-    )
-    return {
-      ...base,
-      summary: [
-        { label: 'Districts assessed', value: String(rows.length) },
-        { label: 'Buildings assessed', value: String(assessed) },
-        { label: 'Destroyed', value: String(destroyed) },
-        { label: 'Partial damage', value: String(partial) },
-        { label: 'Safe', value: String(safe) },
-        { label: 'Insufficient data', value: String(insufficient) },
-        { label: 'Damage density', value: density === null ? NA : `${density.toFixed(1)}%` },
-        { label: 'Affected population', value: 'Population estimate unavailable' },
-      ],
-      map: {
-        colours: Object.fromEntries(rows.map((d) => [d.region_id, band(d.damage_density_pct)])),
-        include: rows.map((d) => d.region_id),
-        legend: [
-          { label: 'Damage density ≥ 50%', colour: CLASS_COLOUR.DESTROYED },
-          { label: '25–50%', colour: CLASS_COLOUR.PARTIAL },
-          { label: '< 25%', colour: CLASS_COLOUR.SAFE },
-          { label: 'Not assessed', colour: STEP_COLOURS.unknown },
-        ],
-      },
-      table: {
-        title: 'Building damage by district',
-        columns: ['District', 'Province', 'Assessed', 'Destroyed', 'Partial', 'Safe', 'Insufficient', 'Damage density', 'Post-flood to'],
-        rows: [...rows]
-          .sort((a, b) => (b.damage_density_pct ?? -1) - (a.damage_density_pct ?? -1))
-          .map((d) => [
-            d.district ?? d.region_id,
-            d.province ?? NA,
-            String(d.assessed),
-            String(d.destroyed),
-            String(d.partial),
-            String(d.safe),
-            String(d.insufficient_data),
-            d.damage_density_pct === null ? NA : `${d.damage_density_pct.toFixed(1)}%`,
-            d.post_window_end ? formatDay(d.post_window_end) : NA,
-          ]),
-      },
-      chart: {
-        kind: 'bar',
-        title: 'Buildings by damage class',
-        bars: [
-          { label: 'Destroyed', value: destroyed, colour: CLASS_COLOUR.DESTROYED },
-          { label: 'Partial', value: partial, colour: CLASS_COLOUR.PARTIAL },
-          { label: 'Safe', value: safe, colour: CLASS_COLOUR.SAFE },
-          { label: 'Insufficient data', value: insufficient, colour: CLASS_COLOUR.INSUFFICIENT_DATA },
-        ],
-      },
-      recommendations: { items: [], source: null, note: 'The backend produces no recommended actions for building damage, so none are included.' },
       notes,
     }
   }

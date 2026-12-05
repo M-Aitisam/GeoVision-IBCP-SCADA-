@@ -1,5 +1,8 @@
 # packages/backend/tests/test_combined_risk_96.py
-"""Module 9.6: the combined risk score uses the flood and damage stages' results.
+"""Module 9.6: the combined risk score uses the flood stage's results.
+
+Building damage was removed from the platform; a stale damage score must not
+reach the fusion.
 
 Before this, the hazards stage passed `HAZARD_FLOOD: None` unconditionally,
 so the fused index never contained flood even on days a flood was detected,
@@ -36,12 +39,10 @@ def _three():
 # --- pure helpers -----------------------------------------------------------
 
 
-def test_damage_weights_only_when_damage_was_scored():
-    assert hz.fusion_weights({**_three(), hz.HAZARD_DAMAGE: None}) is hz.MULTI_HAZARD_WEIGHTS
-    unscored = _result(hz.HAZARD_DAMAGE, None, level="INSUFFICIENT_DATA")
-    assert hz.fusion_weights({**_three(), hz.HAZARD_DAMAGE: unscored}) is hz.MULTI_HAZARD_WEIGHTS
-    scored = _result(hz.HAZARD_DAMAGE, 40.0)
-    assert hz.fusion_weights({**_three(), hz.HAZARD_DAMAGE: scored}) is hz.MULTI_HAZARD_WEIGHTS_WITH_DAMAGE
+def test_fusion_weights_never_include_building_damage():
+    stray = _result("building_damage", 90.0)
+    assert hz.fusion_weights({**_three(), "building_damage": stray}) is hz.MULTI_HAZARD_WEIGHTS
+    assert "building_damage" not in hz.MULTI_HAZARD_WEIGHTS
 
 
 def test_coverage_names_missing_hazards():
@@ -132,12 +133,13 @@ def test_stage_reports_unassessed_flood_as_missing_not_zero(monkeypatch):
     assert fused["score"] == pytest.approx(expected, abs=0.1)
 
 
-def test_stage_switches_to_damage_weights_when_damage_was_assessed(monkeypatch):
+def test_a_stale_damage_score_does_not_reach_the_combined_risk(monkeypatch):
     events = {
         ("40308", hz.HAZARD_FLOOD): _result(hz.HAZARD_FLOOD, 70.0),
-        ("40308", hz.HAZARD_DAMAGE): _result(hz.HAZARD_DAMAGE, 50.0),
+        ("40308", "building_damage"): _result("building_damage", 95.0),
     }
     fused, _ = _run_stage(monkeypatch, events)
-    weights = {c["component"]: c["weight"] for c in fused["contributors"]["items"]}
-    assert weights[hz.HAZARD_DAMAGE] == hz.MULTI_HAZARD_WEIGHTS_WITH_DAMAGE[hz.HAZARD_DAMAGE]
+    components = {c["component"] for c in fused["contributors"]["items"]}
+    assert "building_damage" not in components
     assert fused["contributors"]["coverage"]["complete"] is True
+    assert set(fused["contributors"]["coverage"]["assessed"]) == set(hz.MULTI_HAZARD_WEIGHTS)

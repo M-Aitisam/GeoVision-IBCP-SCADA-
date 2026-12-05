@@ -19,7 +19,6 @@ import type { DroughtScoreItem } from '@/services/api/operationsApi'
 import {
   bandRangeLabels,
   DROUGHT_TIER_BANDS,
-  DAMAGE_LEVELS,
   FLOOD_NEW_WATER_BANDS,
   HAZARD_SCORE_BANDS,
   RISK_SCORE_BANDS,
@@ -40,7 +39,6 @@ export type HazardLayerKey =
   | 'heat'
   | 'crop'
   | 'flood'
-  | 'damage'
   | 'risk'
 
 export const HAZARD_LAYERS: Array<{ key: HazardLayerKey; label: string; source: string }> = [
@@ -62,12 +60,6 @@ export const HAZARD_LAYERS: Array<{ key: HazardLayerKey; label: string; source: 
       'Agricultural (crop) stress hazard score from NDVI, EVI, rainfall and LST anomalies, latest analytics cycle (/intelligence/hazards)',
   },
   { key: 'flood', label: 'Flood', source: 'Flood hazard score, latest analytics cycle (/intelligence/hazards)' },
-  {
-    key: 'damage',
-    label: 'Building damage',
-    source:
-      'Area-level damage index from Sentinel-1 amplitude change over built-up surface (/intelligence/damage). Not a per-building count.',
-  },
   { key: 'risk', label: 'Risk', source: 'Multi-hazard risk index, latest analytics cycle' },
 ]
 
@@ -78,7 +70,6 @@ export interface LayerData {
   flood?: Map<string, HazardRegion>
   heat?: Map<string, HazardRegion>
   crop?: Map<string, HazardRegion>
-  damage?: Map<string, HazardRegion>
   risk?: Map<string, HazardRegion>
   /** Risk bands as /intelligence/hazards served them, when it did. */
   riskBands?: RiskBand[]
@@ -151,22 +142,17 @@ function fmt(value: number | null | undefined, decimals: number, unit = ''): str
   return `${value.toFixed(decimals)}${unit ? ` ${unit}` : ''}`
 }
 
-const HAZARD_LEGEND_TITLES: Record<'flood' | 'heat' | 'crop' | 'damage' | 'risk', string> = {
+const HAZARD_LEGEND_TITLES: Record<'flood' | 'heat' | 'crop' | 'risk', string> = {
   flood: 'Flood hazard level (backend)',
   heat: 'Heat stress level (backend, 0–100, higher = more severe)',
   crop: 'Crop stress level (backend, 0–100, higher = more severe)',
-  // The title says "of built-up area" because the index is an area statistic.
-  // Labelling it "building damage" alone would invite reading the classes as
-  // counts of buildings, which Sentinel-1 GRD cannot support.
-  damage: 'Damage class of built-up area (backend, area-level not per-building)',
   risk: 'Risk level (backend)',
 }
 
-const HAZARD_HEADINGS: Record<'flood' | 'heat' | 'crop' | 'damage' | 'risk', string> = {
+const HAZARD_HEADINGS: Record<'flood' | 'heat' | 'crop' | 'risk', string> = {
   flood: 'Flood — hazard level',
   heat: 'Heat stress',
   crop: 'Agricultural stress — crop condition',
-  damage: 'Building damage — built-up area',
   risk: 'Combined multi-hazard risk',
 }
 
@@ -206,7 +192,7 @@ function riskItems(served: RiskBand[] | undefined): LegendItem[] {
 }
 
 function hazardView(
-  key: 'flood' | 'heat' | 'crop' | 'damage' | 'risk',
+  key: 'flood' | 'heat' | 'crop' | 'risk',
   rows: Map<string, HazardRegion> | undefined,
   label: string,
   source: string,
@@ -229,8 +215,6 @@ function hazardView(
   } else if (key === 'flood') {
     items = bandItems(FLOOD_NEW_WATER_BANDS, (v) => `${Math.round(v * 100)}%`, ' new water')
     note = 'Level from new surface water (Sentinel-1) as a share of the district, against its own seasonal baseline.'
-  } else if (key === 'damage') {
-    items = DAMAGE_LEVELS.map((l) => ({ label: severityLabel(l), colour: severityColour(l) })).reverse()
   } else {
     items = bandItems(HAZARD_SCORE_BANDS, String)
     note = 'Score 0–100, higher = more severe; lower bound of each band inclusive.'
@@ -516,8 +500,6 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
         ? data.heat
         : key === 'crop'
           ? data.crop
-          : key === 'damage'
-            ? data.damage
-            : data.risk
+          : data.risk
   return hazardView(key, source, meta.label, meta.source, data.riskBands)
 }

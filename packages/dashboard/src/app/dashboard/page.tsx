@@ -19,13 +19,11 @@ import {
   Database,
   Droplets,
   Globe2,
-  Layers,
   MapPin,
   Satellite,
   Sprout,
 } from 'lucide-react'
 
-import HealthChecks from '@/components/geovision/HealthChecks'
 import ActivityFeed from '@/components/intelligence/ActivityFeed'
 import NationalSituation from '@/components/intelligence/NationalSituation'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
@@ -138,7 +136,7 @@ function DashboardContent() {
             </>
           }
           footer={
-            <div className="gv-stagger grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+            <div className="gv-stagger grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
               <HeroStat
                 icon={MapPin}
                 label="Districts monitored"
@@ -148,15 +146,6 @@ function DashboardContent() {
                 icon={Satellite}
                 label="Observations stored"
                 value={count(coverage?.observations)}
-              />
-              <HeroStat
-                icon={Layers}
-                label="Datasets healthy"
-                value={
-                  datasets
-                    ? `${count(datasets.healthy)} of ${count(datasets.total)}`
-                    : NO_VALUE
-                }
               />
               <HeroStat
                 icon={Database}
@@ -219,7 +208,7 @@ function DashboardContent() {
           </Panel>
 
           <Panel flush>
-            <PanelHeader title="Pipeline health" subtitle="Dataset states and freshness" />
+            <PanelHeader title="Data freshness" subtitle="Newest satellite observation stored" />
             {overview.isLoading ? (
               <PanelLoading rows={3} />
             ) : overview.isError ? (
@@ -231,18 +220,6 @@ function DashboardContent() {
               <NoDataState reason="The overview endpoint returned no dataset block." />
             ) : (
               <div className="space-y-4 p-4">
-                <div className="grid grid-cols-3 gap-4">
-                  <Metric label="Datasets" value={datasets.total ?? null} />
-                  <Metric label="Healthy" value={datasets.healthy ?? null} />
-                  {/* A failure count: fewer is better, so the delta colouring
-                      convention is inverted for this one. */}
-                  <Metric
-                    label="Failed"
-                    value={datasets.failed ?? null}
-                    higherIsBetter={false}
-                  />
-                </div>
-                <div className="gv-rule" aria-hidden="true" />
                 <dl className="space-y-2 text-caption">
                   <div className="flex items-baseline justify-between gap-3">
                     <dt className="text-content-subtle">Latest observation</dt>
@@ -267,14 +244,11 @@ function DashboardContent() {
                     </dd>
                   </div>
                 </dl>
-                {/* The live checks behind the healthy count, with their reasons.
-                    Administrators only; the endpoint enforces the same rule. */}
-                {isAdmin(user?.role) && (
-                  <>
-                    <div className="gv-rule" aria-hidden="true" />
-                    <HealthChecks />
-                  </>
-                )}
+                {/* The dataset health counters (Datasets / Healthy / Failed) and
+                    the health-check list were removed from this page by
+                    request. Monitoring is unchanged: GET /ingestion/health
+                    still runs the checks (components/geovision/HealthChecks
+                    can render them again if wanted). */}
               </div>
             )}
           </Panel>

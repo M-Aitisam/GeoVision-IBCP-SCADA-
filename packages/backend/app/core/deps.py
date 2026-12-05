@@ -8,6 +8,7 @@ geovision routers had no authentication at all.
 """
 from typing import Callable
 
+from datetime import timezone
 import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
@@ -102,6 +103,27 @@ def field_officer_may_call(path: str) -> bool:
     )
 
 
+def token_matches_account(payload: dict, user: User) -> bool:
+    """True when the token was issued to this account row, not just this name.
+
+    A deleted account is removed for good and its username may be registered
+    again. Without this, a still-valid token of the old account (looked up by
+    username) would open the new one. Tokens carry the account id as "uid";
+    a token without one (issued before uid was added) is accepted only if it
+    was issued after the account was created.
+    """
+    uid = payload.get("uid")
+    if uid is not None:
+        return uid == user.id
+    iat = payload.get("iat")
+    created = getattr(user, "created_at", None)
+    if iat is None or created is None:
+        return True
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return float(iat) >= created.timestamp() - 1
+
+
 async def get_current_user(
     request: Request,
     token: str = Depends(oauth2_scheme),
@@ -132,6 +154,8 @@ async def get_current_user(
 
     user = await db.scalar(select(User).where(User.username == username))
     if user is None:
+        raise CREDENTIALS_EXCEPTION
+    if not token_matches_account(payload, user):
         raise CREDENTIALS_EXCEPTION
     if not user.is_active:
         raise HTTPException(

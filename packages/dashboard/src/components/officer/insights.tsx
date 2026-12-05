@@ -13,7 +13,7 @@ import { MAX_AGE_DAYS, formatDate, levelLabel, levelTone } from '@/lib/officer'
 import { AsOf } from './parts'
 
 /** The hazards the combined score can draw on, in display order. */
-export const COMBINED_HAZARDS = ['drought', 'flood', 'heat_stress', 'crop_stress', 'building_damage'] as const
+export const COMBINED_HAZARDS = ['drought', 'flood', 'heat_stress', 'crop_stress'] as const
 
 export const HAZARD_NAME: Record<string, string> = {
   multi_hazard: 'Combined risk',
@@ -21,7 +21,6 @@ export const HAZARD_NAME: Record<string, string> = {
   flood: 'Flood',
   crop_stress: 'Agricultural stress',
   heat_stress: 'Heat stress',
-  building_damage: 'Building damage',
   field_incident: 'Field incident',
 }
 

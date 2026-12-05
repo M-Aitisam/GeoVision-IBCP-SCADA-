@@ -635,7 +635,6 @@ export type HazardKey =
   | 'crop_stress'
   | 'heat_stress'
   | 'flood'
-  | 'building_damage'
 
 export type HazardLevel =
   | 'NORMAL'
@@ -647,9 +646,6 @@ export type HazardLevel =
   | 'MEDIUM'
   | 'HIGH'
   | 'CRITICAL'
-  | 'DESTROYED'
-  | 'PARTIAL'
-  | 'SAFE'
   | 'INSUFFICIENT_DATA'
 
 export type AlertSeverity = 'WATCH' | 'ADVISORY' | 'WARNING' | 'CRITICAL'
@@ -814,45 +810,6 @@ export interface FloodExtentResponse {
     calculation_version: string | null
     note: string
   }
-  detail?: string
-}
-
-// --- Module 5: building damage -----------------------------------------------
-
-export interface DamageRegion {
-  region_id: string
-  province?: string | null
-  district?: string | null
-  name?: string
-  level: string
-  damage_index: number | null
-  confidence: number | null
-  change_db: number | null
-  built_up_area_km2: number | null
-  damaged_area_km2: number | null
-  damage_density: number | null
-  pre_event_date: string | null
-  post_event_date: string | null
-  reason: string | null
-  status: string
-}
-
-export interface DamageResponse {
-  status: string
-  data_source: DataSource
-  reference_date: string | null
-  count: number
-  /** Always 'area'. The backend cannot classify individual buildings. */
-  unit_of_assessment?: string
-  levels?: string[]
-  districts_by_level?: Record<string, number>
-  totals?: Record<string, number>
-  regions: DamageRegion[]
-  building_counts: null
-  building_counts_unavailable_reason?: string
-  affected_population: null
-  affected_population_unavailable_reason?: string
-  limitations?: string[]
   detail?: string
 }
 
@@ -1086,11 +1043,6 @@ export const intelligenceApi = {
     const { data } = await apiClient.get<FloodProgressionResponse>(
       `/intelligence/flood/extent/${encodeURIComponent(regionId)}/progression`
     )
-    return data
-  },
-
-  damage: async () => {
-    const { data } = await apiClient.get<DamageResponse>('/intelligence/damage')
     return data
   },
 

@@ -40,7 +40,7 @@ describe('links', () => {
   })
 
   it('maps hazards to the map layer that shows them, and nothing for unknowns', () => {
-    expect(layerForHazard('building_damage')).toBe('damage')
+    expect(layerForHazard('building_damage')).toBeNull()
     expect(layerForHazard('multi_hazard')).toBe('risk')
     expect(layerForHazard('unknown')).toBeNull()
   })

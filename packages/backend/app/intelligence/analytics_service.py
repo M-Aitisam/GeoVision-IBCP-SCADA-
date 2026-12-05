@@ -492,8 +492,8 @@ async def compute_hazards(
 
     # Previous cycle's levels, for persistence counting.
     previous = await _previous_levels(db, reference_date)
-    # Flood and building damage are written earlier in the same cycle by
-    # their own stages (STAGE_FLOOD, STAGE_DAMAGE run before STAGE_HAZARDS).
+    # Flood is written earlier in the same cycle by its own stage
+    # (STAGE_FLOOD runs before STAGE_HAZARDS).
     event_hazards = await _stored_event_hazards(db, reference_date)
 
     rows_out: list[dict[str, Any]] = []
@@ -530,11 +530,10 @@ async def compute_hazards(
             hazard_engine.HAZARD_DROUGHT: drought,
             hazard_engine.HAZARD_CROP: crop,
             hazard_engine.HAZARD_HEAT: heat,
-            # Flood and damage come from their own stages' stored scores. A
+            # Flood comes from its own stage's stored scores. A
             # district they did not assess gets None: excluded and the weights
             # renormalised, never defaulted to zero risk.
             hazard_engine.HAZARD_FLOOD: event_hazards.get((region_id, hazard_engine.HAZARD_FLOOD)),
-            hazard_engine.HAZARD_DAMAGE: event_hazards.get((region_id, hazard_engine.HAZARD_DAMAGE)),
         }
         weights = hazard_engine.fusion_weights(components)
         fused = hazard_engine.multi_hazard(components, weights=weights)
@@ -590,7 +589,7 @@ async def compute_hazards(
 async def _stored_event_hazards(
     db: AsyncSession, reference_date: date
 ) -> dict[tuple[str, str], "hazard_engine.HazardResult"]:
-    """This cycle's scored flood and building-damage results, per region.
+    """This cycle's scored flood results, per region.
 
     Only rows with status 'ok' and a score are returned: an INSUFFICIENT_DATA
     flood row means "not checked", which the fusion must treat as missing.
@@ -599,7 +598,7 @@ async def _stored_event_hazards(
         await db.execute(
             select(HazardScore).where(
                 HazardScore.reference_date == reference_date,
-                HazardScore.hazard.in_((hazard_engine.HAZARD_FLOOD, hazard_engine.HAZARD_DAMAGE)),
+                HazardScore.hazard == hazard_engine.HAZARD_FLOOD,
                 HazardScore.score.isnot(None),
                 HazardScore.status == "ok",
             )

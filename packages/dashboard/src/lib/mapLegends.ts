@@ -87,22 +87,6 @@ export function floodExtentLegend({
   }
 }
 
-/** Building footprints of the damage overlay, per class actually drawn. */
-export function buildingFootprintLegend(
-  classes: Array<{ key: string; label: string; colour: string }>,
-  count: number
-): MapLegendSpec {
-  return {
-    id: 'overlay:buildings',
-    heading: 'Building footprints',
-    subtitle: `${count.toLocaleString()} building${count === 1 ? '' : 's'} drawn`,
-    status: 'ok',
-    kind: 'categorical',
-    items: classes.map((c) => ({ label: c.label, colour: c.colour })),
-    note: 'Classified from Sentinel-1 pre/post-event backscatter change over each footprint.',
-  }
-}
-
 /**
  * The 3D encodings in use. Columns are data; terrain is measured elevation.
  * They are listed separately so neither is mistaken for the other.

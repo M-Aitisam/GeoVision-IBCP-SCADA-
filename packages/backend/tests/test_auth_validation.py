@@ -72,7 +72,7 @@ def test_the_rejection_message_names_the_domain():
 # --- password strength ------------------------------------------------------
 
 
-@pytest.mark.parametrize("password", ["Abc12345", "Correct Horse Battery 9", "P4ssword"])
+@pytest.mark.parametrize("password", ["Correct Horse Battery 9", "Kite7Lantern2Mosaic", "rIver-bend-42Q"])
 def test_mixed_case_and_digits_is_accepted(password):
     assert validate_password_strength(password) == password
 
@@ -85,6 +85,11 @@ def test_mixed_case_and_digits_is_accepted(password):
         "PASSWORD1",  # no lower case
         "password1",  # no upper case
         "PasswordOnly",  # no digit
+        "Abc12345",  # strong mix but shorter than 12
+        "Password2024!",  # common base word with rule-satisfying suffix
+        "Qwerty123456",  # keyboard walk
+        "Aaaaaaaaaaa1",  # too few distinct characters
+        " Leading9Space",  # surrounding whitespace
     ],
 )
 def test_single_class_passwords_are_rejected(password):
@@ -139,3 +144,8 @@ def test_the_forwarded_header_is_preferred_over_the_socket_peer():
     )()
     # The left-most entry is the original caller; the rest are proxies.
     assert rate_limit_key(request) == "9.9.9.9"
+
+
+def test_a_password_built_on_the_username_is_rejected():
+    with pytest.raises(ValueError, match="username"):
+        validate_password_strength("Hasnat-Field-2026x", "hasnat")

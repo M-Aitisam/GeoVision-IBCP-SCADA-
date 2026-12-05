@@ -2,8 +2,8 @@
 'use client'
 
 // Phase 5 — one hazard event, walked through in the order an investigator asks:
-// event → location → hazard & evidence → impact (before / during / after, and
-// building damage) → risk → alerts → verification.
+// event → location → hazard & evidence → impact (before / during / after)
+// → risk → alerts → verification.
 //
 // Events are opened by the backend's event engine (gv_hazard_events); nothing
 // here creates one. Every section reads an existing /events or /intelligence
@@ -18,7 +18,6 @@ import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import {
-  useDamageAssessments,
   useEventDetail,
   useEventImpact,
   useEventTimeline,
@@ -32,7 +31,6 @@ import { hazardLabel, severityLabel } from '@/lib/severity'
 import { openRegion } from '@/store/intelligenceDrawer'
 import { apiErrorMessage } from '@/utils/axios'
 import FieldVerification from './FieldVerification'
-import { DamageBlock } from './RegionIntelligence'
 import { leadingHazard } from './RiskExplain'
 import { Row, Section, Unavailable } from './Sheet'
 
@@ -62,7 +60,6 @@ export default function EventIntelligence({ eventId }: { eventId: string }) {
   const event = detail.data?.event
   const timeline = useEventTimeline(event ? eventId : null)
   const impact = useEventImpact(event ? eventId : null)
-  const damage = useDamageAssessments(event?.region_id ?? null)
   const risk = useRegionHazards(event?.region_id ?? null)
   const verify = useVerifyEvent()
   const [note, setNote] = useState('')
@@ -79,8 +76,6 @@ export default function EventIntelligence({ eventId }: { eventId: string }) {
   }
 
   // Prefer the assessment run for this event; else the district's latest.
-  const assessments = damage.data?.assessments ?? []
-  const eventAssessment = assessments.find((a) => a.event_id === eventId) ?? assessments[0]
   const evidence = Object.entries(event.evidence ?? {})
   const riskLead = leadingHazard(risk.data?.hazards ?? [])
   const multi = risk.data?.hazards.find((h) => h.hazard === 'multi_hazard')
@@ -210,19 +205,6 @@ export default function EventIntelligence({ eventId }: { eventId: string }) {
         )}
       </Section>
 
-      <Section title="Building damage (9.5)">
-        <DamageBlock
-          assessment={eventAssessment}
-          loading={damage.isLoading}
-          error={damage.isError ? damage.error : null}
-          onRetry={() => damage.refetch()}
-        />
-        {eventAssessment && eventAssessment.event_id !== eventId && (
-          <p className="mt-1 text-micro text-content-subtle">
-            Latest assessment for the district; none was run for this event specifically.
-          </p>
-        )}
-      </Section>
 
       <Section title="Risk">
         {risk.isLoading ? (

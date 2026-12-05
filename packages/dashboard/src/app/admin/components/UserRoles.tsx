@@ -158,7 +158,7 @@ export default function UserRoles({
               header: '',
               render: (u) =>
                 deleted ? (
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-2">
                     <Button
                       size="sm"
                       variant="secondary"
@@ -167,6 +167,17 @@ export default function UserRoles({
                       onClick={() => setRestoring(u)}
                     >
                       Restore
+                    </Button>
+                    {/* Accounts deleted before deletion became permanent still
+                        hold their username; this frees it. */}
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={!manageable(u)}
+                      title={cannotManage(u)}
+                      onClick={() => setRemoving(u)}
+                    >
+                      Delete permanently
                     </Button>
                   </div>
                 ) : (

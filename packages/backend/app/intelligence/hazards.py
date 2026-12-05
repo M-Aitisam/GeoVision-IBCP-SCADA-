@@ -37,7 +37,6 @@ HAZARD_DROUGHT = "drought"
 HAZARD_HEAT = "heat_stress"
 HAZARD_CROP = "crop_stress"
 HAZARD_FLOOD = "flood"
-HAZARD_DAMAGE = "building_damage"
 HAZARD_MULTI = "multi_hazard"
 
 # --- severity levels ------------------------------------------------------
@@ -510,25 +509,6 @@ MULTI_HAZARD_WEIGHTS = {
     HAZARD_HEAT: 0.15,
 }
 
-# Module 6 asks for drought + flood + building damage in the fused index.
-# Damage is an *impact* measured after an event, not a hazard forecast, so it
-# is offered as an explicit alternative weighting rather than folded into the
-# default: adding it to every cycle would drag the index down for months after
-# a flood, long after the hazard itself had passed.
-#
-# No weight here is derived from a published study. They are a documented,
-# configurable starting point — `multi_hazard(..., weights=...)` overrides them
-# per call, and the chosen set is echoed back in the result's contributors so a
-# reader can see what produced the number.
-MULTI_HAZARD_WEIGHTS_WITH_DAMAGE = {
-    HAZARD_DROUGHT: 0.30,
-    HAZARD_FLOOD: 0.25,
-    HAZARD_DAMAGE: 0.20,
-    HAZARD_CROP: 0.15,
-    HAZARD_HEAT: 0.10,
-}
-
-
 def multi_hazard(
     components: dict[str, Optional[HazardResult]],
     *,
@@ -637,15 +617,9 @@ def multi_hazard(
 
 
 def fusion_weights(components: dict[str, Optional[HazardResult]]) -> dict[str, float]:
-    """The weight set a region's fusion uses.
-
-    Building damage joins the index only where it was actually assessed for
-    this cycle (a scored result); everywhere else the default four-hazard set
-    applies, so an unassessed impact never drags the index down.
-    """
-    damage = components.get(HAZARD_DAMAGE)
-    if damage is not None and damage.score is not None:
-        return MULTI_HAZARD_WEIGHTS_WITH_DAMAGE
+    """The weight set the fused index uses: drought, flood, agricultural
+    stress and heat. Building damage was removed from the platform and is not
+    a component, whatever a caller passes in."""
     return MULTI_HAZARD_WEIGHTS
 
 

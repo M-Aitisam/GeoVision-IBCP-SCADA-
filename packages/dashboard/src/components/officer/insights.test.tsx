@@ -29,7 +29,7 @@ describe('CombinedRiskPanel', () => {
   it('shows the combined score, each contribution and how many hazards were assessed', () => {
     render(<CombinedRiskPanel hazards={hazards} referenceDate="2026-12-03" />)
     expect(screen.getByText('15')).toBeInTheDocument()
-    expect(screen.getByText('3 of 5 hazards assessed')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4 hazards assessed')).toBeInTheDocument()
     expect(screen.getByText(/Contributes \+8\.3 to the combined score \(weight 0\.30\)/)).toBeInTheDocument()
   })
 

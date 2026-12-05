@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal, Optional, Sequence
 
-from sqlalchemy import Select, and_, desc, func, select
+from sqlalchemy import Date, Float, Select, String, and_, column, desc, func, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.databases.timestampdb.models import (
@@ -316,16 +316,19 @@ class RegionFilter:
     tehsil: Optional[str] = None
     region_id: Optional[str] = None
 
-    def apply(self, stmt: Select) -> Select:
+    def apply(self, stmt: Select, src: Any = None) -> Select:
+        """Narrow `stmt` to the selection. `src` is the observation source the
+        statement reads (the live model by default, or ALL_OBSERVATIONS.c)."""
+        src = Observation if src is None else src
         if self.region_id:
             # Most specific wins; the rest would be redundant.
-            return stmt.where(Observation.region_id == self.region_id)
+            return stmt.where(src.region_id == self.region_id)
         if self.province:
-            stmt = stmt.where(Observation.province == self.province)
+            stmt = stmt.where(src.province == self.province)
         if self.district:
-            stmt = stmt.where(Observation.district == self.district)
+            stmt = stmt.where(src.district == self.district)
         if self.tehsil:
-            stmt = stmt.where(Observation.tehsil == self.tehsil)
+            stmt = stmt.where(src.tehsil == self.tehsil)
         return stmt
 
     @property
@@ -334,6 +337,57 @@ class RegionFilter:
 
     def cache_key(self) -> str:
         return f"{self.province or ''}|{self.district or ''}|{self.tehsil or ''}|{self.region_id or ''}"
+
+
+# ---------------------------------------------------------------------------
+# Observation source: live table, or live + archive
+# ---------------------------------------------------------------------------
+
+# gv_all_observations (migration 0024) = gee_satellite_observations (from
+# 2024-01-01) UNION ALL gv_history_observations (2016-2023), same columns.
+# Before it, every window reaching back past the live table came up empty, so
+# "Last 5 years" and "Last 10 years" said "insufficient data" over eight
+# stored years, and anomaly baselines saw only the live years.
+ALL_OBSERVATIONS = table(
+    "gv_all_observations",
+    column("region_id", String),
+    column("province", String),
+    column("district", String),
+    column("tehsil", String),
+    column("dataset", String),
+    column("metric", String),
+    column("observation_date", Date),
+    column("value", Float),
+    column("source", String),
+)
+
+_LIVE_START: dict[str, Any] = {}
+_LIVE_START_TTL = timedelta(hours=1)
+
+
+async def live_table_start(db: AsyncSession) -> Optional[date]:
+    """Earliest date in the live table, cached for an hour."""
+    cached = _LIVE_START.get("value")
+    if cached is not None and datetime.now(timezone.utc) - _LIVE_START["at"] < _LIVE_START_TTL:
+        return cached
+    start = await db.scalar(select(func.min(Observation.observation_date)))
+    _LIVE_START.update(value=start, at=datetime.now(timezone.utc))
+    return start
+
+
+async def observation_source(db: AsyncSession, window: "Window", *, history: bool = False) -> Any:
+    """Columns to query for `window`.
+
+    The combined view when the window (or, with history=True, a baseline built
+    from earlier years) reaches before the live table; otherwise the live table
+    alone, which is indexed for the short windows that are most of the traffic.
+    """
+    if history:
+        return ALL_OBSERVATIONS.c
+    start = await live_table_start(db)
+    if start is None or window.start < start:
+        return ALL_OBSERVATIONS.c
+    return Observation
 
 
 def _dataset_for(spec: MetricSpec, dataset: Optional[str]) -> str:
@@ -426,42 +480,43 @@ async def window_aggregate_per_region(
     the question is "how much / how high across this period", not "what was the
     last reading".
     """
+    src = await observation_source(db, window)
     spec = get_metric(metric)
     resolved_dataset = _dataset_for(spec, dataset)
     filters = filters or RegionFilter()
 
     aggregate = (
-        func.sum(Observation.value)
+        func.sum(src.value)
         if spec.temporal_aggregation == "sum"
-        else func.avg(Observation.value)
+        else func.avg(src.value)
     )
 
     stmt = (
         select(
-            Observation.region_id,
-            Observation.province,
-            Observation.district,
-            Observation.tehsil,
+            src.region_id,
+            src.province,
+            src.district,
+            src.tehsil,
             aggregate.label("value"),
             func.count().label("observations"),
-            func.min(Observation.observation_date).label("first_observation"),
-            func.max(Observation.observation_date).label("last_observation"),
+            func.min(src.observation_date).label("first_observation"),
+            func.max(src.observation_date).label("last_observation"),
         )
         .where(
-            Observation.metric == metric,
-            Observation.dataset == resolved_dataset,
-            Observation.value.isnot(None),
-            Observation.observation_date >= window.start,
-            Observation.observation_date <= window.end,
+            src.metric == metric,
+            src.dataset == resolved_dataset,
+            src.value.isnot(None),
+            src.observation_date >= window.start,
+            src.observation_date <= window.end,
         )
         .group_by(
-            Observation.region_id,
-            Observation.province,
-            Observation.district,
-            Observation.tehsil,
+            src.region_id,
+            src.province,
+            src.district,
+            src.tehsil,
         )
     )
-    stmt = filters.apply(stmt)
+    stmt = filters.apply(stmt, src)
 
     rows = (await db.execute(stmt)).all()
     return {
@@ -496,6 +551,7 @@ async def window_aggregate(
     would produce a meaningless figure that grows with how many districts
     happen to be selected.
     """
+    src = await observation_source(db, window)
     spec = get_metric(metric)
     resolved_dataset = _dataset_for(spec, dataset)
     filters = filters or RegionFilter()
@@ -514,28 +570,28 @@ async def window_aggregate(
     # This also keeps the KPI consistent with `series()`, which has always
     # aggregated in two stages — before this they could disagree.
     time_aggregate = (
-        func.sum(Observation.value)
+        func.sum(src.value)
         if spec.temporal_aggregation == "sum"
-        else func.avg(Observation.value)
+        else func.avg(src.value)
     )
 
     inner = (
         select(
-            Observation.region_id.label("region_id"),
+            src.region_id.label("region_id"),
             time_aggregate.label("region_value"),
             func.count().label("observations"),
-            func.max(Observation.observation_date).label("last_observation"),
+            func.max(src.observation_date).label("last_observation"),
         )
         .where(
-            Observation.metric == metric,
-            Observation.dataset == resolved_dataset,
-            Observation.value.isnot(None),
-            Observation.observation_date >= window.start,
-            Observation.observation_date <= window.end,
+            src.metric == metric,
+            src.dataset == resolved_dataset,
+            src.value.isnot(None),
+            src.observation_date >= window.start,
+            src.observation_date <= window.end,
         )
-        .group_by(Observation.region_id)
+        .group_by(src.region_id)
     )
-    inner = filters.apply(inner).subquery()
+    inner = filters.apply(inner, src).subquery()
 
     stmt = select(
         func.avg(inner.c.region_value).label("value"),
@@ -590,6 +646,7 @@ async def batch_window_stats(
 
     Returns {metric: {"current": {...} | None, "previous": {...} | None}}.
     """
+    src = await observation_source(db, window)
     filters = filters or RegionFilter()
     wanted = [m for m in metrics if m in METRICS]
     if not wanted:
@@ -601,43 +658,43 @@ async def batch_window_stats(
     for metric in wanted:
         spec = METRICS[metric]
         clause = and_(
-            Observation.metric == metric,
-            Observation.dataset == spec.default_dataset,
+            src.metric == metric,
+            src.dataset == spec.default_dataset,
         )
         pair_filter = clause if pair_filter is None else (pair_filter | clause)
 
     in_current = and_(
-        Observation.observation_date >= window.start,
-        Observation.observation_date <= window.end,
+        src.observation_date >= window.start,
+        src.observation_date <= window.end,
     )
     in_previous = and_(
-        Observation.observation_date >= previous.start,
-        Observation.observation_date <= previous.end,
+        src.observation_date >= previous.start,
+        src.observation_date <= previous.end,
     )
 
     per_region = (
         select(
-            Observation.metric.label("metric"),
-            Observation.dataset.label("dataset"),
-            Observation.region_id.label("region_id"),
-            func.avg(Observation.value).filter(in_current).label("cur_mean"),
-            func.sum(Observation.value).filter(in_current).label("cur_sum"),
+            src.metric.label("metric"),
+            src.dataset.label("dataset"),
+            src.region_id.label("region_id"),
+            func.avg(src.value).filter(in_current).label("cur_mean"),
+            func.sum(src.value).filter(in_current).label("cur_sum"),
             func.count().filter(in_current).label("cur_n"),
-            func.max(Observation.observation_date).filter(in_current).label("cur_latest"),
-            func.avg(Observation.value).filter(in_previous).label("prev_mean"),
-            func.sum(Observation.value).filter(in_previous).label("prev_sum"),
+            func.max(src.observation_date).filter(in_current).label("cur_latest"),
+            func.avg(src.value).filter(in_previous).label("prev_mean"),
+            func.sum(src.value).filter(in_previous).label("prev_sum"),
             func.count().filter(in_previous).label("prev_n"),
         )
         .where(
             pair_filter,
-            Observation.value.isnot(None),
+            src.value.isnot(None),
             # One bounded scan spanning both windows.
-            Observation.observation_date >= previous.start,
-            Observation.observation_date <= window.end,
+            src.observation_date >= previous.start,
+            src.observation_date <= window.end,
         )
-        .group_by(Observation.metric, Observation.dataset, Observation.region_id)
+        .group_by(src.metric, src.dataset, src.region_id)
     )
-    per_region = filters.apply(per_region).subquery()
+    per_region = filters.apply(per_region, src).subquery()
 
     stmt = select(
         per_region.c.metric,
@@ -827,6 +884,7 @@ async def series(
     are not zero-filled and not interpolated: a gap in a satellite record is
     information, and inventing points across it would be fabricating data.
     """
+    src = await observation_source(db, window)
     spec = get_metric(metric)
     resolved_dataset = _dataset_for(spec, dataset)
     filters = filters or RegionFilter()
@@ -834,7 +892,7 @@ async def series(
 
     # Postgres casts date -> timestamp for date_trunc, so the column goes in
     # directly; the result comes back as a timestamp at the bucket boundary.
-    bucket_expr = func.date_trunc(window.bucket, Observation.observation_date).label(
+    bucket_expr = func.date_trunc(window.bucket, src.observation_date).label(
         "bucket"
     )
 
@@ -843,30 +901,30 @@ async def series(
     # stages are means, and doing it in two stages keeps a region with many
     # observations from dominating the regional average.
     time_aggregate = (
-        func.sum(Observation.value)
+        func.sum(src.value)
         if spec.temporal_aggregation == "sum"
-        else func.avg(Observation.value)
+        else func.avg(src.value)
     )
 
     inner = (
         select(
             bucket_expr,
-            Observation.region_id.label("region_id"),
+            src.region_id.label("region_id"),
             time_aggregate.label("region_value"),
             func.count().label("observations"),
-            func.min(Observation.value).label("min_value"),
-            func.max(Observation.value).label("max_value"),
+            func.min(src.value).label("min_value"),
+            func.max(src.value).label("max_value"),
         )
         .where(
-            Observation.metric == metric,
-            Observation.dataset == resolved_dataset,
-            Observation.value.isnot(None),
-            Observation.observation_date >= window.start,
-            Observation.observation_date <= window.end,
+            src.metric == metric,
+            src.dataset == resolved_dataset,
+            src.value.isnot(None),
+            src.observation_date >= window.start,
+            src.observation_date <= window.end,
         )
-        .group_by("bucket", Observation.region_id)
+        .group_by("bucket", src.region_id)
     )
-    inner = filters.apply(inner).subquery()
+    inner = filters.apply(inner, src).subquery()
 
     stmt = (
         select(
@@ -920,6 +978,8 @@ async def series(
 # reported. Below this the "normal" is one or two years of weather, not a
 # climatology, and an anomaly against it would be noise dressed up as signal.
 MIN_BASELINE_YEARS = 3
+# First year of the observation archive (gv_history_observations).
+HISTORY_START_YEAR = 2016
 
 
 async def anomaly(
@@ -940,6 +1000,7 @@ async def anomaly(
     many years the baseline rests on, so a thin baseline is visible rather than
     implied to be a climate normal.
     """
+    src = await observation_source(db, window, history=True)
     spec = get_metric(metric)
     resolved_dataset = _dataset_for(spec, dataset)
     filters = filters or RegionFilter()
@@ -950,8 +1011,8 @@ async def anomaly(
 
     start_doy = window.start.timetuple().tm_yday
     end_doy = window.end.timetuple().tm_yday
-    doy = func.extract("doy", Observation.observation_date)
-    year = func.extract("year", Observation.observation_date)
+    doy = func.extract("doy", src.observation_date)
+    year = func.extract("year", src.observation_date)
 
     # A window spanning the new year wraps, so the day-of-year test flips from
     # "between" to "outside" — without this, a December-January window would
@@ -964,18 +1025,18 @@ async def anomaly(
     baseline_stmt = (
         select(
             year.label("year"),
-            func.avg(Observation.value).label("value"),
+            func.avg(src.value).label("value"),
         )
         .where(
-            Observation.metric == metric,
-            Observation.dataset == resolved_dataset,
-            Observation.value.isnot(None),
-            Observation.observation_date < window.start,
+            src.metric == metric,
+            src.dataset == resolved_dataset,
+            src.value.isnot(None),
+            src.observation_date < window.start,
             season,
         )
         .group_by("year")
     )
-    baseline_stmt = filters.apply(baseline_stmt)
+    baseline_stmt = filters.apply(baseline_stmt, src)
     baseline_rows = (await db.execute(baseline_stmt)).all()
 
     base: dict[str, Any] = {
@@ -1005,7 +1066,10 @@ async def anomaly(
             "status": "insufficient_data",
             "reason": (
                 f"baseline needs {MIN_BASELINE_YEARS} prior years for this season; "
-                f"{len(baseline_rows)} available"
+                f"{len(baseline_rows)} available. Stored records begin in "
+                f"{HISTORY_START_YEAR}, so a window starting near then has almost "
+                "no earlier years to compare against. The time series for this "
+                "window is unaffected; a shorter window can be compared."
             ),
             "baseline": None,
             "anomaly": None,
@@ -1140,6 +1204,7 @@ async def region_anomalies(
 
     Returns {region_id: {metric: {value, baseline, sd, z_score, years}}}.
     """
+    src = await observation_source(db, window, history=True)
     filters = filters or RegionFilter()
     wanted = [m for m in metrics if m in METRICS]
     if not wanted:
@@ -1147,8 +1212,8 @@ async def region_anomalies(
 
     start_doy = window.start.timetuple().tm_yday
     end_doy = window.end.timetuple().tm_yday
-    doy = func.extract("doy", Observation.observation_date)
-    year = func.extract("year", Observation.observation_date)
+    doy = func.extract("doy", src.observation_date)
+    year = func.extract("year", src.observation_date)
 
     # A window spanning the new year wraps, so the day-of-year test flips.
     if start_doy <= end_doy:
@@ -1167,51 +1232,51 @@ async def region_anomalies(
         pair_filter = None
         for metric in group:
             clause = and_(
-                Observation.metric == metric,
-                Observation.dataset == METRICS[metric].default_dataset,
+                src.metric == metric,
+                src.dataset == METRICS[metric].default_dataset,
             )
             pair_filter = clause if pair_filter is None else (pair_filter | clause)
 
         collapse = (
-            func.sum(Observation.value)
+            func.sum(src.value)
             if aggregation == "sum"
-            else func.avg(Observation.value)
+            else func.avg(src.value)
         )
 
         # --- current window, per region ---
         current_stmt = (
             select(
-                Observation.metric.label("metric"),
-                Observation.region_id.label("region_id"),
+                src.metric.label("metric"),
+                src.region_id.label("region_id"),
                 collapse.label("value"),
             )
             .where(
                 pair_filter,
-                Observation.value.isnot(None),
-                Observation.observation_date >= window.start,
-                Observation.observation_date <= window.end,
+                src.value.isnot(None),
+                src.observation_date >= window.start,
+                src.observation_date <= window.end,
             )
-            .group_by(Observation.metric, Observation.region_id)
+            .group_by(src.metric, src.region_id)
         )
-        current_rows = (await db.execute(filters.apply(current_stmt))).all()
+        current_rows = (await db.execute(filters.apply(current_stmt, src))).all()
 
         # --- baseline: one figure per prior year, then mean/sd across years ---
         per_year = (
             select(
-                Observation.metric.label("metric"),
-                Observation.region_id.label("region_id"),
+                src.metric.label("metric"),
+                src.region_id.label("region_id"),
                 year.label("yr"),
                 collapse.label("value"),
             )
             .where(
                 pair_filter,
-                Observation.value.isnot(None),
-                Observation.observation_date < window.start,
+                src.value.isnot(None),
+                src.observation_date < window.start,
                 season,
             )
-            .group_by(Observation.metric, Observation.region_id, year)
+            .group_by(src.metric, src.region_id, year)
         )
-        per_year_sub = filters.apply(per_year).subquery()
+        per_year_sub = filters.apply(per_year, src).subquery()
 
         baseline_stmt = select(
             per_year_sub.c.metric,

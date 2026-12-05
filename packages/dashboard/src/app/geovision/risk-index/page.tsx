@@ -58,7 +58,6 @@ function RiskIndex() {
     multi_hazard: useHazards('multi_hazard'),
     drought: useHazards('drought'),
     flood: useHazards('flood'),
-    building_damage: useHazards('building_damage'),
     heat_stress: useHazards('heat_stress'),
     crop_stress: useHazards('crop_stress'),
   } satisfies Record<RiskHazard, ReturnType<typeof useHazards>>
@@ -99,11 +98,10 @@ function RiskIndex() {
         active.data?.regions,
         queries.drought.data?.regions,
         queries.flood.data?.regions,
-        queries.building_damage.data?.regions,
         bands
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [active.data, queries.drought.data, queries.flood.data, queries.building_damage.data, bands]
+    [active.data, queries.drought.data, queries.flood.data, bands]
   )
   const byId = useMemo(() => new Map(rows.map((r) => [r.regionId, r])), [rows])
   const buckets = useMemo(() => riskDistribution(rows, levels), [rows, levels])
@@ -176,7 +174,7 @@ function RiskIndex() {
               }
               actions={
                 selectedId ? (
-                  // Alerts, events, damage, explanation and field reports for
+                  // Alerts, events, explanation and field reports for
                   // the selected district, without leaving the risk view.
                   <Button size="sm" variant="secondary" onClick={() => openRegion(selectedId)}>
                     <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
