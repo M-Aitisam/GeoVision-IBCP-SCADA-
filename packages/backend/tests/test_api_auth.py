@@ -1046,3 +1046,42 @@ def test_logout_revokes_the_refresh_token(client, session, captcha_ok):
 def test_logout_without_a_refresh_token_still_succeeds(client):
     """An older tab that never held a refresh token must still sign out."""
     assert client.post("/api/v1/auth/logout").status_code == 200
+
+
+# --------------------------------------------------------------------------
+# Username case at sign-in
+# --------------------------------------------------------------------------
+#
+# Account creation treats 'SuperAdmin' and 'superadmin' as one name, but sign-in
+# used to match case-sensitively, so a correct password typed under a
+# differently-cased username came back as "Incorrect username or password".
+
+
+def test_login_accepts_the_username_in_any_case(client, session, captcha_ok):
+    _password_user(session, "super_admin")
+    response = _login(client, "U_SUPER_ADMIN", captcha_token="solved")
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["username"] == "u_super_admin"
+
+
+def test_a_wrong_password_is_still_refused_in_any_case(client, session, captcha_ok):
+    _password_user(session, "super_admin")
+    response = _login(client, "U_Super_Admin", password="Wrong-Password-123", captcha_token="solved")
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Incorrect username or password"
+
+
+def test_a_google_only_account_cannot_sign_in_with_a_password(client, session, captcha_ok):
+    """It has no password hash: the 401 is correct, whatever is typed."""
+    user = make_user(username="Admin", role="field_officer")
+    user.hashed_password = None
+    session.users.append(user)
+    assert _login(client, "admin", captcha_token="solved").status_code == 401
+
+
+def test_a_captcha_failure_is_reported_as_such_not_as_bad_credentials(client, session, captcha_ok):
+    _password_user(session, "super_admin")
+    response = _login(client, "u_super_admin")  # no CAPTCHA answer
+    assert response.status_code == 400
+    assert "security code" in response.json()["detail"].lower()
+    assert "incorrect username" not in response.json()["detail"].lower()

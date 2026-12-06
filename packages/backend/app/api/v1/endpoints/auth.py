@@ -15,6 +15,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import captcha
@@ -604,7 +605,7 @@ async def login(
     # A value that cannot be a username is treated exactly like an unknown one:
     # same message, same timing, nothing looked up.
     user = (
-        await db.scalar(select(User).where(User.username == username))
+        await _find_login_account(db, username)
         if re.fullmatch(r"[A-Za-z0-9_.@+-]+", username)
         else None
     )
@@ -636,6 +637,31 @@ async def login(
 
     await _record_login(db, user, request, method="password")
     return await _issue_session(db, user)
+
+
+async def _find_login_account(db: AsyncSession, username: str) -> Optional[User]:
+    """The account a sign-in names: an exact match, else the one case-insensitive match.
+
+    Account creation already treats 'Admin' and 'admin' as the same name
+    (_same_name), but sign-in used to match case-sensitively, so typing a
+    username in a different case was refused with the same message as a wrong
+    password. The exact match still wins; the case-insensitive one is used
+    only when exactly one account has that name in any case, so two legacy
+    accounts differing only by case are never guessed between.
+    """
+    exact = await db.scalar(select(User).where(User.username == username))
+    if exact is not None:
+        return exact
+    lowered = username.lower()
+    other = aliased(User)
+    return await db.scalar(
+        select(User).where(
+            func.lower(User.username) == lowered,
+            ~select(other.id)
+            .where(func.lower(other.username) == lowered, other.id != User.id)
+            .exists(),
+        )
+    )
 
 
 def _invalid_credentials() -> HTTPException:
