@@ -203,7 +203,11 @@ async def import_table(
                     f'select setval($1, greatest(coalesce((select max("{col.name}") from "{table}"), 0), 1))',
                     seq,
                 )
-        await conn.execute(f'analyze "{table}"')
+        # The pooler's default statement timeout is shorter than ANALYZE of a
+        # large table; give it its own limit for this one statement.
+        async with conn.transaction():
+            await conn.execute("set local statement_timeout = '15min'")
+            await conn.execute(f'analyze "{table}"')
     return read, inserted
 
 

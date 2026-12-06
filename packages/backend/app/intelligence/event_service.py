@@ -42,7 +42,7 @@ from app.intelligence import events as event_rules
 from app.intelligence import flood as flood_engine
 from app.intelligence import geo
 from app.intelligence import patterns
-from app.intelligence.analytics_service import FEATURE_VERSION, StageResult
+from app.intelligence.analytics_service import FEATURE_VERSION, StageResult, region_names
 from app.intelligence.baselines import BASELINE_VERSION
 from app.intelligence.hazards import HAZARD_VERSION
 
@@ -591,9 +591,12 @@ def _datasets_for(hazard: str) -> list[str]:
 
 async def _next_sequence(db: AsyncSession, year: int) -> int:
     """Next event number for the year, so ids read FLOOD-2026-0007."""
+    # A range on the column itself, not EXTRACT(year ...), so an index on
+    # first_detected_at can serve it.
     count = await db.scalar(
         select(func.count()).select_from(HazardEvent).where(
-            func.extract("year", HazardEvent.first_detected_at) == year
+            HazardEvent.first_detected_at >= date(year, 1, 1),
+            HazardEvent.first_detected_at < date(year + 1, 1, 1),
         )
     )
     return int(count or 0) + 1
@@ -835,28 +838,8 @@ async def _window_extreme(
 # ---------------------------------------------------------------------------
 
 
-async def _region_geography(db: AsyncSession) -> dict[str, tuple]:
-    # The 119-row region registry carries the same names as the observations
-    # (verified 2026-09-22); DISTINCT ON over ~1M observations cost ~100 s.
-    registry = (
-        await db.execute(
-            select(
-                RegionGeometryStats.region_id,
-                RegionGeometryStats.province,
-                RegionGeometryStats.district,
-            )
-        )
-    ).all()
-    if registry:
-        return {r.region_id: (r.province, r.district) for r in registry}
-    rows = (
-        await db.execute(
-            select(
-                Observation.region_id, Observation.province, Observation.district
-            ).distinct(Observation.region_id)
-        )
-    ).all()
-    return {r.region_id: (r.province, r.district) for r in rows}
+# Shared with alert evaluation; the registry, never a scan of every observation.
+_region_geography = region_names
 
 
 async def _upsert(

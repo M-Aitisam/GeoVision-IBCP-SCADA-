@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.databases.timestampdb.events import AlertHistory
+from app.databases.timestampdb.events import AlertHistory, RegionGeometryStats
 from app.databases.timestampdb.intelligence import (
     Alert,
     DailyBrief,
@@ -775,6 +775,36 @@ def apply_decision(
     return "raise"
 
 
+async def region_names(db: AsyncSession) -> dict[str, tuple]:
+    """region_id -> (province, district).
+
+    Read from the 119-row region registry (gv_region_geometry_stats), which
+    carries the same names as the observation store. DISTINCT ON over the
+    whole observation table reads every row (~100 s and heavy disk I/O on the
+    hosted database); the registry is one tiny table. The observation store
+    is the fallback only while the registry is empty.
+    """
+    registry = (
+        await db.execute(
+            select(
+                RegionGeometryStats.region_id,
+                RegionGeometryStats.province,
+                RegionGeometryStats.district,
+            )
+        )
+    ).all()
+    if registry:
+        return {r.region_id: (r.province, r.district) for r in registry}
+    rows = (
+        await db.execute(
+            select(
+                Observation.region_id, Observation.province, Observation.district
+            ).distinct(Observation.region_id)
+        )
+    ).all()
+    return {r.region_id: (r.province, r.district) for r in rows}
+
+
 async def evaluate_alerts(
     db: AsyncSession, *, reference_date: Optional[date] = None
 ) -> StageResult:
@@ -808,19 +838,8 @@ async def evaluate_alerts(
         if a.resolved_at
     }
 
-    # Region naming for readable alerts, from the observation store.
-    names = {
-        r.region_id: (r.province, r.district)
-        for r in (
-            await db.execute(
-                select(
-                    Observation.region_id,
-                    Observation.province,
-                    Observation.district,
-                ).distinct(Observation.region_id)
-            )
-        ).all()
-    }
+    # Region naming for readable alerts.
+    names = await region_names(db)
 
     raised = escalated = updated = closed = suppressed = 0
 

@@ -1034,6 +1034,36 @@ async def series(
 MIN_BASELINE_YEARS = 3
 # First year of the observation archive (gv_history_observations).
 HISTORY_START_YEAR = 2016
+# No product in METRICS has data before this year (CHIRPS, the oldest,
+# begins in 1981). Lower bound for the seasonal date ranges below.
+EARLIEST_PRODUCT_YEAR = 1981
+
+
+def season_date_ranges(start_doy: int, end_doy: int, before: date) -> list[tuple[date, date]]:
+    """The calendar span of a day-of-year season in every year before `before`.
+
+    A WHERE on EXTRACT(doy ...) cannot use a date index, so the seasonal
+    baselines read every row of a metric's history. These ranges, OR-ed on
+    observation_date, let the index skip the off-season days. Day d of year y
+    is 1 January of y plus d - 1 days in leap and common years alike; the one
+    overshoot (day 366 of a common year is the next 1 January) only widens a
+    range, so callers keep the day-of-year test and the result is unchanged.
+    A season that wraps the new year runs from start_doy of one year to
+    end_doy of the next.
+    """
+    wraps = start_doy > end_doy
+    ranges = []
+    for year in range(EARLIEST_PRODUCT_YEAR - (1 if wraps else 0), before.year + 1):
+        lo = date(year, 1, 1) + timedelta(days=start_doy - 1)
+        hi = date(year + (1 if wraps else 0), 1, 1) + timedelta(days=end_doy - 1)
+        if lo < before:
+            ranges.append((lo, hi))
+    return ranges
+
+
+def season_on_dates(column, start_doy: int, end_doy: int, before: date):
+    """season_date_ranges as an index-usable OR of observation_date ranges."""
+    return or_(*(and_(column >= lo, column <= hi) for lo, hi in season_date_ranges(start_doy, end_doy, before)))
 
 
 async def anomaly(
@@ -1087,6 +1117,7 @@ async def anomaly(
             src.value.isnot(None),
             src.observation_date < window.start,
             season,
+            season_on_dates(src.observation_date, start_doy, end_doy, window.start),
         )
         .group_by("year")
     )
@@ -1327,6 +1358,7 @@ async def region_anomalies(
                 src.value.isnot(None),
                 src.observation_date < window.start,
                 season,
+                season_on_dates(src.observation_date, start_doy, end_doy, window.start),
             )
             .group_by(src.metric, src.region_id, year)
         )

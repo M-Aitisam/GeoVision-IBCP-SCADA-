@@ -202,6 +202,9 @@ class TimestampRepository:
         branch it took, so the insert/update split comes from a pre-check
         SELECT. That is one extra cheap indexed query per batch, negligible
         next to the GEE round-trip that produced the data.
+
+        `updated` counts rows that were already stored, whether or not their
+        content differed; identical rows are matched but not rewritten.
         """
         keys = [(r["observation_timestamp"], r["observation_key"]) for r in chunk]
         preexisting = await self.existing_keys(keys)
@@ -214,9 +217,24 @@ class TimestampRepository:
             for col in SatelliteObservation.__table__.columns
             if col.name not in ("observation_timestamp", "observation_key")
         }
+        # ...but only when something other than ingested_at actually differs.
+        # Re-ingesting an overlap window (the daily lookback, a resumed
+        # backfill) otherwise rewrites every identical row: a new row version,
+        # WAL, index entries and later vacuum work per row, for no change.
+        # Every content column is compared, not just value/quality_flags, so a
+        # correction to any field (pixel_count, metadata, names) still lands.
+        table = SatelliteObservation.__table__
+        changed = or_(
+            *(
+                table.c[name].is_distinct_from(stmt.excluded[name])
+                for name in update_cols
+                if name != "ingested_at"
+            )
+        )
         stmt = stmt.on_conflict_do_update(
             index_elements=["observation_timestamp", "observation_key"],
             set_=update_cols,
+            where=changed,
         )
         await self.session.execute(stmt)
 
