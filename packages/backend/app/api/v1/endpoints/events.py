@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import report_workflow
 from app.core.deps import get_current_user, require_operator
 from app.databases.timestampdb.events import (
     AlertHistory,
@@ -551,7 +552,14 @@ def _report_json(r: FieldReport) -> dict[str, Any]:
         "severity": r.severity,
         "notes": r.notes,
         "photo_reference": r.photo_reference,
-        "verification_status": r.verification_status,
+        # Normalised, so a row written before migration 0025 still reads as
+        # a workflow state.
+        "verification_status": report_workflow.normalise(r.verification_status),
+        "triaged_by": r.triaged_by,
+        "triaged_at": r.triaged_at.isoformat() if r.triaged_at else None,
+        "triage_notes": r.triage_notes,
+        "escalated_at": r.escalated_at.isoformat() if r.escalated_at else None,
+        "last_action": r.last_action,
         "reviewed_by": r.reviewed_by,
         "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
         "review_notes": r.review_notes,

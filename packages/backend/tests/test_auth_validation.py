@@ -38,6 +38,12 @@ from app.core.deps import rate_limit_key
         "student@uni.edu.pk",
         "officer@ndma.gov.pk",
         "a.b-c@sub.domain.co.uk",
+        "first.last+tag@outlook.com",
+        "ali_99@hotmail.co.uk",
+        "registrar@nu.edu.pk",  # two-letter name is fine under edu.pk
+        "info@nust.pk",
+        "team@geovision.org",
+        "dev@startup.io",
     ],
 )
 def test_real_looking_addresses_are_accepted(address):
@@ -56,6 +62,20 @@ def test_real_looking_addresses_are_accepted(address):
         "someone@thing.c",  # single-character TLD
         "someone@thing.123",  # numeric TLD
         "someone@-bad.com",  # label cannot start with a hyphen
+        # Strict rules added after gc.com was accepted:
+        "someone@gc.com",  # two-letter registrable name
+        "someone@ab.org",
+        "someone@site.fake",  # not a real top-level domain
+        "someone@site.comm",
+        "someone@site.abcxyz",
+        "someone@x.edu.pk",  # one letter under a country second-level suffix
+        ".ali@gmail.com",  # local part starts with a dot
+        "ali.@gmail.com",  # ... or ends with one
+        "ali..khan@gmail.com",  # two dots in a row
+        "ali khan@gmail.com",  # space
+        "ali!#@gmail.com",  # characters no provider issues
+        "@gmail.com",
+        "ali@",
     ],
 )
 def test_implausible_domains_are_rejected(address):

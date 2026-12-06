@@ -237,7 +237,7 @@ def test_registration_is_closed_by_default(client, session, monkeypatch):
     response = client.post(
         "/api/v1/auth/register",
         json={
-            "username": "selfserve",
+            "username": "selfserve1",
             "email": "selfserve@example.com",
             "password": "Correct Horse Battery 9",
         },
@@ -529,7 +529,7 @@ def test_google_login_without_captcha_is_refused(client, monkeypatch, captcha_ok
 def test_registration_without_captcha_is_refused(client, session, open_signup, captcha_ok):
     response = client.post(
         "/api/v1/auth/register",
-        json={"username": "newbie", "email": "newbie@example.com", "password": PASSWORD},
+        json={"username": "newbie1", "email": "newbie@example.com", "password": PASSWORD},
     )
     assert response.status_code == 400
     assert session.users == []
@@ -542,7 +542,7 @@ def test_admin_create_user_does_not_need_a_captcha(client, session, monkeypatch)
     authenticate_as(admin)
     response = client.post(
         "/api/v1/auth/users",
-        json={"username": "colleague", "email": "colleague@example.com", "role": "viewer"},
+        json={"username": "colleague1", "email": "colleague@example.com", "role": "operator"},
     )
     assert response.status_code == 201
 
@@ -605,13 +605,13 @@ def test_no_activity_row_contains_the_password(client, session, captcha_ok, open
     _login(client, "u_admin", password="wrong-password-xyz", captcha_token="solved")
     client.post(
         "/api/v1/auth/register",
-        json={"username": "fresh", "email": "fresh@example.com",
+        json={"username": "fresh1", "email": "fresh@example.com",
               "password": "A-Unique-Pass-123", "captcha_id": "c1", "captcha_answer": "solved"},
     )
     dumped = repr([vars(w) for w in session.written])
     for secret in (PASSWORD, "wrong-password-xyz", "A-Unique-Pass-123"):
         assert secret not in dumped
-    fresh = next(u for u in session.users if u.username == "fresh")
+    fresh = next(u for u in session.users if u.username == "fresh1")
     assert fresh.hashed_password.startswith("$2")
     assert "A-Unique-Pass-123" not in fresh.hashed_password
 
@@ -626,7 +626,7 @@ def test_registration_signs_in_sends_email_and_audits(
 ):
     response = client.post(
         "/api/v1/auth/register",
-        json={"username": "newbie", "email": "newbie@example.com",
+        json={"username": "newbie1", "email": "newbie@example.com",
               "full_name": "New Bie", "password": PASSWORD, "captcha_id": "c1", "captcha_answer": "solved"},
     )
     assert response.status_code == 201

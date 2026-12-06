@@ -1,5 +1,5 @@
 # packages/backend/app/databases/timestampdb/field.py
-"""Field officer data: district assignments, report photos, alert read state.
+"""Field officer data: district assignments, report photos, alert and report read state.
 
 Created by migration 0022_field_officer. Every table has RLS enabled with no
 policy (deny-by-default for Supabase's anon/authenticated roles); the backend
@@ -78,6 +78,27 @@ class AlertRead(Base):
     )
     alert_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("gv_alerts.alert_id", ondelete="CASCADE"), primary_key=True
+    )
+    read_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class FieldReportRead(Base):
+    """When one reviewer last read one report's notification (migration 0025).
+
+    A report is unread for this user while there is no row, or while the row is
+    older than the report's updated_at: every workflow move touches updated_at,
+    so a report an administrator returns to the operators is news again.
+    """
+
+    __tablename__ = "gv_field_report_reads"
+
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    report_id: Mapped[str] = mapped_column(
+        String(48), ForeignKey("gv_field_reports.report_id", ondelete="CASCADE"), primary_key=True
     )
     read_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False

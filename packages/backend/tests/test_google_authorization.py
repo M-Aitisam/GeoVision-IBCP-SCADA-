@@ -425,7 +425,7 @@ def test_admin_grants_access_and_the_user_can_then_sign_in(client, session):
     created = client.post(
         "/api/v1/auth/users",
         json={
-            "username": "newcolleague",
+            "username": "newcolleague1",
             "email": EMAIL,
             "full_name": "New Colleague",
             "role": "operator",

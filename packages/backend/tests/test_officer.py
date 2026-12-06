@@ -113,7 +113,7 @@ def test_officer_routes_are_for_field_officers_only(client, role):
 def test_admins_may_grant_the_field_officer_role():
     assert "field_officer" in auth_api.ADMIN_GRANTABLE_ROLES
     assert "field_officer" in auth_api.VALID_ROLES
-    assert auth_api.CreateUserRequest(username="fo_one", email="fo@example.com",
+    assert auth_api.CreateUserRequest(username="fo_one1", email="fo@example.com",
                                       password="Str0ng!Passw0rd", role="field_officer").role == "field_officer"
 
 
@@ -167,7 +167,7 @@ def test_report_is_stored_with_its_author_and_pending(officer_client):
     assert response.status_code == 201, response.text
     report = next(o for o in officer_client.session.added if isinstance(o, FieldReport))
     assert report.reporter_user_id == "u-1" and report.reported_by == "officer1"
-    assert report.verification_status == "PENDING"
+    assert report.verification_status == "pending_operator"
     assert report.report_kind == "incident" and report.hazard_type == "flood"
     assert officer_client.session.commits == 1
     body = response.json()["report"]
@@ -197,7 +197,7 @@ def test_marking_an_alert_read_outside_the_assignment_is_forbidden(officer_clien
 # --------------------------------------------------------- report visibility
 def _report(owner: str = "u-1") -> FieldReport:
     return FieldReport(report_id="FR-1", region_id="PK-A", reported_by="x", reporter_user_id=owner,
-                       observation="obs", verification_status="PENDING")
+                       observation="obs", verification_status="pending_operator")
 
 
 @pytest.mark.asyncio

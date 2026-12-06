@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import captcha
 from app.core.config import settings
-from app.core import password_policy
+from app.core import email_policy, password_policy
 from app.core.deps import FIELD_OFFICER, get_current_user, limiter, require_admin
 from app.core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
@@ -57,60 +57,20 @@ ADMIN_ROLES = frozenset({"super_admin", "admin"})
 ADMIN_GRANTABLE_ROLES = frozenset({"operator", "user", "viewer", "field_officer"})
 VALID_TEAMS = {"geovision", "flood", "soil"}
 DEFAULT_ROLE = "user"
-
-# ---------------------------------------------------------------------------
-# Email plausibility, beyond RFC syntax.
-#
-# EmailStr only proves the address is *well formed*. "abc@g.com" is well formed
-# — and g.com is a real registered domain — so no syntax check will ever reject
-# it. These rules are therefore a deliberate plausibility heuristic, not a
-# correctness check, aimed at the two things actually seen in practice: typo
-# domains with a one-character label, and the reserved test TLDs.
-#
-# This WILL reject a legitimate address at a one-letter domain (x.com exists).
-# That trade is accepted here because this platform provisions accounts for a
-# known set of government and university users, none of whom hold one.
-# ---------------------------------------------------------------------------
-
-# RFC 2606 / RFC 6761 reserved names, plus the ones people type when guessing.
-RESERVED_TLDS = frozenset(
-    {"test", "invalid", "example", "local", "localhost", "internal", "lan", "home"}
-)
-# Label rules: 2+ characters, alphanumeric with internal hyphens.
-_DOMAIN_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
-
+# Roles a NEW account may be created with (POST /auth/users). admin and viewer
+# remain valid for accounts that already hold them and can still be assigned
+# through role editing, but are no longer offered at creation. super_admin is
+# creatable only by a super_admin; create_user enforces that.
+CREATABLE_ROLES = ("super_admin", "field_officer", "operator", "user")
 
 def validate_email_domain(email: str) -> str:
-    """Reject implausible domains that EmailStr accepts. Returns the address.
+    """The strict email rules (app.core.email_policy). Returns the address.
 
+    Kept under this name because the request models and tests import it; the
+    rules live in one module so the request models cannot drift apart.
     Raises ValueError with a message the UI can show verbatim.
     """
-    _, _, domain = email.rpartition("@")
-    domain = domain.strip().lower()
-
-    labels = domain.split(".")
-    if len(labels) < 2:
-        raise ValueError("email domain must include a dot (for example: name@org.pk)")
-
-    tld = labels[-1]
-    if tld in RESERVED_TLDS:
-        raise ValueError(f"'.{tld}' is a reserved test domain and cannot receive mail")
-    if len(tld) < 2 or not tld.isalpha():
-        raise ValueError("email domain ends in an invalid top-level domain")
-
-    for label in labels:
-        if not _DOMAIN_LABEL.match(label):
-            raise ValueError("email domain contains an invalid part")
-
-    # The check that catches abc@g.com: a one-character second-level label is a
-    # typo far more often than it is a real organisation.
-    if len(labels[-2]) < 2:
-        raise ValueError(
-            f"'{domain}' does not look like a real mail domain — "
-            "check for a typo (for example: gmail.com, not g.com)"
-        )
-
-    return email
+    return email_policy.check_email(email)
 
 
 def validate_password_strength(password: str, username: Optional[str] = None) -> str:
@@ -126,9 +86,22 @@ def validate_password_strength(password: str, username: Optional[str] = None) ->
 # Usernames: letters, digits, dot, dash, underscore; 3-50 characters; must
 # start with a letter or digit. Checked after surrounding whitespace is removed.
 USERNAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,49}$"
-# Full names: any letters (Urdu included), spaces and . ' - only. No markup
-# characters, no control characters.
-_FULL_NAME = re.compile(r"^[^\W\d_](?:[^\W\d_]|[ .'\-])*$", re.UNICODE)
+# Full names: letters (any script, so Urdu names work) and single spaces only.
+# No digits, no punctuation, no markup, no control characters.
+_FULL_NAME = re.compile(r"^[^\W\d_]+(?: [^\W\d_]+)*$", re.UNICODE)
+
+
+def validate_new_username(v: Optional[str]) -> Optional[str]:
+    """A username being chosen must mix letters and digits (john123, ali_99).
+
+    Applied where a username is set — registration, account creation and a
+    rename — never at sign-in, so accounts named before this rule still log in.
+    """
+    if v is None:
+        return v
+    if not re.search(r"[A-Za-z]", v) or not re.search(r"[0-9]", v):
+        raise ValueError("username must contain both letters and digits (for example: ali_99)")
+    return v
 
 
 def _same_name(column, value: str):
@@ -149,7 +122,7 @@ def validate_full_name(v: Optional[str]) -> Optional[str]:
     if len(v) > 100:
         raise ValueError("full name must be at most 100 characters")
     if not _FULL_NAME.match(v):
-        raise ValueError("full name may contain only letters, spaces, full stops, apostrophes and hyphens")
+        raise ValueError("full name may contain only letters and spaces")
     return v
 
 
@@ -187,6 +160,11 @@ class RegisterRequest(BaseModel):
     @classmethod
     def _plausible_email_domain(cls, v: str) -> str:
         return validate_email_domain(v.lower())
+
+    @field_validator("username")
+    @classmethod
+    def _letters_and_digits(cls, v: str) -> str:
+        return validate_new_username(v)
 
     @field_validator("full_name")
     @classmethod
@@ -272,15 +250,12 @@ class CreateUserRequest(RegisterRequest):
 
     @field_validator("role")
     @classmethod
-    def _known_role(cls, v: str) -> str:
-        # super_admin is seeded, never granted over HTTP, so it is not an
-        # accepted value on any request body. Whether the caller may grant the
-        # remaining roles depends on the caller, which a schema cannot see; that
-        # check lives in the endpoint.
-        if v == "super_admin":
-            raise ValueError("super_admin is seeded and cannot be assigned over the API")
-        if v not in VALID_ROLES:
-            raise ValueError(f"role must be one of: {', '.join(sorted(VALID_ROLES - {'super_admin'}))}")
+    def _creatable_role(cls, v: str) -> str:
+        # Whether the caller may grant the role depends on the caller, which a
+        # schema cannot see: create_user refuses super_admin from anyone but a
+        # super_admin.
+        if v not in CREATABLE_ROLES:
+            raise ValueError(f"role must be one of: {', '.join(CREATABLE_ROLES)}")
         return v
 
     @field_validator("team")
@@ -770,9 +745,17 @@ async def list_users(
         if _admin.role == "super_admin"
         else sorted(ADMIN_GRANTABLE_ROLES)
     )
+    # The create form's dropdown, in display order. Narrower than `roles`
+    # (admin and viewer are not offered for new accounts) and, for a
+    # super_admin only, wider: it includes super_admin.
+    creatable = [
+        r for r in CREATABLE_ROLES
+        if r != "super_admin" or _admin.role == "super_admin"
+    ]
     return {
         "count": len(users),
         "roles": grantable,
+        "create_roles": creatable,
         "actor_role": _admin.role,
         "users": [
             {
@@ -1178,6 +1161,11 @@ class UpdateUserRequest(BaseModel):
     @classmethod
     def _plausible_email_domain(cls, v: Optional[str]) -> Optional[str]:
         return validate_email_domain(v.lower()) if v else v
+
+    @field_validator("username")
+    @classmethod
+    def _letters_and_digits(cls, v: Optional[str]) -> Optional[str]:
+        return validate_new_username(v)
 
     @field_validator("full_name")
     @classmethod

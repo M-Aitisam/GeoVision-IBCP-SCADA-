@@ -43,7 +43,7 @@ def test_a_legacy_token_issued_before_the_account_existed_is_refused():
 
 # --- strict request models ------------------------------------------------------------
 
-_GOOD = {"username": "field.ali", "email": "ali@punjab.gov.pk", "password": "Kite7Lantern2Mosaic", "role": "operator"}
+_GOOD = {"username": "field.ali7", "email": "ali@punjab.gov.pk", "password": "Kite7Lantern2Mosaic", "role": "operator"}
 
 
 def test_unknown_fields_are_refused():
@@ -56,8 +56,8 @@ def test_unknown_fields_are_refused():
 
 
 def test_surrounding_whitespace_is_trimmed_and_email_lower_cased():
-    req = CreateUserRequest(**{**_GOOD, "username": "  field.ali ", "email": " Ali@Punjab.gov.pk "})
-    assert (req.username, req.email) == ("field.ali", "ali@punjab.gov.pk")
+    req = CreateUserRequest(**{**_GOOD, "username": "  field.ali7 ", "email": " Ali@Punjab.gov.pk "})
+    assert (req.username, req.email) == ("field.ali7", "ali@punjab.gov.pk")
 
 
 @pytest.mark.parametrize("username", ["ab", "_leading", "has space", "<script>", "a" * 51, "ali;drop"])
@@ -66,11 +66,45 @@ def test_bad_usernames_are_refused(username):
         CreateUserRequest(**{**_GOOD, "username": username})
 
 
+@pytest.mark.parametrize("username", ["john123", "ali_99", "field.ali7", "7up_team", "A1b"])
+def test_usernames_mixing_letters_and_digits_are_accepted(username):
+    assert CreateUserRequest(**{**_GOOD, "username": username}).username == username
+
+
+@pytest.mark.parametrize("username", ["johnsmith", "ali_khan", "12345", "2024_99", "field.ali"])
+def test_usernames_of_only_letters_or_only_digits_are_refused(username):
+    with pytest.raises(ValidationError, match="letters and digits"):
+        CreateUserRequest(**{**_GOOD, "username": username})
+
+
+def test_a_rename_is_held_to_the_username_rule_but_an_omitted_username_is_not():
+    with pytest.raises(ValidationError, match="letters and digits"):
+        UpdateUserRequest(username="renamed")
+    assert UpdateUserRequest(team="flood").username is None
+
+
+@pytest.mark.parametrize("role", ["super_admin", "field_officer", "operator", "user"])
+def test_the_four_creatable_roles_are_accepted(role):
+    assert CreateUserRequest(**{**_GOOD, "role": role}).role == role
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer", "root"])
+def test_admin_and_viewer_cannot_be_given_to_a_new_account(role):
+    with pytest.raises(ValidationError):
+        CreateUserRequest(**{**_GOOD, "role": role})
+
+
+@pytest.mark.parametrize("name", ["O'Brien", "Smith-Jones", "Ali Jr.", "Ali_Khan", "Ali@Khan", "7"])
+def test_full_names_allow_only_letters_and_spaces(name):
+    with pytest.raises(ValueError, match="letters and spaces"):
+        validate_full_name(name)
+
+
 def test_password_confirmation_must_match_and_may_not_contain_the_username():
     with pytest.raises(ValidationError, match="do not match"):
         CreateUserRequest(**_GOOD, confirm_password="Different7Password")
     with pytest.raises(ValidationError, match="username"):
-        CreateUserRequest(**{**_GOOD, "password": "Field.Ali-Secure9"})
+        CreateUserRequest(**{**_GOOD, "password": "Field.Ali7-Secure9"})
     with pytest.raises(ValidationError, match="do not match"):
         ChangePasswordRequest(current_password="a", new_password="Kite7Lantern2Mosaic", confirm_password="x")
 
@@ -78,7 +112,6 @@ def test_password_confirmation_must_match_and_may_not_contain_the_username():
 @pytest.mark.parametrize("name, ok", [
     ("Muhammad Ali", "Muhammad Ali"),
     ("  Ayesha   Khan ", "Ayesha Khan"),
-    ("O'Brien-Smith Jr.", "O'Brien-Smith Jr."),
     ("محمد علی", "محمد علی"),
     ("", None),
 ])

@@ -40,6 +40,7 @@ from app.databases.timestampdb.intelligence import Alert, AuditLog
 from app.databases.timestampdb.models import HistoryObservation, SatelliteObservation, utcnow
 from app.db.database import get_db
 from app.db.models import User
+from app.services import report_workflow
 from app.services import field_photos
 from app.services import region_geometry as region_geometry_service
 
@@ -481,7 +482,8 @@ async def submit_officer_report(payload: OfficerReportRequest, db: AsyncSession 
         latitude=payload.latitude, longitude=payload.longitude,
         hazard_type=CATEGORY_HAZARD[payload.category],
         observation=payload.description, severity=payload.severity, notes=payload.notes,
-        verification_status="PENDING", report_kind=payload.report_kind, category=payload.category,
+        verification_status=report_workflow.PENDING_OPERATOR, last_action="submit",
+        report_kind=payload.report_kind, category=payload.category,
         title=payload.title, observed_at=payload.observed_at,
         location_description=payload.location_description,
     )
@@ -549,7 +551,7 @@ async def report_detail(report_id: str, db: AsyncSession = Depends(get_db),
 async def upload_photo(report_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
                        user: User = Depends(require_field_officer)):
     report = await _readable_report(db, user, report_id)
-    if report.verification_status != "PENDING":
+    if report_workflow.normalise(report.verification_status) != report_workflow.PENDING_OPERATOR:
         raise HTTPException(status_code=409, detail="photos can only be added while the report is pending review")
     existing = await db.scalar(select(func.count()).select_from(FieldReportPhoto)
                                .where(FieldReportPhoto.report_id == report_id)) or 0

@@ -108,7 +108,7 @@ def _as(admin: User, session: _Session) -> None:
 
 def _payload(**overrides):
     body = {
-        "username": "newcomer",
+        "username": "newcomer7",
         "email": "newcomer@example.org",
         "password": PASSWORD,
         "full_name": "New Comer",
@@ -179,8 +179,8 @@ def test_create_rejects_an_unknown_role(client):
 
 
 def test_create_rejects_a_duplicate_username(client):
-    # _payload() uses username "newcomer", so this row collides on username.
-    session = _Session(scalars=[_user("user", "newcomer")])
+    # _payload() uses username "newcomer7", so this row collides on username.
+    session = _Session(scalars=[_user("user", "newcomer7")])
     _as(_user("admin", "boss"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload())
@@ -209,7 +209,7 @@ def test_a_duplicate_from_a_deleted_account_says_so(client):
     Without this message the administrator sees "already exists" for an
     account that is nowhere in the list they are looking at.
     """
-    clash = _user("user", "newcomer")
+    clash = _user("user", "newcomer7")
     clash.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
     session = _Session(scalars=[clash])
     _as(_user("admin", "boss"), session)
@@ -403,10 +403,32 @@ def test_a_plain_admin_cannot_create_an_administrator(client):
     """Otherwise the assign_role guard is bypassable by creating a new account."""
     _as(_user("admin", "boss"), _Session())
 
-    response = client.post("/api/v1/auth/users", json=_payload(role="admin"))
+    response = client.post("/api/v1/auth/users", json=_payload(role="super_admin"))
 
     assert response.status_code == 403
     assert "super administrator" in response.json()["detail"]
+
+
+def test_a_super_admin_may_create_a_super_admin(client):
+    session = _Session()
+    _as(_user("super_admin", "root"), session)
+
+    response = client.post("/api/v1/auth/users", json=_payload(role="super_admin"))
+
+    assert response.status_code == 201
+    assert session.users[0].role == "super_admin"
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_admin_and_viewer_are_not_offered_for_new_accounts(client, role):
+    """Both still exist for accounts that hold them; new accounts get neither."""
+    session = _Session()
+    _as(_user("super_admin", "root"), session)
+
+    response = client.post("/api/v1/auth/users", json=_payload(role=role))
+
+    assert response.status_code == 422
+    assert session.users == []
 
 
 def test_a_plain_admin_cannot_disable_an_administrator(client):
@@ -452,14 +474,14 @@ def test_super_admin_can_edit_every_field(client):
     response = _edit(
         client,
         target.id,
-        username="renamed",
+        username="renamed2",
         email="renamed@ndma.gov.pk",
         full_name="Renamed Person",
         team="flood",
     )
 
     assert response.status_code == 200
-    assert target.username == "renamed"
+    assert target.username == "renamed2"
     assert target.email == "renamed@ndma.gov.pk"
     assert target.full_name == "Renamed Person"
     assert target.team == "flood"

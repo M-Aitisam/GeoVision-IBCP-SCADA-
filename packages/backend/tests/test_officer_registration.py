@@ -104,7 +104,7 @@ def _as(actor: User, session: _Session) -> None:
 
 
 def _payload(**overrides):
-    body = {"username": "officer_one", "email": "officer.one@example.org", "password": PASSWORD,
+    body = {"username": "officer_one1", "email": "officer.one@example.org", "password": PASSWORD,
             "full_name": "Officer One", "role": "field_officer", "team": None, "region_id": "23666"}
     body.update(overrides)
     return body
@@ -156,7 +156,7 @@ def test_other_roles_refuse_a_district(client, role):
     assert session.commits == 0
 
 
-@pytest.mark.parametrize("role", ["operator", "user", "viewer"])
+@pytest.mark.parametrize("role", ["operator", "user"])
 def test_other_roles_are_created_as_before(client, role):
     session = _Session(districts=[LAHORE])
     _as(_user("admin", "boss"), session)

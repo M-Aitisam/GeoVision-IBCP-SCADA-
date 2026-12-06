@@ -287,10 +287,21 @@ class FieldReport(Base):
     # for time series, not blobs.
     photo_reference: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
 
-    # PENDING | CONFIRMED | REJECTED | NEEDS_INVESTIGATION
+    # The chain of command (app/services/report_workflow.py, migration 0025):
+    # pending_operator | in_review | escalated_to_admin | confirmed | rejected
+    # | resolved
     verification_status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="PENDING"
+        String(24), nullable=False, default="pending_operator"
     )
+    # The operator's triage: who escalated or resolved it, when, and why.
+    triaged_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    triaged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    triage_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    escalated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The last workflow action taken (start_review, escalate, return, ...), so
+    # a report an administrator sent back reads as "returned", not as new.
+    last_action: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    # reviewed_* is the administrator's final decision, or their return note.
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
