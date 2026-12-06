@@ -1,7 +1,7 @@
 # Drought forecast model: overfitting, class-wise generalisation and temporal robustness (December 2026)
 
 Model under investigation: **drought-catboost-v2-a4bf76ca** (CatBoost classifier, 47 inputs, 7-day horizon, 119 districts).
-Previous live model: drought-catboost-v2-9c6edeab.
+Previous live model: drought-catboost-v2-9c6edeab. A second round (6 December 2026: baselines, other model families, new inputs, per-year guardrails) is section 20.
 
 ## Summary
 
@@ -966,3 +966,166 @@ None of these changes is committed. The served artifacts (`drought_catboost_v2.j
 11. **Housekeeping before committing.**
     * `packages/ml-pipeline/results/` is git-ignored, so the JSON evidence behind this report is reproducible from the scripts but not committed.
     * The CatBoost run logs in `packages/ml-pipeline/catboost_info/` are tracked files that training runs overwrite. They should be restored, not committed.
+
+
+## 20. Round 2 (6 December 2026): baselines, other model families, new inputs, per-year guardrails
+
+**What this round set out to answer.** Round 1 left five things open:
+
+* Whether CatBoost adds value beyond simpler baselines and other model families.
+* Whether longer rainfall indices and vegetation-condition inputs help.
+* Whether a season-aware spread fixes the score regression's calibration.
+* Whether an ensemble generalises better.
+* Above all, whether any configuration repairs Normal precision in years with few Normal days. That weakness made R01 fail the holdout.
+
+**Method.** Code: `training/experiments_v2.py`. Results: `results/investigation_2026_12/round2/`.
+
+* **Comparability with round 1:**
+  * the same three walk-forward validation years, with fold sizes identical to round 1;
+  * the same 7-day embargo and the same early-stopping window;
+  * the same per-class decision search, with the setting chosen leave-one-fold-out.
+* **Pre-registration.** The selection rule was written to `round2/preregistration.json` (2026-12-05 21:55 UTC) before any model of this round was trained. The code refuses to run if the rule in it differs.
+* **Changes to the selection rule** (round-1 settings in brackets):
+  * The guardrails against E00 apply to **each validation year separately** [the three-year mean]: Watch and Moderate F1 drop at most 0.01; Normal and Severe precision do not drop (no Normal call counts as precision 0); macro F1 drops at most 0.01.
+  * A new calibration guardrail: mean top-label ECE at most E00's + 0.02.
+* **Holdout acceptance:** the round-1 criteria, unchanged.
+* **The holdout year was not read in this round.** `prepare()` drops it before anything runs, and an assertion checks this. Because no candidate was selected (below), the year was not used for a second look either.
+
+**New inputs (R10, R12).**
+
+| Input | Method | Leakage check |
+|---|---|---|
+| SPI-1, SPI-6, SPI-12 | The production SPI code (gamma fitted per district and calendar month on totals up to 31 Dec 2022) | Run on a complete daily calendar per district. The frame has 3,671 missing district-days, and row-based rolling sums would have spanned more than the window |
+| VCI | Kogan (1995): 30-day NDVI between the district-month minimum and maximum, fitted up to 31 Dec 2022 | Past rows only |
+| NDVI trend | 7-day NDVI mean minus its value 30 days earlier | Past rows only |
+
+**Not available:** evapotranspiration (MOD16A2) and soil moisture.
+
+* MOD16A2 is in the ingestion registry with `enabled=False`, and no soil-moisture product is registered. Neither has ever been stored.
+* Adding them needs an Earth Engine backfill of 10 years, which was not run. No values were invented.
+
+### 20.1 Results on the three validation years
+
+Columns:
+
+* **Train acc:** served accuracy on the rows each model was fitted on.
+* **Macro F1 (LOFO):** each validation year scored at the decision setting chosen on the other two.
+* **Per year:** 2022-23 / 2023-24 / 2024-25.
+* **ECE:** top-label calibration error of the served probabilities.
+
+The two baseline rules (no change, seasonal persistence and seasonal average) are not tuned. Logistic regression gets the same decision search as the tree models.
+
+| Run | Model | Train acc | Val acc | Macro F1 (LOFO) | Per year | Weighted F1 | Balanced acc | ECE | Passes |
+|---|---|---|---|---|---|---|---|---|---|
+| R01_score_lst_corrected | CatBoost score regression (round 1) | 0.822 | 0.774 | 0.5777 | 0.562 / 0.495 / 0.676 | 0.770 | 0.562 | 0.029 | no |
+| R11_score_seasonal_sd | R01 + seasonal spread | 0.817 | 0.772 | 0.5707 | 0.550 / 0.494 / 0.668 | 0.768 | 0.552 | 0.020 | no |
+| R12_score_multi_seasonal_sd | R10 + seasonal spread | 0.819 | 0.772 | 0.5702 | 0.545 / 0.498 / 0.668 | 0.767 | 0.552 | 0.027 | no |
+| R10_score_multi | R01 + SPI-1/6/12, VCI, NDVI trend | 0.819 | 0.770 | 0.5671 | 0.537 / 0.497 / 0.667 | 0.765 | 0.555 | 0.036 | no |
+| M04_lgbm_score | LightGBM score regression | 0.831 | 0.769 | 0.5665 | 0.540 / 0.492 / 0.667 | 0.766 | 0.549 | 0.019 | no |
+| E00_baseline | CatBoost classifier (live settings) | 0.801 | 0.757 | 0.5615 | 0.545 / 0.495 / 0.644 | 0.758 | 0.597 | 0.015 | yes |
+| M03_rf_balanced | Random Forest, balanced bootstrap | 0.827 | 0.745 | 0.5532 | 0.550 / 0.477 / 0.632 | 0.748 | 0.604 | 0.031 | no |
+| B04_logistic | Logistic regression | 0.767 | 0.750 | 0.5530 | 0.538 / 0.481 / 0.639 | 0.751 | 0.607 | 0.030 | no |
+| M01_lgbm_clf | LightGBM classifier | 0.785 | 0.749 | 0.5500 | 0.529 / 0.486 / 0.635 | 0.749 | 0.566 | 0.025 | no |
+| M02_xgb_clf | XGBoost classifier | 0.784 | 0.745 | 0.5435 | 0.526 / 0.473 / 0.631 | 0.744 | 0.568 | 0.035 | no |
+| M05_ensemble_R01_E00 | Ensemble R01 + E00 | 0.791 | 0.761 | 0.5406 | 0.511 / 0.463 / 0.648 | 0.757 | 0.515 | 0.050 | no |
+| B01_no_change | No change (today's class) | 0.749 | 0.736 | 0.5311 | 0.492 / 0.472 / 0.629 | 0.735 | 0.529 | 0.264 | n/a |
+| B02_seasonal_persistence | Seasonal persistence (class one year earlier) | 0.508 | 0.509 | 0.2726 | 0.223 / 0.270 / 0.325 | 0.515 | 0.277 | 0.491 | n/a |
+| B03_seasonal_average | Historical seasonal average | 0.572 | 0.619 | 0.2637 | 0.249 / 0.274 / 0.268 | 0.570 | 0.275 | 0.381 | n/a |
+
+| Run | Normal P / R / F1 | Watch P / R / F1 | Moderate P / R / F1 | Severe P / R / F1 | Normal right / calls, by year |
+|---|---|---|---|---|---|
+| R01_score_lst_corrected | 0.515 / 0.254 / 0.318 | 0.757 / 0.626 / 0.685 | 0.798 / 0.869 / 0.832 | 0.456 / 0.500 / 0.477 | 35/45, 0/8, 456/594 |
+| R11_score_seasonal_sd | 0.474 / 0.245 / 0.311 | 0.750 / 0.631 / 0.685 | 0.798 / 0.865 / 0.830 | 0.448 / 0.469 / 0.457 | 38/58, 0/5, 422/550 |
+| R12_score_multi_seasonal_sd | 0.501 / 0.253 / 0.318 | 0.763 / 0.611 / 0.678 | 0.793 / 0.876 / 0.832 | 0.445 / 0.466 / 0.452 | 37/50, 0/4, 446/585 |
+| R10_score_multi | 0.498 / 0.251 / 0.309 | 0.765 / 0.605 / 0.675 | 0.792 / 0.874 / 0.830 | 0.435 / 0.489 / 0.454 | 32/43, 0/7, 461/614 |
+| M04_lgbm_score | 0.500 / 0.243 / 0.307 | 0.743 / 0.636 / 0.685 | 0.799 / 0.859 / 0.827 | 0.438 / 0.461 / 0.447 | 34/46, 0/6, 433/568 |
+| E00_baseline | 0.279 / 0.429 / 0.334 | 0.719 / 0.661 / 0.688 | 0.810 / 0.822 / 0.816 | 0.364 / 0.477 / 0.408 | 88/376, 8/121, 531/988 |
+| M03_rf_balanced | 0.270 / 0.466 / 0.328 | 0.679 / 0.691 / 0.685 | 0.819 / 0.785 / 0.802 | 0.365 / 0.474 / 0.399 | 79/379, 15/258, 544/1000 |
+| B04_logistic | 0.226 / 0.470 / 0.303 | 0.721 / 0.618 / 0.665 | 0.801 / 0.830 / 0.815 | 0.378 / 0.510 / 0.429 | 95/512, 2/195, 692/1435 |
+| M01_lgbm_clf | 0.311 / 0.386 / 0.337 | 0.707 / 0.640 / 0.671 | 0.799 / 0.823 / 0.811 | 0.379 / 0.416 / 0.381 | 64/227, 10/147, 493/847 |
+| M02_xgb_clf | 0.291 / 0.403 / 0.324 | 0.703 / 0.625 / 0.662 | 0.795 / 0.824 / 0.809 | 0.383 / 0.419 / 0.379 | 71/308, 12/206, 475/814 |
+| M05_ensemble_R01_E00 | 0.503 / 0.206 / 0.272 | 0.707 / 0.651 / 0.678 | 0.798 / 0.841 / 0.819 | 0.456 / 0.363 / 0.394 | 24/33, 0/4, 386/494 |
+| B01_no_change | 0.301 / 0.271 / 0.285 | 0.662 / 0.648 / 0.655 | 0.794 / 0.801 / 0.797 | 0.380 / 0.396 / 0.388 | 35/199, 3/50, 447/670 |
+| B02_seasonal_persistence | 0.023 / 0.031 / 0.016 | 0.365 / 0.389 / 0.377 | 0.637 / 0.599 / 0.616 | 0.094 / 0.088 / 0.082 | 18/613, 0/195, 2/50 |
+| B03_seasonal_average | 0.000 / 0.000 / 0.000 | 0.440 / 0.241 / 0.311 | 0.657 / 0.858 / 0.744 | 0.000 / 0.000 / 0.000 | 0/0, 0/0, 0/0 |
+
+**Class support** in the three validation years: Normal 198 / 50 / 778, Watch 15,220 / 12,846 / 12,386, Moderate 24,222 / 27,191 / 27,169, Severe 1,195 / 1,211 / 2,197.
+
+**Paired week-block bootstrap** (macro F1 pooled over the three years, 154 ISO weeks resampled, 1,000 draws):
+
+| Comparison | Difference | 95% interval | Draws positive |
+|---|---|---|---|
+| E00 (live settings) − no change | +0.020 | −0.012 to +0.053 | 88% |
+| E00 − R01 | −0.038 | −0.071 to −0.006 | 1% |
+
+### 20.2 Findings
+
+1. **Selection: no winner.** No run passes the pre-registered per-year guardrails, so no new model is selected, the holdout is not read again, and a4bf76ca stays served.
+   * Every score regression (R01, R10, R11, R12, M04) fails in 2023-24 on Normal precision and Watch F1.
+   * Every other family fails several checks.
+2. **What CatBoost adds over persistence is modest.**
+   * E00 beats "no change" in every year: 0.545 / 0.495 / 0.644 against 0.492 / 0.472 / 0.629.
+   * Pooled over the three years, the gain (+0.020) is not statistically certain: its 95% interval includes 0.
+   * Seasonal persistence (0.273) and the seasonal average (0.264) are far worse. The drought class next week follows this season's rainfall, not last year's.
+3. **Model family.**
+   * Logistic regression (0.553) comes within 0.009 of the CatBoost classifier (0.562). Most of the predictable signal is close to linear in these inputs.
+   * LightGBM (0.550), XGBoost (0.544) and a balanced Random Forest (0.553) do not beat CatBoost.
+   * The two score regressions, CatBoost (R01, 0.578) and LightGBM (M04, 0.567), remain the best formulation on the three-year mean.
+4. **Normal in Normal-poor years is not forecastable by any tested model.** In 2023-24 (50 Normal days):
+   * E00 is right on 8 of 121 Normal calls;
+   * LightGBM 10 of 147, XGBoost 12 of 206, Random Forest 15 of 258;
+   * the regressions 0 of 4–8.
+
+   All are below 7%. The per-year guardrail compares precisions that are all near zero, and on 50 days these are statistically indistinguishable. The rule was applied as written. For future rounds, a minimum-support or significance condition per year would be the better guardrail. It was **not** applied here, because it was not pre-registered.
+5. **New inputs do not help.**
+   * SPI-1/6/12, VCI and the NDVI trend lower the regression's macro F1: R10 0.567 against R01 0.578.
+   * They also worsen its calibration (ECE 0.036 against 0.029).
+   * They are not added to production.
+6. **The seasonal spread fixes calibration, not classification.**
+   * R11 is the same model as R01 (identical tree counts per year), with the spread rescaled by each month's observed volatility in the training rows.
+   * ECE falls from 0.029 to 0.020.
+   * Macro F1 falls slightly, from 0.578 to 0.571, and Normal precision from 0.515 to 0.474.
+7. **The ensemble** of R01 and E00, averaged with the classifier's training weights divided out (fixed in advance), is worse than either member: 0.541.
+8. **Training accuracy** across the tree models is 0.78–0.83, against 0.75–0.77 on validation. No configuration shows a large accuracy gap; the overfitting found in round 1 is class-specific (Normal).
+
+### 20.3 The Extreme class
+
+**Why Extreme cannot occur.** The score is rebuilt from its components with 100% agreement on every development row, so the arithmetic is confirmed.
+
+* NDVI is scaled over its theoretical range, −1 to +1.
+* Pakistan's district NDVI never falls below 0.064, which scales to 53.2. Its 40% weight therefore contributes at least 21.3 points.
+* The lowest score in ten years is 23, so Extreme (below 20) cannot occur.
+
+**The standard alternative: VCI scaling.** Vegetation would be scaled relative to each district's own range for the month (VCI, already implemented in `preprocess/target.py`). On the development rows the class mix would change from the current to the VCI-scaled share:
+
+| Class | Current | VCI-scaled |
+|---|---|---|
+| Normal | 0.6% | 3.8% |
+| Watch | 34.0% | 28.2% |
+| Moderate | 61.1% | 42.1% |
+| Severe | 4.4% | 23.7% |
+| Extreme | none | 2.2% |
+
+**Not adopted.** With the current floors (80 / 60 / 40 / 20), VCI scaling would call almost a quarter of all district-days Severe. Adopting it needs the class floors recalibrated against independent drought evidence, such as Pakistan Meteorological Department drought bulletins or reported crop losses. That is a methodology decision, outside model tuning. The label is unchanged.
+
+### 20.4 Stale inputs
+
+* **Data lag.** The newest complete inputs are from 30 Sep 2026, because CHIRPS rainfall for 2026 ends there. The forecasts are therefore 65 days old.
+* **The system already handles this honestly:**
+  * Every forecast carries `data_as_of` (the input date) and `prediction_date`.
+  * The forecast page shows "data as of" per district and for the whole set.
+  * `services/ml/freshness.py` reports forecasts with inputs older than 21 days as not current.
+  * The alert stage refuses to alert on them.
+* **No changes were needed.** No missing value is filled forward beyond its product's publication cadence, and nothing is filled from later dates (truncation test, section 7).
+
+### 20.5 Recommendation
+
+* **Keep a4bf76ca in production.** Neither round produced a candidate that passes its pre-registered criteria, and the round-2 rule is stricter than round 1's.
+* **The most promising formulation remains the score regression** (R01):
+  * best macro F1 on the three-year mean, significantly above E00 when pooled;
+  * Severe precision higher in every year;
+  * a Normal weakness only in Normal-poor years, which no tested model handles well.
+* **Two things could change the decision:**
+  * a new untouched year of labels, available once CHIRPS completes 2026 and the year to 23 Sep 2027 is labelled;
+  * a pre-registered, significance-based per-year guardrail.
+* **The weekly retrain** keeps training score-regression candidates (`MODEL_KIND` in `retrain.py`). The class-wise `GATE` rejects them unless they pass on the newest holdout, so the live model cannot be replaced by a worse one.

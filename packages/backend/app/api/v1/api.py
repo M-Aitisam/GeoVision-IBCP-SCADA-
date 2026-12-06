@@ -5,6 +5,7 @@ from .endpoints import (
     auth,
     drought,
     events,
+    field_operations,
     field_reports,
     flood,
     geovision,
@@ -38,6 +39,14 @@ api_router.include_router(
 # Field officer dashboard: the only routes an officer's token reaches (see
 # app.core.deps.field_officer_may_call), every one scoped to assigned districts.
 api_router.include_router(officer.router, prefix="/officer", tags=["Field Officer"])
+# Field operations: officer side under /officer/ops (inside the officer token's
+# allowlist), administrator side under /field-ops.
+api_router.include_router(
+    field_operations.officer_router, prefix="/officer/ops", tags=["Field Operations (officer)"]
+)
+api_router.include_router(
+    field_operations.admin_router, prefix="/field-ops", tags=["Field Operations (admin)"]
+)
 api_router.include_router(flood.router, prefix="/flood", tags=["Flood SCADA"])
 api_router.include_router(soil.router, prefix="/soil", tags=["Soil Monitoring"])
 api_router.include_router(ml.router, prefix="/ml", tags=["ML Prediction"])

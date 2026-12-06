@@ -13,8 +13,10 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useState, type ReactNode } from 'react'
 import {
   Bell,
+  ClipboardCheck,
   ClipboardList,
   CloudSun,
+  Compass,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
@@ -47,6 +49,8 @@ export const OFFICER_NAV: OfficerNavItem[] = [
   { name: 'Overview', href: '/officer', icon: LayoutDashboard },
   { name: 'My District', href: '/officer/district', icon: MapPin },
   { name: 'Risk Map', href: '/officer/map', icon: MapIcon },
+  { name: 'Explore My District', href: '/officer/explore', icon: Compass },
+  { name: 'My Inspections', href: '/officer/inspections', icon: ClipboardCheck },
   { name: 'Drought Monitoring', href: '/officer/drought', icon: CloudSun },
   { name: 'Flood Monitoring', href: '/officer/flood', icon: Waves },
   { name: 'Agricultural Stress', href: '/officer/agriculture', icon: Sprout },

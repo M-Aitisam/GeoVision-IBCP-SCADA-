@@ -83,6 +83,7 @@ const ROUTE_KEYS: Record<string, string> = {
   '/admin/data-quality': 'admin.data_quality',
   '/admin/audit-logs': 'admin.audit_logs',
   '/admin/field-reports': 'admin.field_reports',
+  '/admin/field-operations': 'admin.field_operations',
 }
 
 /**

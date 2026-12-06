@@ -236,6 +236,8 @@ export function apiErrorMessage(error: unknown, fallback = 'Something went wrong
       return 'Your session has expired. Please sign out and sign in again, then retry.'
     }
     if (typeof detail === 'string') return detail
+    // Structured conflicts ({message, duplicate_of}) from /field-ops.
+    if (detail && typeof detail === 'object' && typeof detail.message === 'string') return detail.message
     // FastAPI 422 returns a list of validation errors.
     if (Array.isArray(detail) && detail.length > 0) {
       const first = detail[0]

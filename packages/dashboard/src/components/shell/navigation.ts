@@ -18,6 +18,7 @@ import {
   Globe2,
   LayoutDashboard,
   LineChart,
+  MapPinned,
   Map as MapIcon,
   Radio,
   Satellite,
@@ -89,6 +90,15 @@ export const ADMIN_ITEMS: NavItem[] = [
     icon: ClipboardCheck,
     roles: ['admin', 'operator'],
     description: 'Review field officer reports and incidents',
+  },
+  {
+    // AI inspection candidates, admin-assigned inspections and officer
+    // discoveries (/field-ops is require_admin on the backend).
+    name: 'Field operations',
+    href: '/admin/field-operations',
+    icon: MapPinned,
+    roles: ['admin'],
+    description: 'Inspection tasks from AI detections, administrators and field officers',
   },
   {
     name: 'Alert config',

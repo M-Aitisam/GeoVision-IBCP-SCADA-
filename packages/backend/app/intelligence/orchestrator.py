@@ -67,6 +67,9 @@ STAGE_FLOOD = "flood_detection"
 STAGE_EVENTS = "events"
 STAGE_HOTSPOTS = "hotspots"
 STAGE_RECOVERY = "recovery"
+# Field operations: turn new flood-extent patches and hazard events into
+# inspection candidates/tasks (app/services/fieldops/detection.py).
+STAGE_FIELD_CANDIDATES = "field_candidates"
 
 # Stage -> stages that must have succeeded first. Only real data dependencies
 # are listed: quality scoring does not need the registry, so a registry failure
@@ -94,6 +97,7 @@ DEPENDENCIES: dict[str, tuple[str, ...]] = {
     # notification path contingent on an optional feature.
     STAGE_NOTIFICATIONS: (STAGE_ALERTS,),
     STAGE_RECOVERY: (STAGE_EVENTS,),
+    STAGE_FIELD_CANDIDATES: (STAGE_EVENTS,),
     STAGE_BRIEF: (),
 }
 
@@ -111,6 +115,7 @@ STAGE_ORDER: tuple[str, ...] = (
     STAGE_FORECAST_ALERTS,
     STAGE_NOTIFICATIONS,
     STAGE_RECOVERY,
+    STAGE_FIELD_CANDIDATES,
     STAGE_BRIEF,
 )
 
@@ -265,6 +270,7 @@ async def run_cycle(
         STAGE_EVENTS: lambda: event_service.update_events(db, reference_date=reference_date),
         STAGE_HOTSPOTS: lambda: event_service.detect_hotspots(db, reference_date=reference_date),
         STAGE_RECOVERY: lambda: event_service.compute_recovery(db, reference_date=reference_date),
+        STAGE_FIELD_CANDIDATES: lambda: _wrap_field_candidates(db, reference_date),
     }
 
     for sequence, stage in enumerate(STAGE_ORDER):
@@ -328,6 +334,24 @@ async def run_cycle(
     cycle.finished_at = utcnow()
     logger.info("analytics cycle %s finished: %s", run_id, cycle.status)
     return cycle
+
+
+async def _wrap_field_candidates(db: AsyncSession, reference_date: date) -> analytics.StageResult:
+    from app.services.fieldops import detection as field_detection
+
+    result = await field_detection.scan(db, today=reference_date)
+    payload = result.to_json()
+    payload.pop("candidates", None)
+    if result.notes:
+        payload["note"] = " ".join(result.notes)
+    return analytics.StageResult(
+        stage=STAGE_FIELD_CANDIDATES,
+        records_in=result.scanned_flood_runs + result.scanned_events,
+        records_out=result.candidates_created,
+        records_rejected=len(result.rejected_by_validation),
+        status="partial" if result.rejected_by_validation else "success",
+        details=payload,
+    )
 
 
 async def _wrap_registry(db: AsyncSession, reference_date: date) -> analytics.StageResult:
