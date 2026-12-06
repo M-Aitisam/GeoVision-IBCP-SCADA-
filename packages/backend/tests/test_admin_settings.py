@@ -130,9 +130,9 @@ def _audits(session: FakeSession) -> list[AuditLog]:
 # ---------------------------------------------------------------------------
 
 
-def test_the_catalogue_is_the_twenty_agreed_keys():
-    assert len(PAGE_KEYS) == 20
-    assert len({p.key for p in PAGE_KEYS}) == 20
+def test_the_catalogue_is_the_twenty_one_agreed_keys():
+    assert len(PAGE_KEYS) == 21
+    assert len({p.key for p in PAGE_KEYS}) == 21
 
 
 def test_the_four_anchor_entries_are_sidebar_only():
@@ -148,7 +148,7 @@ def test_the_four_anchor_entries_are_sidebar_only():
         "nav.pipeline",
         "nav.status",
     }
-    assert len([p for p in PAGE_KEYS if p.kind == "route"]) == 16
+    assert len([p for p in PAGE_KEYS if p.kind == "route"]) == 17
 
 
 def test_the_six_ml_pages_share_one_key():
@@ -211,7 +211,7 @@ def test_a_super_admin_reads_the_matrix_and_the_defaults(client, session):
 
     assert response.status_code == 200
     body = response.json()
-    assert len(body["pages"]) == 20
+    assert len(body["pages"]) == 21
     assert body["roles"] == list(EDITABLE_ROLES)
     # An empty table means "every role keeps the access it has today".
     assert body["permissions"] == body["defaults"]
