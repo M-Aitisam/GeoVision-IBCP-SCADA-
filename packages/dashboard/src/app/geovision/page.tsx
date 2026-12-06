@@ -19,6 +19,7 @@ import SituationCenter from '@/components/geovision/SituationCenter'
 import SystemStatusBar from '@/components/geovision/SystemStatusBar'
 import VegetationTable from '@/components/geovision/VegetationTable'
 import TehsilMap from './components/TehsilMap'
+import { parseIncidentFocus, type IncidentFocus } from '@/lib/incidentFocus'
 import {
   EmptyState,
   ErrorState,
@@ -66,9 +67,16 @@ function GeoVisionContent() {
   const [view, setView] = useState<'monitoring' | 'situation' | 'map'>('monitoring')
   // A district and layer handed over by a link (?region=, ?layer=), so "View
   // flood" from the intelligence drawer lands on that district and layer.
-  const [mapFocus, setMapFocus] = useState<{ region: string | null; layer: string | null; dim: '2d' | '3d' }>({
+  const [mapFocus, setMapFocus] = useState<{
+    region: string | null
+    layer: string | null
+    dim: '2d' | '3d'
+    // A field incident handed over by "Analyze on Map" (?lat=&lng=&incident=).
+    incident: IncidentFocus | null
+  }>({
     region: null,
     layer: null,
+    incident: null,
     // 3D by default: the command centre opens on the tilted district map.
     // ?dim=2d still opens the flat map (and is the escape hatch without WebGL).
     dim: '3d',
@@ -84,6 +92,7 @@ function GeoVisionContent() {
       region: params.get('region'),
       layer: params.get('layer'),
       dim: params.get('dim') === '2d' ? '2d' : '3d',
+      incident: parseIncidentFocus(params),
     })
   }, [])
 
@@ -164,10 +173,11 @@ function GeoVisionContent() {
 
         {view === 'map' && (
           <TehsilMap
-            key={`${mapFocus.region ?? ''}:${mapFocus.layer ?? ''}:${mapFocus.dim}`}
+            key={`${mapFocus.region ?? ''}:${mapFocus.layer ?? ''}:${mapFocus.dim}:${mapFocus.incident?.reportId ?? ''}`}
             initialRegionId={mapFocus.region}
             initialLayer={mapFocus.layer}
             initialDimension={mapFocus.dim}
+            incident={mapFocus.incident}
           />
         )}
 

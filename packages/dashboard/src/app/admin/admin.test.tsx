@@ -17,10 +17,12 @@ import { ToastProvider } from '@/components/ui/Toast'
 import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
 import { adminApi, type AuditLogResponse } from '@/services/api/operationsApi'
 import { mlAdminApi, type MlOverview } from '@/services/api/mlAdminApi'
-import { intelligenceApi } from '@/services/api/geovisionApi'
+import { fieldApi, intelligenceApi } from '@/services/api/geovisionApi'
 import { officerApi } from '@/services/api/officerApi'
 import { countByRole, filterUsers } from '@/lib/adminUsers'
 import { EMPTY_NEW_USER, toCreatePayload, validateNewUser } from '@/lib/newUser'
+import { roleSatisfies } from '@/lib/roles'
+import { pageAllowed } from '@/lib/pagePermissions'
 import type { AdminUser } from '@/services/api/operationsApi'
 import AuditLogsPage from './audit-logs/page'
 import ModelPerformancePage from './model-performance/page'
@@ -43,6 +45,8 @@ vi.mock('next/navigation', () => ({
 // jsdom logs the connection failure. Stubbed once here rather than in each
 // test: the bell is shell furniture, not the subject of any of them.
 beforeEach(() => {
+  // The bell's field report section, for operators and administrators.
+  vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ role: 'admin', unread: 0, count: 0, items: [] })
   vi.spyOn(intelligenceApi, 'alerts').mockResolvedValue({
     status: 'success',
     count: 0,
@@ -409,7 +413,7 @@ describe('AuditLogsPage', () => {
 describe('validateNewUser', () => {
   const valid = {
     ...EMPTY_NEW_USER,
-    username: 'newcomer',
+    username: 'newcomer7',
     email: 'newcomer@example.org',
     // The password rules only apply when a password is being set, so these
     // cases are explicit about the sign-in method rather than relying on the
@@ -462,6 +466,47 @@ describe('validateNewUser', () => {
     expect(validateNewUser({ ...valid, username: 'has space' })).toHaveProperty('username')
     expect(validateNewUser({ ...valid, username: 'a'.repeat(51) })).toHaveProperty('username')
     expect(validateNewUser({ ...valid, username: 'ok.name-1_2' })).not.toHaveProperty('username')
+  })
+
+  it.each(['johnsmith', 'ali_khan', '12345', '2024_99'])(
+    'rejects the username %s, which is only letters or only digits',
+    (username) => {
+      expect(validateNewUser({ ...valid, username }).username).toMatch(/both letters and digits/)
+    }
+  )
+
+  it.each(['john123', 'ali_99', 'field.ali7'])('accepts the username %s', (username) => {
+    expect(validateNewUser({ ...valid, username })).not.toHaveProperty('username')
+  })
+
+  it.each([
+    'abc@gc.com', // the address that was accepted: two-letter domain name
+    'abc@site.fake', // not a real top-level domain
+    'abc@site.comm',
+    'abc@x.edu.pk',
+    '.abc@gmail.com',
+    'abc..def@gmail.com',
+    'ab!c@gmail.com',
+  ])('rejects the malformed or fake address %s', (email) => {
+    expect(validateNewUser({ ...valid, email })).toHaveProperty('email')
+  })
+
+  it.each(['first.last+tag@outlook.com', 'registrar@nu.edu.pk', 'info@nust.pk', 'a.b-c@sub.domain.co.uk'])(
+    'accepts the real address %s',
+    (email) => {
+      expect(validateNewUser({ ...valid, email })).not.toHaveProperty('email')
+    }
+  )
+
+  it.each(['Ali123', "O'Brien", 'Smith-Jones', 'Ali Jr.', 'Ali_Khan', '<b>Ali</b>'])(
+    'rejects the full name %s, which has digits or special characters',
+    (full_name) => {
+      expect(validateNewUser({ ...valid, full_name }).full_name).toMatch(/Letters and spaces only/)
+    }
+  )
+
+  it.each(['Muhammad Ali', '  Ayesha   Khan ', 'محمد علی', ''])('accepts the full name "%s"', (full_name) => {
+    expect(validateNewUser({ ...valid, full_name })).not.toHaveProperty('full_name')
   })
 
   it('requires an email address', () => {
@@ -540,13 +585,15 @@ describe('toCreatePayload', () => {
 // /admin/users: creating and disabling accounts
 // ---------------------------------------------------------------------------
 
-function usersResponse(users: AdminUser[] = USERS, roles?: string[]) {
+function usersResponse(users: AdminUser[] = USERS, roles?: string[], createRoles?: string[]) {
   // The server returns only the roles the CALLER may grant, so a plain admin
   // is not offered 'admin'. Defaulted to that narrower list because the suite
-  // signs in as a plain admin.
+  // signs in as a plain admin. create_roles is the create form's list: a plain
+  // admin may not create a super_admin.
   return {
     count: users.length,
     roles: roles ?? ['operator', 'user', 'viewer'],
+    create_roles: createRoles ?? ['field_officer', 'operator', 'user'],
     actor_role: authState.user.role,
     users,
   }
@@ -558,7 +605,7 @@ describe('users page', () => {
     const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
       ...USERS[1],
       id: '9',
-      username: 'newcomer',
+      username: 'newcomer7',
       role: 'operator',
     })
     wrap(<UsersPage />)
@@ -568,7 +615,7 @@ describe('users page', () => {
     // Scoped to the dialog: the filter bar behind it also has a Role select,
     // and typing into the wrong one would make this pass for the wrong reason.
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.type(dialog.getByLabelText(/Username/), 'newcomer')
+    await userEvent.type(dialog.getByLabelText(/Username/), 'newcomer7')
     await userEvent.type(dialog.getByLabelText(/Email/), 'newcomer@example.org')
     await userEvent.selectOptions(dialog.getByLabelText(/Sign-in method/), 'password')
     await userEvent.type(dialog.getByLabelText(/Temporary password/), 'A-Strong-Enough-Password1')
@@ -578,7 +625,7 @@ describe('users page', () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
-          username: 'newcomer',
+          username: 'newcomer7',
           role: 'operator',
           password: 'A-Strong-Enough-Password1',
         })
@@ -593,8 +640,8 @@ describe('users page', () => {
     const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
       ...USERS[1],
       id: '10',
-      username: 'googler',
-      role: 'viewer',
+      username: 'googler1',
+      role: 'user',
     })
     wrap(<UsersPage />)
     await screen.findByRole('table')
@@ -603,17 +650,17 @@ describe('users page', () => {
     const dialog = within(await screen.findByRole('dialog'))
     // Google is the default, so no password field is even offered.
     expect(dialog.queryByLabelText(/Temporary password/)).not.toBeInTheDocument()
-    await userEvent.type(dialog.getByLabelText(/Username/), 'googler')
+    await userEvent.type(dialog.getByLabelText(/Username/), 'googler1')
     await userEvent.type(dialog.getByLabelText(/Email/), 'googler@example.org')
-    await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'viewer')
+    // 'user' is the default role, so it is not even selected here.
     await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
 
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
-          username: 'googler',
+          username: 'googler1',
           email: 'googler@example.org',
-          role: 'viewer',
+          role: 'user',
           // The marker that makes this account Google-claimable.
           password: null,
         })
@@ -631,10 +678,9 @@ describe('users page', () => {
     ]
 
     async function openDialog() {
-      vi.spyOn(adminApi, 'users').mockResolvedValue({
-        ...usersResponse(),
-        roles: ['admin', 'field_officer', 'operator', 'user', 'viewer'],
-      })
+      vi.spyOn(adminApi, 'users').mockResolvedValue(
+        usersResponse(USERS, ['admin', 'field_officer', 'operator', 'user', 'viewer'])
+      )
       vi.spyOn(officerApi, 'officers').mockResolvedValue({ officers: [] })
       const districts = vi.spyOn(officerApi, 'allDistricts').mockResolvedValue({ districts: DISTRICTS })
       const create = vi.spyOn(adminApi, 'createUser').mockResolvedValue({
@@ -713,10 +759,10 @@ describe('users page', () => {
       await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'field_officer')
       await userEvent.type(await dialog.findByRole('combobox', { name: /Assign District/ }), 'lahore{Enter}')
       expect(dialog.getByText('Lahore District')).toBeInTheDocument()
-      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'viewer')
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'user')
       await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
       await waitFor(() =>
-        expect(create).toHaveBeenCalledWith(expect.objectContaining({ role: 'viewer', region_id: null }))
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', region_id: null }))
       )
     })
 
@@ -846,7 +892,7 @@ describe('the admin panel under the role ladder', () => {
     expect(within(operatorRow).getByRole('button', { name: 'Edit' })).toBeEnabled()
   })
 
-  it('never offers a plain admin the admin role in the dropdown', async () => {
+  it('never offers a plain admin the admin, viewer or super_admin role in the dropdown', async () => {
     asRole('admin')
     vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
     wrap(<UsersPage />)
@@ -855,7 +901,39 @@ describe('the admin panel under the role ladder', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New account' }))
     const dialog = within(await screen.findByRole('dialog'))
     const options = within(dialog.getByLabelText(/Role/)).getAllByRole('option')
-    expect(options.map((o) => o.textContent)).toEqual(['operator', 'user', 'viewer'])
+    expect(options.map((o) => o.textContent)).toEqual(['field officer', 'operator', 'user'])
+  })
+
+  it('offers a super_admin exactly super_admin, field_officer, operator and user, defaulting to user', async () => {
+    asRole('super_admin')
+    vi.spyOn(adminApi, 'users').mockResolvedValue(
+      usersResponse(USERS, ['admin', 'field_officer', 'operator', 'user', 'viewer'], [
+        'super_admin',
+        'field_officer',
+        'operator',
+        'user',
+      ])
+    )
+    wrap(<UsersPage />)
+    await screen.findByRole('table')
+
+    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const select = dialog.getByLabelText(/Role/) as HTMLSelectElement
+    expect(within(select).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual([
+      'super_admin',
+      'field_officer',
+      'operator',
+      'user',
+    ])
+    expect(select.value).toBe('user')
+  })
+
+  it('lets a super_admin review field reports, though the admin role is no longer created', () => {
+    // The report review page is marked roles={['admin', 'operator']} and the
+    // API guards it with require_operator; super_admin satisfies both by rank.
+    expect(roleSatisfies('super_admin', ['admin', 'operator'])).toBe(true)
+    expect(pageAllowed('super_admin', 'admin.field_reports', [])).toBe(true)
   })
 
   it('can still filter by a role nobody at this tier may grant', async () => {

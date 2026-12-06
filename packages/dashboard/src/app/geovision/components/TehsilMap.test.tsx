@@ -83,9 +83,11 @@ vi.mock('@/components/map/ChoroplethMapLazy', () => ({
     boundaries?: boolean
     fillOpacity?: number
     geojson: { features: unknown[] }
+    focusPoint?: { lat: number; lng: number; label: string } | null
   }) => (
     <div
       data-testid="map-2d"
+      data-focus={props.focusPoint ? `${props.focusPoint.lat},${props.focusPoint.lng}` : ''}
       aria-label={props.ariaLabel}
       data-basemap={props.basemap}
       data-boundaries={String(props.boundaries)}
@@ -266,5 +268,34 @@ describe('TehsilMap map controls', () => {
     expect(screen.getByRole('region', { name: 'Details for Lahore District' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Reset view/ }))
     expect(screen.queryByRole('region', { name: 'Details for Lahore District' })).not.toBeInTheDocument()
+  })
+})
+
+describe('TehsilMap incident analysis', () => {
+  const incident = { lat: 31.5204, lng: 74.3587, label: 'Incident FR-1', reportId: 'FR-1', streetView: true }
+
+  it('centres the 2D map on the incident and opens Street View at its exact point', () => {
+    render(<TehsilMap initialDimension="2d" initialRegionId="23614" incident={incident} />)
+
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-focus', '31.5204,74.3587')
+    const panel = screen.getByRole('region', { name: 'Street-level view' })
+    expect(within(panel).getByText(/Incident FR-1 · 31.5204, 74.3587/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Street level/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('links back to the incident review and can reopen Street View there', () => {
+    render(<TehsilMap initialDimension="2d" incident={{ ...incident, streetView: false }} />)
+
+    expect(screen.queryByRole('region', { name: 'Street-level view' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Street View at incident' }))
+    expect(screen.getByRole('region', { name: 'Street-level view' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Back to incident review/ })).toHaveAttribute(
+      'href', '/admin/field-reports/review?id=FR-1'
+    )
+  })
+
+  it('has no focus point without an incident', () => {
+    render(<TehsilMap initialDimension="2d" />)
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('data-focus', '')
   })
 })

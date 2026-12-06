@@ -18,7 +18,7 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, LatLng, LeafletMouseEvent, PathOptions } from 'leaflet'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { GeoJSON, MapContainer, Pane, Popup, useMap } from 'react-leaflet'
+import { CircleMarker, GeoJSON, MapContainer, Pane, Popup, Tooltip, useMap } from 'react-leaflet'
 
 import Basemap from '@/components/map/Basemap'
 import type { BasemapStyle } from '@/components/map/basemapUrls'
@@ -65,12 +65,12 @@ export function renderableFeatures(geojson: FeatureCollection | undefined): Feat
  *  fills the map at any container size instead of a fixed zoom leaving it a
  *  small shape in a large frame. Runs once per boundary set; after that the
  *  user owns the view. */
-function FitCountry({ geojson }: { geojson: FeatureCollection }) {
+function FitCountry({ geojson, disabled = false }: { geojson: FeatureCollection; disabled?: boolean }) {
   const map = useMap()
   const fitted = useRef<number>(0)
   useEffect(() => {
     const n = geojson.features.length
-    if (n === 0 || fitted.current === n) return
+    if (disabled || n === 0 || fitted.current === n) return
     void import('leaflet').then((L) => {
       const bounds = L.geoJSON(geojson as FeatureCollection).getBounds()
       if (bounds.isValid()) {
@@ -78,13 +78,22 @@ function FitCountry({ geojson }: { geojson: FeatureCollection }) {
         fitted.current = n
       }
     })
-  }, [geojson, map])
+  }, [geojson, map, disabled])
   return null
 }
 
-function FocusRegion({ geojson, regionId }: { geojson: FeatureCollection; regionId: string | null }) {
+function FocusRegion({
+  geojson,
+  regionId,
+  skipInitial = false,
+}: {
+  geojson: FeatureCollection
+  regionId: string | null
+  /** Leave the district selected on open unfitted (a focus point owns the view). */
+  skipInitial?: boolean
+}) {
   const map = useMap()
-  const last = useRef<string | null>(null)
+  const last = useRef<string | null>(skipInitial ? regionId : null)
   useEffect(() => {
     if (!regionId || last.current === regionId) return
     const feature = geojson.features.find(
@@ -99,6 +108,30 @@ function FocusRegion({ geojson, regionId }: { geojson: FeatureCollection; region
       }
     })
   }, [geojson, regionId, map])
+  return null
+}
+
+/** A place to centre on and mark, such as a field incident. */
+export interface FocusPoint {
+  lat: number
+  lng: number
+  label: string
+  /** Leaflet zoom; street scale by default. */
+  zoom?: number
+}
+
+export const FOCUS_ZOOM = 14
+
+/** Centre on the focus point once per point, after the country fit would run. */
+function FocusOnPoint({ point }: { point: FocusPoint }) {
+  const map = useMap()
+  const last = useRef<string | null>(null)
+  useEffect(() => {
+    const key = `${point.lat},${point.lng}`
+    if (last.current === key) return
+    map.setView([point.lat, point.lng], point.zoom ?? FOCUS_ZOOM)
+    last.current = key
+  }, [point, map])
   return null
 }
 
@@ -127,6 +160,8 @@ export interface ChoroplethMapProps {
   fillOpacity?: number
   /** Draw district boundary lines. The selected district is always outlined. */
   boundaries?: boolean
+  /** Centre and zoom here on open, with a marker, instead of fitting the country. */
+  focusPoint?: FocusPoint | null
 }
 
 export interface MapOverlay {
@@ -172,6 +207,7 @@ export default function ChoroplethMap({
   basemap = 'default',
   fillOpacity = 0.78,
   boundaries = true,
+  focusPoint = null,
 }: ChoroplethMapProps) {
   const safe = useMemo(() => renderableFeatures(geojson), [geojson])
   const safeOverlay = useMemo(
@@ -253,11 +289,26 @@ export default function ChoroplethMap({
             />
           </Pane>
         )}
-        <FitCountry geojson={safe} />
+        <FitCountry geojson={safe} disabled={Boolean(focusPoint)} />
         {overlay?.fitToOverlay && safeOverlay && safeOverlay.features.length > 0 && (
           <FitOverlay geojson={safeOverlay} fitKey={overlay.key} maxZoom={overlay.fitToOverlay.maxZoom} />
         )}
-        <FocusRegion geojson={safe} regionId={selectedId} />
+        <FocusRegion geojson={safe} regionId={selectedId} skipInitial={Boolean(focusPoint)} />
+        {focusPoint && (
+          <Pane name="map-focus" style={{ zIndex: 470 }}>
+            <FocusOnPoint point={focusPoint} />
+            <CircleMarker
+              center={[focusPoint.lat, focusPoint.lng]}
+              radius={9}
+              pathOptions={{ color: '#ffffff', weight: 3, fillColor: '#dc2626', fillOpacity: 1 }}
+              interactive
+            >
+              <Tooltip permanent direction="top" offset={[0, -10]}>
+                {focusPoint.label}
+              </Tooltip>
+            </CircleMarker>
+          </Pane>
+        )}
         {popup && (
           <Popup position={popup.at} eventHandlers={{ remove: () => onPopupClose?.() }}>
             {popup.content}

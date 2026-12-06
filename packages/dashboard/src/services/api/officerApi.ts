@@ -7,6 +7,7 @@
 // Shapes mirror the backend; where the backend passes through an existing
 // handler's response (hazards, forecast, region detail, flood extent) the
 // existing types are reused rather than redeclared.
+import { REPORT_STATE_LABEL } from '@/lib/reportWorkflow'
 import apiClient from '@/utils/axios'
 import type { AlertItem, FieldReport } from './geovisionApi'
 import type { ForecastDetail, ForecastSummary } from './forecastApi'
@@ -315,11 +316,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   other_environmental: 'Other environmental incident',
 }
 
-export const STATUS_LABEL: Record<string, string> = {
-  PENDING: 'Pending review',
-  CONFIRMED: 'Confirmed',
-  REJECTED: 'Rejected',
-  NEEDS_INVESTIGATION: 'Needs investigation',
-}
+/** Report states as words; the chain of command lives in lib/reportWorkflow. */
+export const STATUS_LABEL: Record<string, string> = REPORT_STATE_LABEL
 
 export default officerApi

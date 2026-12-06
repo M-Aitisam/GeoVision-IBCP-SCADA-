@@ -18,7 +18,8 @@
 // layer on screen.
 import type { FeatureCollection } from 'geojson'
 import type { LatLng } from 'leaflet'
-import { Maximize, Minimize, RotateCcw, Search, Footprints } from 'lucide-react'
+import { ArrowLeft, Footprints, MapPin, Maximize, Minimize, RotateCcw, Search } from 'lucide-react'
+import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
@@ -59,6 +60,7 @@ import {
 import type { HazardRegion, RegionSummary } from '@/services/api/geovisionApi'
 import type { DroughtScoreItem } from '@/services/api/operationsApi'
 import { useGeovisionFilters } from '@/store/geovisionFilters'
+import type { IncidentFocus } from '@/lib/incidentFocus'
 import { apiErrorMessage } from '@/utils/axios'
 import LayerSwitcher from './LayerSwitcher'
 import TehsilDetailsPanel from './TehsilDetailsPanel'
@@ -81,6 +83,7 @@ export default function TehsilMap({
   initialRegionId = null,
   initialLayer = null,
   initialDimension = '2d',
+  incident = null,
 }: {
   /** District to select on open (from ?region=). Ignored if unknown. */
   initialRegionId?: string | null
@@ -88,6 +91,8 @@ export default function TehsilMap({
   initialLayer?: string | null
   /** Flat or 3D map on open (from ?dim=). */
   initialDimension?: MapDimension
+  /** A field incident to centre on, mark, and open Street View at (from "Analyze on Map"). */
+  incident?: IncidentFocus | null
 } = {}) {
   const geometry = useRegionGeometry()
   const drought = useDroughtScores()
@@ -110,7 +115,7 @@ export default function TehsilMap({
   const [selectedId, setSelectedId] = useState<string | null>(initialRegionId ?? rememberedRegionId)
   const [popupAt, setPopupAt] = useState<LatLng | null>(null)
   // A district handed over by link opens straight into its details.
-  const [detailsOpen, setDetailsOpen] = useState(Boolean(initialRegionId))
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(initialRegionId) || Boolean(incident?.streetView))
   const [dimension, setDimension] = useState<MapDimension>(initialDimension)
   // 3D options: data columns on by default, measured terrain off (it is
   // another set of tiles to fetch, and columns over relief are harder to read).
@@ -138,7 +143,7 @@ export default function TehsilMap({
   }
   const [boundaries, setBoundaries] = useState(true)
   const [province, setProvince] = useState('')
-  const [streetView, setStreetView] = useState(false)
+  const [streetView, setStreetView] = useState(Boolean(incident?.streetView))
   const [clickedAt, setClickedAt] = useState<LatLng | null>(null)
   // Bumped by "Reset view": remounting the map refits it to what is shown.
   const [resetCount, setResetCount] = useState(0)
@@ -241,13 +246,15 @@ export default function TehsilMap({
   // Street-level view: the point clicked on the 2D map, else the selected
   // district's interior label point.
   const districtShapes = useMemo(() => new Map(districtsFrom(geometry.data as unknown as FeatureCollection).map((d) => [d.id, d])), [geometry.data])
+  // An incident's exact point wins until the user clicks somewhere else.
   const streetPoint: StreetViewPoint | null = useMemo(() => {
     if (clickedAt) return { lat: clickedAt.lat, lng: clickedAt.lng, label: selected ? `Clicked point in ${selected.name}` : 'Clicked point' }
+    if (incident) return { lat: incident.lat, lng: incident.lng, label: incident.label }
     const shape = selectedId ? districtShapes.get(selectedId) : undefined
     if (!shape) return null
     const [lng, lat] = labelPoint(shape)
     return { lat, lng, label: `Centre of ${shape.name}` }
-  }, [clickedAt, selected, selectedId, districtShapes])
+  }, [clickedAt, incident, selected, selectedId, districtShapes])
 
   // Search: every district shown, by its full and short name, sorted for the list.
   const searchable = useMemo(
@@ -532,6 +539,40 @@ export default function TehsilMap({
             </button>
           </div>
         </div>
+        {incident && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-sev-critical/40 bg-sev-critical-soft px-3 py-2 text-caption"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-content">
+              <MapPin className="h-3.5 w-3.5 text-sev-critical" aria-hidden="true" />
+              Analysing {incident.label} · {incident.lat.toFixed(5)}, {incident.lng.toFixed(5)}
+            </span>
+            <span className="inline-flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setClickedAt(null)
+                  setStreetView(true)
+                  setDetailsOpen(true)
+                }}
+                className="inline-flex items-center gap-1 font-medium text-brand hover:underline"
+              >
+                <Footprints className="h-3.5 w-3.5" aria-hidden="true" />
+                Street View at incident
+              </button>
+              {incident.reportId && (
+                <Link
+                  href={`/admin/field-reports/review?id=${encodeURIComponent(incident.reportId)}`}
+                  className="inline-flex items-center gap-1 font-medium text-brand hover:underline"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Back to incident review
+                </Link>
+              )}
+            </span>
+          </div>
+        )}
         <p className="text-caption text-content-subtle">
           {shownGeojson?.features.length ?? 0} districts{province ? ` in ${province}` : ''} · click a district for details
           {dimension === '3d' && ' · drag with right mouse button or two fingers to rotate and tilt'}
@@ -577,6 +618,7 @@ export default function TehsilMap({
               onSelect={select}
               styleKey={`${layer}:${view.valueCount}:${layerLoading}`}
               ariaLabel={`District map, ${view.label} layer`}
+              focusPoint={incident && resetCount === 0 ? { lat: incident.lat, lng: incident.lng, label: incident.label } : null}
               overlay={overlay}
               popup={
                 selected && popupAt

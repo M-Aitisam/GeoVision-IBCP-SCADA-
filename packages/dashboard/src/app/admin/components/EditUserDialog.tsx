@@ -19,13 +19,13 @@ import { Modal } from '@/components/ui/Dialog'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { useToast } from '@/components/ui/Toast'
 import { useUpdateUser } from '@/hooks/useOperations'
-import { emailDomainError } from '@/lib/newUser'
+import { emailError } from '@/lib/emailPolicy'
+import { fullNameError, usernameError } from '@/lib/newUser'
 import { isAdmin, isSuperAdmin } from '@/lib/roles'
 import type { AdminUser, UserEdit } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
 const TEAMS = ['', 'geovision', 'flood', 'soil']
-const USERNAME = /^[A-Za-z0-9_.-]+$/
 
 type Errors = Partial<Record<'username' | 'email' | 'full_name', string>>
 
@@ -74,23 +74,24 @@ export default function EditUserDialog({
   }
 
   function validate(): Errors {
+    // Only a field that changed is held to the current rules: an account
+    // named before them (a username without digits, a name with an
+    // apostrophe) can still have its role or team edited. The server applies
+    // the same rule, because only changed fields are sent.
+    if (!user) return {}
     const next: Errors = {}
-    const username = form.username.trim()
-    if (username.length < 3 || username.length > 50) {
-      next.username = 'Between 3 and 50 characters.'
-    } else if (!USERNAME.test(username)) {
-      next.username = 'Letters, digits, underscore, dot and hyphen only.'
+    if (form.username.trim() !== user.username) {
+      const bad = usernameError(form.username)
+      if (bad) next.username = bad
     }
-
-    const email = form.email.trim()
-    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      next.email = 'Enter a valid email address.'
-    } else {
-      const domain = emailDomainError(email)
-      if (domain) next.email = domain
+    if (form.email.trim() !== user.email) {
+      const bad = emailError(form.email)
+      if (bad) next.email = bad
     }
-
-    if (form.full_name.length > 255) next.full_name = 'At most 255 characters.'
+    if ((form.full_name.trim() || null) !== user.full_name) {
+      const bad = fullNameError(form.full_name)
+      if (bad) next.full_name = bad
+    }
     return next
   }
 

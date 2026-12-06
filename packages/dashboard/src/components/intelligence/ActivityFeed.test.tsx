@@ -26,6 +26,16 @@ describe('describeActivity', () => {
     expect(no.tone).toBe('critical')
   })
 
+  it('describes each move along the chain of command', () => {
+    const line = (action: string, role = 'operator') =>
+      describeActivity(entry({ actor: 'op1', actor_role: role, action, entity_id: 'FR-9', detail: {} }))
+    expect(line('field_report.escalate').text).toBe('Operator op1 escalated to admin report FR-9')
+    expect(line('field_report.resolve').text).toBe('Operator op1 resolved internally report FR-9')
+    expect(line('field_report.confirm', 'admin')).toMatchObject({ tone: 'ok', kind: 'review' })
+    expect(line('field_report.reject', 'admin').tone).toBe('critical')
+    expect(line('field_report.return', 'admin').text).toMatch(/returned to operators/)
+  })
+
   it('describes account changes and never hides an unknown action', () => {
     expect(describeActivity(entry({ actor: 'root', actor_role: 'super_admin', action: 'user.created', entity_id: 'bilal' })).text)
       .toBe('Super admin root created account bilal')

@@ -33,6 +33,15 @@ const ROLE_WORD: Record<string, string> = {
   super_admin: 'Super admin',
 }
 
+const REPORT_MOVE: Record<string, [string, ActivityLine['tone']]> = {
+  start_review: ['started reviewing', 'watch'],
+  escalate: ['escalated to admin', 'watch'],
+  resolve: ['resolved internally', 'neutral'],
+  confirm: ['confirmed', 'ok'],
+  reject: ['rejected', 'critical'],
+  return: ['returned to operators', 'watch'],
+}
+
 /** One audit row as a sentence. Exported for tests. */
 export function describeActivity(e: AuditLogEntry): ActivityLine {
   const who = `${ROLE_WORD[e.actor_role ?? ''] ?? ''} ${e.actor ?? 'System'}`.trim()
@@ -48,6 +57,13 @@ export function describeActivity(e: AuditLogEntry): ActivityLine {
       tone: 'info',
       kind: 'report',
     }
+  }
+  // The chain of command (field_report.<move>), and field_report.review from
+  // before it, whose audit rows still carry the old upper-case states.
+  const move = e.action.startsWith('field_report.') ? e.action.slice('field_report.'.length) : null
+  if (move && move in REPORT_MOVE) {
+    const [verb, tone] = REPORT_MOVE[move]
+    return { text: `${who} ${verb} report ${e.entity_id ?? ''}`.trim(), tone, kind: 'review' }
   }
   if (e.action === 'field_report.review') {
     const to = str(d.to)

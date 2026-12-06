@@ -21,6 +21,7 @@ import { useCreateUser } from '@/hooks/useOperations'
 import {
   EMPTY_NEW_USER,
   FIELD_OFFICER_ROLE,
+  creatableRoles,
   toCreatePayload,
   validateNewUser,
   type NewUserForm,
@@ -56,6 +57,9 @@ export default function CreateUserDialog({
   const errors = validateNewUser(form)
   const showErrors = submitted ? errors : {}
   const isOfficer = form.role === FIELD_OFFICER_ROLE
+  // super_admin, field officer, operator, user — narrowed to what this
+  // administrator may grant. `user` is the default (EMPTY_NEW_USER).
+  const roleOptions = creatableRoles(roles)
 
   // The same query (and cache) the officer assignments panel uses. Only
   // fetched once Field Officer is chosen.
@@ -204,7 +208,7 @@ export default function CreateUserDialog({
                 // Leaving Field Officer drops the district: no other role has one.
                 onChange={(e) => set({ role: e.target.value, region_id: '' })}
               >
-                {roles.map((r) => (
+                {roleOptions.map((r) => (
                   <option key={r} value={r}>
                     {roleLabel(r)}
                   </option>
@@ -250,10 +254,10 @@ export default function CreateUserDialog({
             )}
           </Field>
         )}
-        {form.role === 'admin' && (
+        {form.role === 'super_admin' && (
           <p role="alert" className="text-caption text-sev-high">
-            An administrator can read the audit log, and manage operator, user and
-            viewer accounts. Only a super administrator can manage other administrators.
+            A super administrator has full access: every page, the audit log,
+            field report review, and every account including other administrators.
           </p>
         )}
       </div>

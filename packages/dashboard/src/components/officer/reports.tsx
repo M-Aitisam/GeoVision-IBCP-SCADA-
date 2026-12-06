@@ -366,7 +366,7 @@ export function ReportList({ kind, emptyText }: { kind: Kind; emptyText: string 
   )
 }
 
-function PhotoThumb({ photo }: { photo: ReportPhoto }) {
+export function PhotoThumb({ photo }: { photo: ReportPhoto }) {
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -436,15 +436,24 @@ export function ReportDetail({
                 </div>
               </div>
             )}
-            <div className="rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">
+            <div className="space-y-1 rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">
               <h3 className="font-semibold">Review</h3>
-              {r.reviewed_at ? (
-                <p className="mt-1">
-                  {r.reviewed_by} on {formatDate(r.reviewed_at, true)}
+              {r.triaged_at && (
+                <p>
+                  Operator {r.triaged_by} on {formatDate(r.triaged_at, true)}
+                  {r.triage_notes ? `: ${r.triage_notes}` : ''}
+                </p>
+              )}
+              {r.reviewed_at && (
+                <p>
+                  Administrator {r.reviewed_by} on {formatDate(r.reviewed_at, true)}
                   {r.review_notes ? `: ${r.review_notes}` : ''}
                 </p>
-              ) : (
-                <p className="mt-1 text-content-subtle">Not reviewed yet. An operator or administrator will confirm or reject it.</p>
+              )}
+              {!r.triaged_at && !r.reviewed_at && (
+                <p className="text-content-subtle">
+                  Not reviewed yet. An operator reviews it first and escalates it to an administrator if it needs a decision.
+                </p>
               )}
             </div>
             {footer?.(r)}

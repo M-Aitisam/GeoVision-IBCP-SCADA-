@@ -98,6 +98,8 @@ export function pageKeyForPath(pathname: string | null | undefined): string | nu
   if (!pathname) return null
   const clean = pathname !== '/' && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
   if (clean.startsWith('/admin/model-performance')) return 'admin.model_performance'
+  // The Incident Review page sits under the report queue and shares its key.
+  if (clean.startsWith('/admin/field-reports/')) return 'admin.field_reports'
   return ROUTE_KEYS[clean] ?? null
 }
 

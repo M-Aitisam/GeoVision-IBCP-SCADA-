@@ -49,52 +49,64 @@ export const EMPTY_NEW_USER: NewUserForm = {
   region_id: '',
 }
 
+import { emailError } from './emailPolicy'
+
+/**
+ * Roles an account can be created with, in dropdown order. Mirrors
+ * CREATABLE_ROLES in packages/backend/app/api/v1/endpoints/auth.py. `admin`
+ * and `viewer` still exist for accounts that already hold them, but new
+ * accounts are not given either.
+ */
+export const CREATABLE_ROLES = ['super_admin', FIELD_OFFICER_ROLE, 'operator', 'user'] as const
+
+/**
+ * The create-form dropdown: CREATABLE_ROLES, in that order, narrowed to what
+ * the server says this administrator may grant (a plain admin cannot create a
+ * super_admin). `user`, the default, is always offered.
+ */
+export function creatableRoles(grantable: readonly string[] | null | undefined): string[] {
+  const allowed = new Set(grantable ?? [])
+  return CREATABLE_ROLES.filter((r) => r === 'user' || allowed.has(r))
+}
+
 /** Same pattern the server enforces: 3–50 of letters, digits, _ . - */
-const USERNAME = /^[A-Za-z0-9_.-]+$/
+const USERNAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const PASSWORD_MIN = 8
 
 /**
- * Mirrors RESERVED_TLDS in packages/backend/app/api/v1/endpoints/auth.py.
- * RFC 2606 / 6761 names that can never receive mail.
+ * Rules for a username being chosen. Mirrors USERNAME_PATTERN and
+ * validate_new_username on the server: 3–50 characters, letters, digits and
+ * _ . - only, and both letters and digits (john123, ali_99).
  */
-const RESERVED_TLDS = new Set([
-  'test',
-  'invalid',
-  'example',
-  'local',
-  'localhost',
-  'internal',
-  'lan',
-  'home',
-])
-const DOMAIN_LABEL = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/
-
-/**
- * Plausibility check on the domain, mirroring validate_email_domain on the
- * server. Returns an error message, or null when the address looks usable.
- *
- * Syntax alone cannot reject `abc@g.com` — it is well formed, and g.com is a
- * registered domain — so the rule that actually catches it is the
- * two-character minimum on the second-level label. That will also reject a
- * genuine address at a one-letter domain; the server makes the same trade and
- * the two must agree, or the form would accept what the API refuses.
- */
-export function emailDomainError(email: string): string | null {
-  const at = email.lastIndexOf('@')
-  if (at < 1 || at === email.length - 1) return 'Enter a valid email address.'
-  const domain = email.slice(at + 1).toLowerCase()
-
-  const labels = domain.split('.')
-  if (labels.length < 2) return 'Include a domain with a dot (for example: name@org.pk).'
-
-  const tld = labels[labels.length - 1]
-  if (RESERVED_TLDS.has(tld)) return `'.${tld}' is a reserved test domain and cannot receive mail.`
-  if (tld.length < 2 || !/^[A-Za-z]+$/.test(tld)) return 'Invalid top-level domain.'
-  if (!labels.every((l) => DOMAIN_LABEL.test(l))) return 'The email domain contains an invalid part.'
-  if (labels[labels.length - 2].length < 2) {
-    return `'${domain}' does not look like a real mail domain — check for a typo (gmail.com, not g.com).`
+export function usernameError(raw: string): string | null {
+  const username = raw.trim()
+  if (username.length < 3 || username.length > 50) return 'Between 3 and 50 characters.'
+  if (!USERNAME.test(username)) return 'Letters, digits, underscore, dot and hyphen only, starting with a letter or digit.'
+  if (!/[A-Za-z]/.test(username) || !/[0-9]/.test(username)) {
+    return 'Must contain both letters and digits (for example: ali_99).'
   }
   return null
+}
+
+/**
+ * Mirrors validate_full_name on the server: letters (any script, so Urdu
+ * names work) and spaces only. Blank is allowed — the field is optional.
+ */
+// Built at runtime: the `u` flag is newer than this project's TS target, but
+// every supported browser has it.
+const FULL_NAME = new RegExp('^\\p{L}+(?: \\p{L}+)*$', 'u')
+
+export function fullNameError(raw: string): string | null {
+  const name = raw.trim().split(/\s+/).join(' ')
+  if (!name) return null
+  if (name.length > 100) return 'At most 100 characters.'
+  if (!FULL_NAME.test(name)) return 'Letters and spaces only — no digits or special characters.'
+  return null
+}
+
+/** Kept for existing callers; the full rules now live in emailPolicy. */
+export function emailDomainError(email: string): string | null {
+  return emailError(email)
 }
 
 /**
@@ -140,22 +152,11 @@ export function passwordError(password: string): string | null {
 export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUserForm, string>> {
   const errors: Partial<Record<keyof NewUserForm, string>> = {}
 
-  const username = form.username.trim()
-  if (username.length < 3 || username.length > 50) {
-    errors.username = 'Between 3 and 50 characters.'
-  } else if (!USERNAME.test(username)) {
-    errors.username = 'Letters, digits, underscore, dot and hyphen only.'
-  }
+  const username = usernameError(form.username)
+  if (username) errors.username = username
 
-  const email = form.email.trim()
-  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    errors.email = 'Enter a valid email address.'
-  } else {
-    // Beyond syntax: reject the implausible domains the server also rejects,
-    // so the administrator sees the reason inline instead of a 422.
-    const domainError = emailDomainError(email)
-    if (domainError) errors.email = domainError
-  }
+  const email = emailError(form.email)
+  if (email) errors.email = email
 
   // Only validated when a password is actually being set. A Google account is
   // provisioned without one, and demanding a password the server will discard
@@ -165,9 +166,8 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
     if (bad) errors.password = bad
   }
 
-  if (form.full_name.length > 255) {
-    errors.full_name = 'At most 255 characters.'
-  }
+  const fullName = fullNameError(form.full_name)
+  if (fullName) errors.full_name = fullName
 
   // Mirrors create_user on the server, which refuses a field officer without
   // a district: the officer dashboard would have nothing to show.

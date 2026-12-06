@@ -5,9 +5,10 @@
 //
 // Any signed-in user may submit what they saw — that is the field officer's
 // job, and the backend deliberately does not require operator rights for it.
-// Reviewing a report is operator-only, mirrored here with canOperate and
-// enforced again by the server.
-import { LocateFixed, MapPin, Send } from 'lucide-react'
+// Reviewers get a link to the Incident Review page, where the triage and
+// escalation workflow is enforced by the server.
+import { ClipboardCheck, LocateFixed, MapPin, Send } from 'lucide-react'
+import Link from 'next/link'
 import { useState } from 'react'
 
 import Button from '@/components/ui/Button'
@@ -15,14 +16,14 @@ import { Field, Input, Select } from '@/components/ui/Field'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
-import { useFieldReports, useReviewFieldReport, useSubmitFieldReport } from '@/hooks/useGeovision'
+import { useFieldReports, useSubmitFieldReport } from '@/hooks/useGeovision'
 import { formatDateTime } from '@/lib/dateRange'
+import { incidentReviewHref, reportStateLabel } from '@/lib/reportWorkflow'
 import { canOperate } from '@/lib/roles'
 import { hazardLabel, severityLabel } from '@/lib/severity'
 import { apiErrorMessage } from '@/utils/axios'
 import { Section } from './Sheet'
 
-const REVIEW_STATES = ['CONFIRMED', 'NEEDS_INVESTIGATION', 'REJECTED'] as const
 
 export default function FieldVerification({
   regionId,
@@ -40,7 +41,6 @@ export default function FieldVerification({
   const toast = useToast()
   const reports = useFieldReports(eventId ? { event_id: eventId } : { region_id: regionId })
   const submit = useSubmitFieldReport()
-  const review = useReviewFieldReport()
 
   const [open, setOpen] = useState(false)
   const [observation, setObservation] = useState('')
@@ -105,7 +105,7 @@ export default function FieldVerification({
               <div className="flex items-start justify-between gap-2">
                 <span className="text-content">{r.observation}</span>
                 <span className="shrink-0 rounded-sm bg-surface-sunken px-1.5 py-0.5 text-micro font-semibold uppercase tracking-wider text-content-muted">
-                  {severityLabel(r.verification_status)}
+                  {reportStateLabel(r.verification_status)}
                 </span>
               </div>
               <p className="mt-1 text-micro text-content-subtle">
@@ -114,28 +114,16 @@ export default function FieldVerification({
                 {r.latitude !== null && r.longitude !== null ? ` · ${r.latitude.toFixed(4)}, ${r.longitude.toFixed(4)}` : ''}
                 {r.reviewed_by ? ` · reviewed by ${r.reviewed_by}` : ''}
               </p>
-              {operator && r.verification_status === 'PENDING' && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {REVIEW_STATES.map((state) => (
-                    <Button
-                      key={state}
-                      size="sm"
-                      variant={state === 'REJECTED' ? 'outline' : 'secondary'}
-                      disabled={review.isPending}
-                      onClick={() =>
-                        review.mutate(
-                          { reportId: r.report_id, status: state },
-                          {
-                            onSuccess: () => toast.success(`Report marked ${severityLabel(state)}`),
-                            onError: (e) => toast.error('Review failed', apiErrorMessage(e)),
-                          }
-                        )
-                      }
-                    >
-                      {severityLabel(state)}
-                    </Button>
-                  ))}
-                </div>
+              {/* Moves are made on the Incident Review page, where the chain
+                  of command (operator triage, administrator decision) applies. */}
+              {operator && (
+                <Link
+                  href={incidentReviewHref(r.report_id)}
+                  className="mt-1.5 inline-flex items-center gap-1 text-micro font-semibold text-brand hover:underline"
+                >
+                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  Open incident review
+                </Link>
               )}
             </li>
           ))}

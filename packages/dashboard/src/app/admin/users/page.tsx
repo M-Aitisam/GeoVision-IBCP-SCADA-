@@ -236,7 +236,7 @@ function Users() {
       <CreateUserDialog
         open={creating}
         onOpenChange={setCreating}
-        roles={users.data?.roles ?? ['operator', 'user', 'viewer']}
+        roles={users.data?.create_roles ?? ['user']}
       />
     </AppShell>
   )

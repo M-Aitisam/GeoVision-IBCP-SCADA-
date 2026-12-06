@@ -4,6 +4,7 @@
 // Building blocks shared by the field officer pages. Every figure carries the
 // date it is from, and anything older than its product's normal cadence says
 // "outdated" next to it; a missing figure says "not assessed", never "normal".
+import { reportStateLabel, reportStateTone } from '@/lib/reportWorkflow'
 import Link from 'next/link'
 import { Clock, MapPinOff } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -18,7 +19,7 @@ import {
   levelLabel,
   levelTone,
 } from '@/lib/officer'
-import { STATUS_LABEL, type DatasetLatest, type HazardLevel } from '@/services/api/officerApi'
+import type { DatasetLatest, HazardLevel } from '@/services/api/officerApi'
 
 export function AsOf({ date, maxDays, prefix = 'as of' }: { date: string | null | undefined; maxDays: number; prefix?: string }) {
   const f = freshness(date, maxDays)
@@ -91,9 +92,7 @@ export function DatasetList({ datasets }: { datasets: DatasetLatest[] }) {
 }
 
 export function ReportStatus({ status }: { status: string }) {
-  const tone =
-    status === 'CONFIRMED' ? 'ok' : status === 'REJECTED' ? 'critical' : status === 'NEEDS_INVESTIGATION' ? 'watch' : 'neutral'
-  return <Badge tone={tone}>{STATUS_LABEL[status] ?? status}</Badge>
+  return <Badge tone={reportStateTone(status)}>{reportStateLabel(status)}</Badge>
 }
 
 export function NotAssigned() {

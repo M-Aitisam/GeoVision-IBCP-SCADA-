@@ -385,18 +385,6 @@ export function useSubmitFieldReport() {
   })
 }
 
-export function useReviewFieldReport() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (v: { reportId: string; status: string; notes?: string }) =>
-      fieldApi.review(v.reportId, v.status, v.notes),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: [ROOT, 'field-reports'] })
-      client.invalidateQueries({ queryKey: [ROOT, 'intel', 'event'] })
-    },
-  })
-}
-
 export function useEventImpact(eventId: string | null) {
   return useQuery({
     queryKey: [ROOT, 'intel', 'event-impact', eventId],

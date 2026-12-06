@@ -568,6 +568,8 @@ export const adminApi = {
     const { data } = await apiClient.get<{
       count: number
       roles: string[]
+      /** Roles the caller may give a NEW account, in dropdown order. */
+      create_roles?: string[]
       /** The caller's own role, so the UI can mirror the server's hierarchy. */
       actor_role: string
       users: AdminUser[]

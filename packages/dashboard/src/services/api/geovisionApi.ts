@@ -1163,6 +1163,73 @@ export interface HazardEventItem {
   is_official_warning: boolean
 }
 
+export type ReportState =
+  | 'pending_operator'
+  | 'in_review'
+  | 'escalated_to_admin'
+  | 'confirmed'
+  | 'rejected'
+  | 'resolved'
+
+export type ReportAction = 'start_review' | 'escalate' | 'resolve' | 'confirm' | 'reject' | 'return'
+
+/** One move this reviewer may make on a report (from GET /field/{id}). */
+export interface ReportActionOption {
+  action: ReportAction
+  label: string
+  note_required: boolean
+  to_status: ReportState
+}
+
+export interface ReportHistoryEntry {
+  at: string | null
+  actor: string | null
+  actor_role: string | null
+  action: string
+  from: string | null
+  to: string | null
+  note: string | null
+}
+
+export interface IncidentDetail {
+  status: string
+  report: FieldReport
+  district: {
+    region_id: string
+    district: string | null
+    province: string | null
+    centroid_lat: number | null
+    centroid_lon: number | null
+  }
+  actions: ReportActionOption[]
+  history: ReportHistoryEntry[]
+  states: ReportState[]
+}
+
+/** A report waiting for this reviewer, for the top-bar bell. */
+export interface ReportNotification {
+  report_id: string
+  message: string
+  title: string | null
+  severity: string | null
+  category: string | null
+  hazard_type: string | null
+  region_id: string
+  district: string | null
+  status: ReportState
+  reported_by: string
+  reported_at: string | null
+  updated_at: string | null
+  read: boolean
+}
+
+export interface ReportNotifications {
+  role: string
+  unread: number
+  count: number
+  items: ReportNotification[]
+}
+
 /** A ground observation submitted against a region, event or alert (§20). */
 export interface FieldReport {
   report_id: string
@@ -1178,7 +1245,14 @@ export interface FieldReport {
   severity: string | null
   notes: string | null
   photo_reference: string | null
-  verification_status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'NEEDS_INVESTIGATION' | string
+  /** The chain of command: see lib/reportWorkflow.ts. */
+  verification_status: ReportState | string
+  // The operator's triage (migration 0025); null until an operator acts.
+  triaged_by?: string | null
+  triaged_at?: string | null
+  triage_notes?: string | null
+  escalated_at?: string | null
+  last_action?: string | null
   reviewed_by: string | null
   reviewed_at: string | null
   review_notes: string | null
@@ -1371,11 +1445,38 @@ export const fieldApi = {
     return data
   },
 
-  review: async (reportId: string, verification_status: string, review_notes?: string) => {
-    const { data } = await apiClient.post<{ status: string; report: FieldReport }>(
-      `/field/${encodeURIComponent(reportId)}/review`,
-      { verification_status, review_notes }
+  /** The Incident Review page: the report, its trail, and the moves open to this reviewer. */
+  detail: async (reportId: string) => {
+    const { data } = await apiClient.get<IncidentDetail>(`/field/${encodeURIComponent(reportId)}`)
+    return data
+  },
+
+  /** One move along the chain of command; the server checks role and state. */
+  transition: async (reportId: string, action: ReportAction, note?: string) => {
+    const { data } = await apiClient.post<{
+      status: string
+      report: FieldReport
+      alert_id: string | null
+      actions: ReportActionOption[]
+    }>(`/field/${encodeURIComponent(reportId)}/transition`, note ? { action, note } : { action })
+    return data
+  },
+
+  notifications: async () => {
+    const { data } = await apiClient.get<ReportNotifications>('/field/notifications')
+    return data
+  },
+
+  markNotificationRead: async (reportId: string) => {
+    const { data } = await apiClient.post<{ report_id: string; read: boolean }>(
+      `/field/notifications/${encodeURIComponent(reportId)}/read`
     )
     return data
   },
+
+  markAllNotificationsRead: async () => {
+    const { data } = await apiClient.post<{ marked: number }>('/field/notifications/read-all')
+    return data
+  },
+
 }
