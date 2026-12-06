@@ -401,22 +401,31 @@ def test_an_admin_can_be_demoted_while_another_remains(client):
 
 def test_a_plain_admin_cannot_create_an_administrator(client):
     """Otherwise the assign_role guard is bypassable by creating a new account."""
-    _as(_user("admin", "boss"), _Session())
+    session = _Session()
+    _as(_user("admin", "boss"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload(role="super_admin"))
 
-    assert response.status_code == 403
-    assert "super administrator" in response.json()["detail"]
+    assert response.status_code == 422
+    assert session.users == []
 
 
-def test_a_super_admin_may_create_a_super_admin(client):
+def test_not_even_the_super_admin_can_create_another_super_admin(client):
+    """There is exactly one super administrator: the seeded account."""
     session = _Session()
     _as(_user("super_admin", "root"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload(role="super_admin"))
 
-    assert response.status_code == 201
-    assert session.users[0].role == "super_admin"
+    assert response.status_code == 422
+    assert "only one super administrator" in response.text
+    assert session.users == []
+
+
+def test_the_create_form_is_never_offered_super_admin(client):
+    _as(_user("super_admin", "root"), _Session())
+    body = client.get("/api/v1/auth/users").json()
+    assert body["create_roles"] == ["field_officer", "operator", "user"]
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])

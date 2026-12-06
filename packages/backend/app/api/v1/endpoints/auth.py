@@ -61,8 +61,9 @@ DEFAULT_ROLE = "user"
 # Roles a NEW account may be created with (POST /auth/users). admin and viewer
 # remain valid for accounts that already hold them and can still be assigned
 # through role editing, but are no longer offered at creation. super_admin is
-# creatable only by a super_admin; create_user enforces that.
-CREATABLE_ROLES = ("super_admin", "field_officer", "operator", "user")
+# never created over the API: there is exactly one, seeded by
+# scripts/create_admin.py.
+CREATABLE_ROLES = ("field_officer", "operator", "user")
 
 def validate_email_domain(email: str) -> str:
     """The strict email rules (app.core.email_policy). Returns the address.
@@ -252,9 +253,9 @@ class CreateUserRequest(RegisterRequest):
     @field_validator("role")
     @classmethod
     def _creatable_role(cls, v: str) -> str:
-        # Whether the caller may grant the role depends on the caller, which a
-        # schema cannot see: create_user refuses super_admin from anyone but a
-        # super_admin.
+        # super_admin is seeded, never created here: there is exactly one.
+        if v == "super_admin":
+            raise ValueError("there is only one super administrator; it cannot be created over the API")
         if v not in CREATABLE_ROLES:
             raise ValueError(f"role must be one of: {', '.join(CREATABLE_ROLES)}")
         return v
@@ -771,13 +772,10 @@ async def list_users(
         if _admin.role == "super_admin"
         else sorted(ADMIN_GRANTABLE_ROLES)
     )
-    # The create form's dropdown, in display order. Narrower than `roles`
-    # (admin and viewer are not offered for new accounts) and, for a
-    # super_admin only, wider: it includes super_admin.
-    creatable = [
-        r for r in CREATABLE_ROLES
-        if r != "super_admin" or _admin.role == "super_admin"
-    ]
+    # The create form's dropdown, in display order. Narrower than `roles`:
+    # admin and viewer are not offered for new accounts, and super_admin is
+    # never created over the API.
+    creatable = list(CREATABLE_ROLES)
     return {
         "count": len(users),
         "roles": grantable,

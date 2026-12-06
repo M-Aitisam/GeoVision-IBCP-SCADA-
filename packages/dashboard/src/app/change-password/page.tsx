@@ -21,7 +21,8 @@ import axios from 'axios'
 
 import { useAuth } from '@/context/AuthContext'
 import apiClient, { apiErrorMessage } from '@/utils/axios'
-import { passwordError } from '@/lib/newUser'
+import { PASSWORD_RULES, passwordError } from '@/lib/newUser'
+import { homeFor } from '@/lib/roles'
 import Button from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import AuthShell from '@/components/auth/AuthShell'
@@ -36,7 +37,9 @@ interface Errors {
 
 export default function ChangePasswordPage() {
   return (
-    <ProtectedRoute>
+    // everyRole: a field officer is otherwise redirected to /officer, which
+    // PasswordChangeGate sends straight back here — an endless loading loop.
+    <ProtectedRoute everyRole>
       <ChangePasswordForm />
     </ProtectedRoute>
   )
@@ -65,7 +68,7 @@ function ChangePasswordForm() {
 
     // Same rules as the account-creation form and as
     // validate_password_strength on the server.
-    const bad = passwordError(next)
+    const bad = passwordError(next, user?.username)
     if (bad) found.next = bad
     else if (next === current) found.next = 'The new password must differ from the current one.'
 
@@ -93,7 +96,7 @@ function ChangePasswordForm() {
 
       toast.success('Password changed', 'Your new password is active.')
       if (forced) {
-        router.replace('/dashboard')
+        router.replace(homeFor(user?.role))
       } else {
         setCurrent('')
         setNext('')
@@ -129,8 +132,7 @@ function ChangePasswordForm() {
       }
       footer={
         <>
-          Passwords must be at least 8 characters and mix lower case, upper case
-          and digits.
+          {PASSWORD_RULES}
         </>
       }
     >

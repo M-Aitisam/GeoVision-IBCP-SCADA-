@@ -21,6 +21,7 @@ import { useCreateUser } from '@/hooks/useOperations'
 import {
   EMPTY_NEW_USER,
   FIELD_OFFICER_ROLE,
+  PASSWORD_RULES,
   creatableRoles,
   toCreatePayload,
   validateNewUser,
@@ -28,10 +29,40 @@ import {
   type SignInMethod,
 } from '@/lib/newUser'
 import { officerApi } from '@/services/api/officerApi'
+import axios from 'axios'
 import { apiErrorMessage } from '@/utils/axios'
 import DistrictPicker, { districtLabel } from './DistrictPicker'
 
 const TEAMS = ['', 'geovision', 'flood', 'soil']
+
+type FieldErrors = Partial<Record<keyof NewUserForm, string>>
+
+/**
+ * Which form field a refused create is about, read from the server's message
+ * (or, for a 422, the field named in its location), so the error can be shown
+ * where it is fixed. Null for anything not tied to one field (a session or
+ * server problem), which is then only toasted.
+ */
+export function fieldForServerError(error: unknown, message: string): keyof NewUserForm | null {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status
+    if (status !== 400 && status !== 422) return null
+    const detail = error.response?.data?.detail
+    const loc = Array.isArray(detail) ? detail[0]?.loc : null
+    const named = Array.isArray(loc) ? String(loc[loc.length - 1]) : ''
+    const fields: (keyof NewUserForm)[] = ['username', 'email', 'password', 'full_name', 'role', 'region_id']
+    if ((fields as string[]).includes(named)) return named as keyof NewUserForm
+  } else {
+    return null
+  }
+  const text = message.toLowerCase()
+  if (/district|region/.test(text)) return 'region_id'
+  if (/full name/.test(text)) return 'full_name'
+  if (/password/.test(text)) return 'password'
+  if (/username/.test(text)) return 'username'
+  if (/email/.test(text)) return 'email'
+  return null
+}
 
 /** Role values are identifiers; the dropdown shows them as words. */
 function roleLabel(role: string): string {
@@ -50,15 +81,24 @@ export default function CreateUserDialog({
   const create = useCreateUser()
   const toast = useToast()
   const [form, setForm] = useState<NewUserForm>(EMPTY_NEW_USER)
-  // Errors appear after the first submit, not while the user is still typing
-  // their username for the first time.
+  // A field's error appears once the administrator has left that field (or
+  // pressed Create), not while they are still typing it for the first time.
   const [submitted, setSubmitted] = useState(false)
+  const [touched, setTouched] = useState<Partial<Record<keyof NewUserForm, true>>>({})
+  // What the server refused (a duplicate username, an unknown district),
+  // pinned to the field it concerns and cleared as soon as that field changes.
+  const [serverErrors, setServerErrors] = useState<FieldErrors>({})
 
   const errors = validateNewUser(form)
-  const showErrors = submitted ? errors : {}
+  const showErrors: FieldErrors = { ...serverErrors }
+  for (const key of Object.keys(errors) as (keyof NewUserForm)[]) {
+    if (submitted || touched[key]) showErrors[key] = errors[key]
+  }
+  const touch = (key: keyof NewUserForm) => () => setTouched((prev) => ({ ...prev, [key]: true }))
   const isOfficer = form.role === FIELD_OFFICER_ROLE
-  // super_admin, field officer, operator, user — narrowed to what this
-  // administrator may grant. `user` is the default (EMPTY_NEW_USER).
+  // field officer, operator, user — narrowed to what this administrator may
+  // grant. `user` is the default (EMPTY_NEW_USER). There is no super_admin
+  // option: the one super administrator is the seeded account.
   const roleOptions = creatableRoles(roles)
 
   // The same query (and cache) the officer assignments panel uses. Only
@@ -74,12 +114,19 @@ export default function CreateUserDialog({
 
   function set(patch: Partial<NewUserForm>) {
     setForm((prev) => ({ ...prev, ...patch }))
+    setServerErrors((prev) => {
+      const next = { ...prev }
+      for (const key of Object.keys(patch) as (keyof NewUserForm)[]) delete next[key]
+      return next
+    })
   }
 
   function close() {
     // Cleared on close so a password never outlives the dialog.
     setForm(EMPTY_NEW_USER)
     setSubmitted(false)
+    setTouched({})
+    setServerErrors({})
     onOpenChange(false)
   }
 
@@ -97,8 +144,12 @@ export default function CreateUserDialog({
       close()
     } catch (error) {
       // The server owns uniqueness: a duplicate username or email arrives as a
-      // 400 that no amount of client validation could have predicted.
-      toast.error('Could not create the account', apiErrorMessage(error))
+      // 400 that no amount of client validation could have predicted. Shown on
+      // the field as well as in the toast, so it is clear what to change.
+      const message = apiErrorMessage(error)
+      const field = fieldForServerError(error, message)
+      if (field) setServerErrors({ [field]: message })
+      toast.error('Could not create the account', message)
     }
   }
 
@@ -128,6 +179,7 @@ export default function CreateUserDialog({
               aria-invalid={invalid}
               autoComplete="off"
               value={form.username}
+              onBlur={touch('username')}
               onChange={(e) => set({ username: e.target.value })}
             />
           )}
@@ -141,6 +193,7 @@ export default function CreateUserDialog({
               aria-invalid={invalid}
               autoComplete="off"
               value={form.email}
+              onBlur={touch('email')}
               onChange={(e) => set({ email: e.target.value })}
             />
           )}
@@ -152,6 +205,7 @@ export default function CreateUserDialog({
               aria-describedby={describedBy}
               aria-invalid={invalid}
               value={form.full_name}
+              onBlur={touch('full_name')}
               onChange={(e) => set({ full_name: e.target.value })}
             />
           )}
@@ -184,7 +238,7 @@ export default function CreateUserDialog({
             label="Temporary password"
             required
             error={showErrors.password}
-            hint="Share it out of band. There is no password-reset endpoint, so a forgotten password needs a new account."
+            hint={`${PASSWORD_RULES} Share it out of band; a forgotten password is reset by an administrator.`}
           >
             {({ id, describedBy, invalid }) => (
               <Input
@@ -194,6 +248,7 @@ export default function CreateUserDialog({
                 aria-invalid={invalid}
                 autoComplete="new-password"
                 value={form.password}
+                onBlur={touch('password')}
                 onChange={(e) => set({ password: e.target.value })}
               />
             )}
@@ -253,12 +308,6 @@ export default function CreateUserDialog({
               />
             )}
           </Field>
-        )}
-        {form.role === 'super_admin' && (
-          <p role="alert" className="text-caption text-sev-high">
-            A super administrator has full access: every page, the audit log,
-            field report review, and every account including other administrators.
-          </p>
         )}
       </div>
     </Modal>

@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import CATALOG_TTL, OBSERVATION_PREFIX, OVERVIEW_TTL, cache
+from app.core.cache import CATALOG_TTL, OBSERVATION_PREFIX, OVERVIEW_TTL, cache, cached_response
 from app.core.deps import get_current_user
 from app.databases.timestampdb.models import SatelliteObservation
 from app.db.database import get_db
@@ -363,6 +363,7 @@ def _window(
 
 
 @router.get("/overview")
+@cached_response("overview-response")
 async def get_overview(
     window: gv.Window = Depends(_window),
     filters: gv.RegionFilter = Depends(_region_filter),
@@ -387,6 +388,7 @@ async def get_overview(
 
 
 @router.get("/regions")
+@cached_response("regions-response")
 async def get_regions(
     window: gv.Window = Depends(_window),
     filters: gv.RegionFilter = Depends(_region_filter),
@@ -589,6 +591,7 @@ async def get_region_detail(
 
 
 @router.get("/trends")
+@cached_response("trends")
 async def get_trends(
     metric: str = Query("ndvi", description="ndvi, evi, rainfall_mm, lst_day_c, ..."),
     dataset: Optional[str] = Query(None, description="Override the default source"),
@@ -712,6 +715,7 @@ async def get_ingestion_status(
 
 
 @router.get("/watch")
+@cached_response("watch")
 async def get_satellite_watch(
     window: gv.Window = Depends(_window),
     filters: gv.RegionFilter = Depends(_region_filter),

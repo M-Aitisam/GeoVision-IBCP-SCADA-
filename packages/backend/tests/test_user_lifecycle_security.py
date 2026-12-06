@@ -83,13 +83,13 @@ def test_a_rename_is_held_to_the_username_rule_but_an_omitted_username_is_not():
     assert UpdateUserRequest(team="flood").username is None
 
 
-@pytest.mark.parametrize("role", ["super_admin", "field_officer", "operator", "user"])
-def test_the_four_creatable_roles_are_accepted(role):
+@pytest.mark.parametrize("role", ["field_officer", "operator", "user"])
+def test_the_three_creatable_roles_are_accepted(role):
     assert CreateUserRequest(**{**_GOOD, "role": role}).role == role
 
 
-@pytest.mark.parametrize("role", ["admin", "viewer", "root"])
-def test_admin_and_viewer_cannot_be_given_to_a_new_account(role):
+@pytest.mark.parametrize("role", ["super_admin", "admin", "viewer", "root"])
+def test_super_admin_admin_and_viewer_cannot_be_given_to_a_new_account(role):
     with pytest.raises(ValidationError):
         CreateUserRequest(**{**_GOOD, "role": role})
 

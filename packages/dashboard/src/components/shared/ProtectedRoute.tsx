@@ -20,10 +20,18 @@ import Button from '@/components/ui/Button'
 export default function ProtectedRoute({
   children,
   roles,
+  everyRole = false,
 }: {
   children: ReactNode
   /** If given, the user's role must be in this list. */
   roles?: string[]
+  /**
+   * A page every signed-in account uses whatever its role (/change-password).
+   * Turns off the field-officer redirect below: without this, an officer whose
+   * password was reset was sent to /officer, PasswordChangeGate sent them back
+   * here, and the two redirects looped with only the loader ever showing.
+   */
+  everyRole?: boolean
 }) {
   const { isAuthenticated, loading, user } = useAuth()
   const router = useRouter()
@@ -55,7 +63,10 @@ export default function ProtectedRoute({
   // dashboard, admin, GIS command) is sent to their own dashboard. The API
   // refuses their token on those routes anyway; this saves them a page of 403s.
   const officerElsewhere =
-    user !== null && isFieldOfficer(user.role) && !(roles ?? []).includes(FIELD_OFFICER)
+    !everyRole &&
+    user !== null &&
+    isFieldOfficer(user.role) &&
+    !(roles ?? []).includes(FIELD_OFFICER)
 
   useEffect(() => {
     // Wait for session verification to finish, otherwise a page reload would

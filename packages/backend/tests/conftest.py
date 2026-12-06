@@ -195,3 +195,15 @@ def base_record() -> ObservationRecord:
         unit="mm",
         value=12.5,
     )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_response_cache():
+    """Endpoint answers are cached in-process (app.core.cache). Each test
+    builds its own data, so one test's cached answer must never reach the
+    next."""
+    from app.core.cache import cache
+
+    cache.clear()
+    yield
+    cache.clear()

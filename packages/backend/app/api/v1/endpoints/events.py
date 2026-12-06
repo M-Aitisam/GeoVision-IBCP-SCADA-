@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import cached_response
 from app.services import report_workflow
 from app.core.deps import get_current_user, require_operator
 from app.databases.timestampdb.events import (
@@ -117,6 +118,7 @@ async def list_events(
 
 
 @router.get("/hotspots")
+@cached_response("hotspots")
 async def list_hotspots(
     hazard: Optional[str] = Query(None),
     reference_date: Optional[date] = Query(None),

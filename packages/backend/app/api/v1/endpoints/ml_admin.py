@@ -38,6 +38,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import cached_response
 from app.core.deps import require_operator
 from app.databases.timestampdb.intelligence import ModelVersion, Prediction
 from app.db.database import get_db
@@ -278,6 +279,7 @@ def _serving_availability(snapshots: list[dict[str, Any]], features: list[str]) 
 
 
 @router.get("/overview")
+@cached_response("ml-overview", ttl=120.0)
 async def overview(db: AsyncSession = Depends(get_db), _user: User = Depends(require_operator)):
     xgboost = {**XGBOOST_SPEC, **_xgboost_state()}
 

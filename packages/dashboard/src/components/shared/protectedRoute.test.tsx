@@ -203,3 +203,25 @@ describe('ProtectedRoute field officer routing', () => {
     expect(viewer).not.toContain('/admin/field-reports')
   })
 })
+
+describe('the change-password page for a field officer', () => {
+  // A reset officer was sent to /officer by this guard and straight back to
+  // /change-password by PasswordChangeGate: an endless loading loop.
+  it('renders the page instead of redirecting to /officer', () => {
+    pathname = '/change-password/'
+    currentUser = { role: 'field_officer' }
+    render(
+      <ProtectedRoute everyRole>
+        <p>protected content</p>
+      </ProtectedRoute>
+    )
+    expect(allowed()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('still sends an officer off a page not built for them', async () => {
+    pathname = '/dashboard/'
+    renderAs('field_officer')
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/officer'))
+  })
+})

@@ -89,6 +89,55 @@ def test_the_rejection_message_names_the_domain():
         validate_email_domain("abc@g.com")
 
 
+# --- misspelled mail providers ----------------------------------------------
+# hasnatofficer1@gmai.com was accepted and created: well formed, but a typo.
+
+
+@pytest.mark.parametrize(
+    "address,suggestion",
+    [
+        ("hasnatofficer1@gmai.com", "gmail.com"),
+        ("a@gmial.com", "gmail.com"),
+        ("a@gamil.com", "gmail.com"),
+        ("a@gmal.com", "gmail.com"),
+        ("a@gmaill.com", "gmail.com"),
+        ("a@gnail.com", "gmail.com"),
+        ("a@gmail.co", "gmail.com"),
+        ("a@gmail.cm", "gmail.com"),
+        ("a@gmail.pk", "gmail.com"),
+        ("a@gmai.com.pk", "gmail.com"),
+        ("a@hotmial.com", "hotmail.com"),
+        ("a@hotmal.com", "hotmail.com"),
+        ("a@yaho.com", "yahoo.com"),
+        ("a@yahooo.com", "yahoo.com"),
+        ("a@outlok.com", "outlook.com"),
+        ("a@iclod.com", "icloud.com"),
+    ],
+)
+def test_misspelled_providers_are_refused_with_the_correction(address, suggestion):
+    with pytest.raises(ValueError, match=f"did you mean .*@{suggestion}"):
+        validate_email_domain(address)
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["a@gmail.com", "a@googlemail.com", "a@mail.com", "a@email.com", "a@ymail.com",
+     "a@live.com", "a@hotmail.co.uk", "a@yahoo.co.uk", "a@nespak.com.pk", "a@pu.edu.pk"],
+)
+def test_real_domains_near_a_provider_are_still_accepted(address):
+    assert validate_email_domain(address) == address
+
+
+def test_an_admin_cannot_create_an_account_on_a_misspelled_provider():
+    from app.api.v1.endpoints.auth import CreateUserRequest
+
+    with pytest.raises(ValueError, match="gmail.com"):
+        CreateUserRequest(
+            username="HasnatOfficer1", email="hasnatofficer1@gmai.com",
+            password="River-Gauge-Night7", role="field_officer", region_id="40329",
+        )
+
+
 # --- password strength ------------------------------------------------------
 
 

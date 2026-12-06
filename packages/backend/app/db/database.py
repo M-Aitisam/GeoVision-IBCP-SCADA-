@@ -49,9 +49,30 @@ elif _POOL_OVERRIDE in {"0", "false", "no"}:
 else:
     _POOLING_ENABLED = not _IS_SERVERLESS
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.getenv(name, "")))
+    except ValueError:
+        return default
+
+
+# Pool sizing. The database is a remote Supabase pooler (one round trip is
+# ~230 ms from here, and opening a connection — TCP, TLS, auth — takes 2-5 s).
+# A dashboard page fires 10+ requests at once; with pool_size=5 every request
+# past the fifth opened a NEW connection and, being overflow, closed it again
+# on return, so a simple /auth/me took up to 6 s under a page load.
+#
+# Now: a fixed set of connections, opened at startup (warm_pool) and never
+# churned. A request beyond them waits for one to come back (a fraction of a
+# second) instead of opening its own. 8 because Supabase's session pooler
+# allows 14 clients in total, shared with migrations, scripts and the
+# connections a killed --reload worker leaves behind until they time out.
+POOL_SIZE = _env_int("DB_POOL_SIZE", 8)
+MAX_OVERFLOW = _env_int("DB_MAX_OVERFLOW", 0)
+
 _engine_kwargs: dict = {"echo": False}
 if _POOLING_ENABLED:
-    _engine_kwargs.update(pool_size=5, max_overflow=10)
+    _engine_kwargs.update(pool_size=POOL_SIZE, max_overflow=MAX_OVERFLOW)
 else:
     _engine_kwargs.update(poolclass=NullPool)
 
@@ -104,3 +125,37 @@ async def get_db():
         except Exception:
             await session.rollback()
             raise
+
+
+async def warm_pool(connections: int | None = None, timeout: float = 30.0) -> int:
+    """Open the pool's connections now, concurrently, instead of on the first
+    page load. Returns how many opened. Never raises: the API must start even
+    when the database is unreachable (requests then fail with their own error).
+    """
+    if not _POOLING_ENABLED:
+        return 0
+    import asyncio
+    import logging
+
+    from sqlalchemy import text
+
+    wanted = POOL_SIZE if connections is None else connections
+    opened = 0
+
+    async def _open() -> None:
+        nonlocal opened
+        # Returned to the pool the moment it is ready, so a request arriving
+        # during warm-up never waits for the slowest connection to open.
+        async with engine.connect() as conn:
+            await conn.execute(text("select 1"))
+        opened += 1
+
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*(_open() for _ in range(wanted)), return_exceptions=True),
+            timeout,
+        )
+    except Exception:  # timeout or cancellation: keep whatever opened
+        pass
+    logging.getLogger(__name__).info("database pool warmed: %d/%d connections", opened, wanted)
+    return opened

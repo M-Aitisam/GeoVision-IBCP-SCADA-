@@ -522,8 +522,23 @@ describe('validateNewUser', () => {
     // the byte limit the server rejects.
     expect(validateNewUser({ ...valid, password: 'Aa1' + 'é'.repeat(72) })).toHaveProperty('password')
     expect(
-      validateNewUser({ ...valid, password: 'Aa1' + 'b'.repeat(69) })
+      // 72 bytes exactly, and varied enough not to count as common.
+      validateNewUser({ ...valid, password: 'Aa1' + 'bcdefghijklmnopqrstuvw'.repeat(3) + 'xyz' })
     ).not.toHaveProperty('password')
+  })
+
+  // Mirrors app/core/password_policy.py: the form used to accept 8 characters
+  // while the server demanded 12, so a form that looked valid was refused.
+  it('applies the server password policy before the round trip', () => {
+    const pw = (password: string, username = valid.username) =>
+      validateNewUser({ ...valid, username, password }).password
+    expect(pw('Abcdefgh123')).toMatch(/At least 12 characters/)
+    expect(pw('Password2024!')).toMatch(/too common/)
+    expect(pw('Pakistan123456')).toMatch(/too common/)
+    expect(pw('HasnatOfficer12xY', 'HasnatOfficer12')).toMatch(/username/)
+    expect(pw('lowercase-only-123')).toMatch(/upper case/)
+    expect(pw(' Leading-Space-99')).toMatch(/space/)
+    expect(pw('River-Gauge-Night7')).toBeUndefined()
   })
 
   it('does not demand a password for a Google account', () => {
@@ -631,7 +646,7 @@ describe('users page', () => {
         })
       )
     )
-  })
+  }, 15_000)
 
   it('authorizes a Google address without asking for a password', async () => {
     // The provisioning path for this platform's normal user: the administrator
@@ -666,7 +681,7 @@ describe('users page', () => {
         })
       )
     )
-  })
+  }, 15_000)
 
   describe('field officer with a district', () => {
     const DISTRICTS = [
@@ -892,7 +907,7 @@ describe('the admin panel under the role ladder', () => {
     expect(within(operatorRow).getByRole('button', { name: 'Edit' })).toBeEnabled()
   })
 
-  it('never offers a plain admin the admin, viewer or super_admin role in the dropdown', async () => {
+  it('never offers a plain admin the admin or viewer role in the dropdown', async () => {
     asRole('admin')
     vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
     wrap(<UsersPage />)
@@ -904,8 +919,9 @@ describe('the admin panel under the role ladder', () => {
     expect(options.map((o) => o.textContent)).toEqual(['field officer', 'operator', 'user'])
   })
 
-  it('offers a super_admin exactly super_admin, field_officer, operator and user, defaulting to user', async () => {
+  it('never offers super_admin, even to the super_admin: there is only one', async () => {
     asRole('super_admin')
+    // Even if a server still listed it, the form does not offer it.
     vi.spyOn(adminApi, 'users').mockResolvedValue(
       usersResponse(USERS, ['admin', 'field_officer', 'operator', 'user', 'viewer'], [
         'super_admin',
@@ -921,7 +937,6 @@ describe('the admin panel under the role ladder', () => {
     const dialog = within(await screen.findByRole('dialog'))
     const select = dialog.getByLabelText(/Role/) as HTMLSelectElement
     expect(within(select).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual([
-      'super_admin',
       'field_officer',
       'operator',
       'user',

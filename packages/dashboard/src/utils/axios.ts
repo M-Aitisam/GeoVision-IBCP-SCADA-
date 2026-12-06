@@ -229,6 +229,12 @@ apiClient.interceptors.response.use(
 export function apiErrorMessage(error: unknown, fallback = 'Something went wrong'): string {
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail
+    // The server's generic "bad token" text. It reaches a form only when the
+    // access token has expired and could not be renewed, and read on a
+    // create-account form it looks like the form's data was wrong.
+    if (error.response?.status === 401 && detail === 'Could not validate credentials') {
+      return 'Your session has expired. Please sign out and sign in again, then retry.'
+    }
     if (typeof detail === 'string') return detail
     // FastAPI 422 returns a list of validation errors.
     if (Array.isArray(detail) && detail.length > 0) {

@@ -155,3 +155,17 @@ describe('401 refresh', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 })
+
+describe('apiErrorMessage for an expired session', () => {
+  it('does not show the raw "Could not validate credentials" on a form', async () => {
+    const { apiErrorMessage } = await import('./axios')
+    const config = { headers: {} } as InternalAxiosRequestConfig
+    const err = new AxiosError('failed', '401', config, null,
+      response(config, 401, { detail: 'Could not validate credentials' }))
+    expect(apiErrorMessage(err)).toMatch(/session has expired/)
+    // Other 401 details (a wrong password at sign-in) are kept as sent.
+    const login = new AxiosError('failed', '401', config, null,
+      response(config, 401, { detail: 'Incorrect username or password' }))
+    expect(apiErrorMessage(login)).toBe('Incorrect username or password')
+  })
+})

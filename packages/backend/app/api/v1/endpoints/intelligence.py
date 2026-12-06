@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import cached_response, invalidate_observation_caches
 from app.core.deps import get_current_user, require_admin, require_operator
 from app.databases.timestampdb.events import RegionGeometryStats
 from app.databases.timestampdb.intelligence import (
@@ -169,6 +170,7 @@ async def freshness(
 
 
 @router.get("/hazards")
+@cached_response("hazards")
 async def list_hazards(
     hazard: str = Query(hazard_engine.HAZARD_MULTI),
     reference_date: Optional[date] = Query(None),
@@ -279,6 +281,7 @@ _HAZARD_INPUTS: dict[str, list[tuple[str, str]]] = {
 
 
 @router.get("/hazard-coverage")
+@cached_response("hazard-coverage")
 async def hazard_coverage(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
@@ -959,6 +962,7 @@ async def list_audit_logs(
 
 
 @router.get("/brief")
+@cached_response("brief")
 async def get_brief(
     brief_date: Optional[date] = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -1144,6 +1148,9 @@ async def run_cycle(
         )
     )
     await db.commit()
+    # New scores, alerts and hotspots: drop the cached aggregates so the next
+    # page load shows them rather than the previous cycle's.
+    invalidate_observation_caches()
     return {"status": "accepted", **result.to_json()}
 
 

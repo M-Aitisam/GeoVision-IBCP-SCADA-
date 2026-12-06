@@ -69,5 +69,57 @@ export function emailError(raw: string): string | null {
   if (name.length < minimum) {
     return `'${domain}' does not look like a real mail domain — check for a typo (gmail.com, not gc.com).`
   }
+  const suggestion = providerTypo(domain)
+  if (suggestion) {
+    return `'${domain}' looks like a misspelling of ${suggestion} — did you mean ${local}@${suggestion}?`
+  }
+  return null
+}
+
+// Misspelled mail providers. Mirrors provider_typo in
+// packages/backend/app/core/email_policy.py: 'name@gmai.com' is well formed but
+// almost certainly a typo, and an account made with it can never receive mail
+// or sign in with Google.
+const PROVIDERS = [
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'hotmail.com', 'outlook.com',
+  'icloud.com', 'protonmail.com',
+]
+const REAL_NEAR_PROVIDERS = new Set([
+  'mail.com', 'email.com', 'cloud.com', 'ymail.com', 'live.com', 'gmx.com',
+  'proton.me', 'outlook.pk', 'hotmail.co.uk', 'yahoo.co.uk', 'yahoo.co.in',
+])
+const PROVIDER_NAMES = ['gmail', 'hotmail', 'yahoo', 'outlook']
+const REAL_NEAR_NAMES = new Set(['mail', 'email', 'ymail'])
+
+/** Optimal string alignment distance: insert, delete, substitute, swap. */
+export function editDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
+  )
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+      }
+    }
+  }
+  return d[a.length][b.length]
+}
+
+/** The provider domain `domain` looks like a misspelling of, or null. */
+export function providerTypo(raw: string): string | null {
+  const domain = raw.toLowerCase()
+  if (PROVIDERS.includes(domain) || REAL_NEAR_PROVIDERS.has(domain)) return null
+  for (const provider of PROVIDERS) {
+    if (editDistance(domain, provider) <= (provider.length <= 10 ? 1 : 2)) return provider
+  }
+  const name = domain.split('.')[0]
+  if (REAL_NEAR_NAMES.has(name)) return null
+  if (name === 'gmail') return 'gmail.com'
+  for (const providerName of PROVIDER_NAMES) {
+    if (name !== providerName && editDistance(name, providerName) === 1) return `${providerName}.com`
+  }
   return null
 }

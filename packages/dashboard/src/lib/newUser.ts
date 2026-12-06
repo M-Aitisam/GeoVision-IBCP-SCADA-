@@ -55,14 +55,15 @@ import { emailError } from './emailPolicy'
  * Roles an account can be created with, in dropdown order. Mirrors
  * CREATABLE_ROLES in packages/backend/app/api/v1/endpoints/auth.py. `admin`
  * and `viewer` still exist for accounts that already hold them, but new
- * accounts are not given either.
+ * accounts are not given either. `super_admin` is never offered: there is
+ * exactly one, the seeded account.
  */
-export const CREATABLE_ROLES = ['super_admin', FIELD_OFFICER_ROLE, 'operator', 'user'] as const
+export const CREATABLE_ROLES = [FIELD_OFFICER_ROLE, 'operator', 'user'] as const
 
 /**
  * The create-form dropdown: CREATABLE_ROLES, in that order, narrowed to what
- * the server says this administrator may grant (a plain admin cannot create a
- * super_admin). `user`, the default, is always offered.
+ * the server says this administrator may grant. `user`, the default, is
+ * always offered.
  */
 export function creatableRoles(grantable: readonly string[] | null | undefined): string[] {
   const allowed = new Set(grantable ?? [])
@@ -71,7 +72,6 @@ export function creatableRoles(grantable: readonly string[] | null | undefined):
 
 /** Same pattern the server enforces: 3–50 of letters, digits, _ . - */
 const USERNAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
-const PASSWORD_MIN = 8
 
 /**
  * Rules for a username being chosen. Mirrors USERNAME_PATTERN and
@@ -110,42 +110,88 @@ export function emailDomainError(email: string): string | null {
 }
 
 /**
- * Mirrors validate_password_strength on the server: three character classes.
- * Returns an error message, or null when the password is acceptable.
+ * Mirrors app/core/password_policy.py on the server (MIN_LENGTH = 12). The
+ * server is authoritative; this copy exists so the form says what is wrong
+ * before the round trip instead of after it.
  */
-export function passwordStrengthError(password: string): string | null {
-  const classes =
-    Number(/[a-z]/.test(password)) +
-    Number(/[A-Z]/.test(password)) +
-    Number(/[0-9]/.test(password))
-  return classes < 3
-    ? 'Must mix lower case letters, upper case letters and digits.'
-    : null
-}
+export const PASSWORD_MIN = 12
 /** bcrypt truncates past 72 *bytes*, so the limit is measured in bytes. */
 const PASSWORD_MAX_BYTES = 72
+
+// _COMMON_BASES / _COMMON_FULL in password_policy.py. Compared after
+// lower-casing and stripping leading/trailing digits and symbols, so
+// 'Password2024!' counts as 'password'.
+const COMMON_BASES = new Set([
+  'password', 'passw0rd', 'p@ssword', 'p@ssw0rd', 'qwerty', 'qwertyuiop', 'asdfgh',
+  'asdfghjkl', 'zxcvbn', 'zxcvbnm', 'letmein', 'welcome', 'admin', 'administrator',
+  'iloveyou', 'monkey', 'dragon', 'football', 'baseball', 'cricket', 'master',
+  'sunshine', 'princess', 'shadow', 'superman', 'batman', 'trustno', 'freedom',
+  'whatever', 'starwars', 'login', 'abc', 'abcdef', 'abcdefgh', 'changeme',
+  'default', 'secret', 'geovision', 'scada', 'pakistan', 'lahore', 'karachi',
+  'islamabad', 'user', 'test', 'guest', 'root', 'hello', 'computer', 'internet',
+  'qazwsx', '1q2w3e', '1qaz2wsx', 'q1w2e3r4', 'aa', 'aaaaaa', 'summer', 'winter',
+  'spring', 'autumn', 'january', 'december', 'pass', 'mypassword', 'newpassword',
+])
+const COMMON_FULL = new Set([
+  '123456789012', '1234567890ab', 'qwerty123456', 'password1234', 'password12345',
+  'aaaaaaaaaaaa', '111111111111', '000000000000', '123123123123', 'abcabcabcabc',
+])
 
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
+function isCommonPassword(password: string): boolean {
+  const lowered = password.toLowerCase()
+  if (COMMON_FULL.has(lowered)) return true
+  if (new Set(lowered).size <= 3) return true
+  const base = lowered.replace(/[\d\W_]+$/, '').replace(/^[\d\W_]+/, '')
+  return COMMON_BASES.has(base) || (base === '' && /^\d+$/.test(password))
+}
+
+/** Shown under the password field so the rules are known before typing. */
+export const PASSWORD_RULES =
+  `At least ${PASSWORD_MIN} characters with an upper case letter, a lower case letter and a digit. ` +
+  'Not a common password and not containing the username.'
+
 /**
- * Every rule a password must satisfy, in the order that gives the most useful
- * message: too short, too long for bcrypt, then too simple. Returns null when
- * the password is acceptable.
- *
- * Exported because the same three rules apply wherever a password is set, not
- * only when an administrator provisions an account — /change-password uses it
- * too. Restating them there would be two copies to keep in step with
- * validate_password_strength on the server, which is the one that actually
- * decides.
+ * Mixes the three character classes. Returns an error message, or null when
+ * the password has all three.
  */
-export function passwordError(password: string): string | null {
-  if (password.length < PASSWORD_MIN) return `At least ${PASSWORD_MIN} characters.`
+export function passwordStrengthError(password: string): string | null {
+  const missing = [
+    [/[a-z]/, 'a lower case letter'],
+    [/[A-Z]/, 'an upper case letter'],
+    [/[0-9]/, 'a digit'],
+  ]
+    .filter(([re]) => !(re as RegExp).test(password))
+    .map(([, name]) => name as string)
+  return missing.length ? `Must contain ${missing.join(', ')}.` : null
+}
+
+/**
+ * Every rule check_password applies, in the same order, so the message here
+ * is the one the server would have sent. `username`, when given, is refused
+ * as part of the password, as on the server.
+ *
+ * Exported because the same rules apply wherever a password is set —
+ * /change-password uses it too.
+ */
+export function passwordError(password: string, username?: string | null): string | null {
+  if (!password) return 'Enter a password.'
+  if (password !== password.trim()) return 'Must not start or end with a space.'
+  if (password.length < PASSWORD_MIN) return `At least ${PASSWORD_MIN} characters (${password.length} so far).`
   if (byteLength(password) > PASSWORD_MAX_BYTES) {
     return `At most ${PASSWORD_MAX_BYTES} bytes (accented characters count as more than one).`
   }
-  return passwordStrengthError(password)
+  const weak = passwordStrengthError(password)
+  if (weak) return weak
+  if (isCommonPassword(password)) return 'This password is too common; choose something less predictable.'
+  const name = (username ?? '').trim().toLowerCase()
+  if (name.length >= 3 && password.toLowerCase().includes(name)) {
+    return 'Must not contain the username.'
+  }
+  return null
 }
 
 /** Field name → message, for the fields that are wrong. Empty means valid. */
@@ -162,7 +208,7 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
   // provisioned without one, and demanding a password the server will discard
   // would be a field the administrator fills in for nothing.
   if (form.signIn === 'password') {
-    const bad = passwordError(form.password)
+    const bad = passwordError(form.password, form.username)
     if (bad) errors.password = bad
   }
 

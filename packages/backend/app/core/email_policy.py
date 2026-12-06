@@ -110,4 +110,72 @@ def check_email(email: str) -> str:
             f"'{domain}' does not look like a real mail domain — "
             "check for a typo (for example: gmail.com, not gc.com)"
         )
+    suggestion = provider_typo(domain)
+    if suggestion:
+        raise ValueError(
+            f"'{domain}' looks like a misspelling of {suggestion} — "
+            f"did you mean {email[: email.rfind('@')]}@{suggestion}?"
+        )
     return email
+
+
+# --- Misspelled mail providers ----------------------------------------------
+#
+# 'hasnat@gmai.com' passes every rule above: it is a well-formed address on a
+# real-looking domain. It is still almost certainly a typo, and an account
+# created with it can never receive mail or sign in with Google. So a domain
+# one or two keystrokes away from a big provider is refused with the
+# correction, unless it is itself a real mail domain.
+
+# The providers mistyped often enough to check. Short ones (aol.com, msn.com,
+# me.com) are left out on purpose: within one edit of them are many real
+# company domains.
+PROVIDERS = (
+    "gmail.com", "googlemail.com", "yahoo.com", "hotmail.com", "outlook.com",
+    "icloud.com", "protonmail.com",
+)
+# Real domains that sit within an edit of a provider and must not be refused.
+REAL_NEAR_PROVIDERS = frozenset({
+    "mail.com", "email.com", "cloud.com", "ymail.com", "live.com", "gmx.com",
+    "proton.me", "outlook.pk", "hotmail.co.uk", "yahoo.co.uk", "yahoo.co.in",
+})
+# Provider names checked whatever the suffix (gmai.pk, gmial.com.pk).
+PROVIDER_NAMES = ("gmail", "hotmail", "yahoo", "outlook")
+# Real names one edit from a provider name.
+REAL_NEAR_NAMES = frozenset({"mail", "email", "ymail"})
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Optimal string alignment distance: insert, delete, substitute, swap."""
+    prev2: list = []
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[len(b)]
+
+
+def provider_typo(domain: str) -> "str | None":
+    """The provider domain `domain` looks like a misspelling of, or None."""
+    domain = domain.lower()
+    if domain in PROVIDERS or domain in REAL_NEAR_PROVIDERS:
+        return None
+    for provider in PROVIDERS:
+        allowed = 1 if len(provider) <= 10 else 2
+        if _edit_distance(domain, provider) <= allowed:
+            return provider
+    name = domain.split(".")[0]
+    if name in REAL_NEAR_NAMES:
+        return None
+    # Gmail has exactly one address domain: gmail.pk or gmail.co is a typo.
+    if name == "gmail":
+        return "gmail.com"
+    for provider_name in PROVIDER_NAMES:
+        if name != provider_name and _edit_distance(name, provider_name) == 1:
+            return f"{provider_name}.com"
+    return None
