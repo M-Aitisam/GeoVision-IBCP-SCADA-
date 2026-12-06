@@ -49,6 +49,37 @@ export type DatasetState =
 export type WatchPriority = 'INFO' | 'WATCH' | 'HIGH' | 'CRITICAL'
 
 /** Query shape shared by every filtered endpoint. */
+/** One GIS layer's real stored coverage over a window (GET /geovision/history-coverage). */
+export interface HistoryCoverageLayer {
+  metric: MetricKey
+  label: string
+  dataset: string
+  aggregation: string
+  status: 'complete' | 'partial' | 'no_data'
+  window: { start: string; end: string }
+  first_observation: string | null
+  last_observation: string | null
+  stored_earliest: string | null
+  stored_latest: string | null
+  observations: number
+  regions: number
+  years_requested: number[]
+  years_available: number[]
+  missing_years: number[]
+  months_in_window: number
+  months_covered: number
+  completeness: number
+  months_by_year: Record<string, number[]>
+  start_gap_days: number | null
+}
+
+export interface HistoryCoverageResponse {
+  status: string
+  window: { start: string; end: string; label: string }
+  layers: HistoryCoverageLayer[]
+  note: string
+}
+
 export interface GeovisionQuery {
   range?: RangeKey
   start?: string
@@ -541,6 +572,13 @@ export const geovisionApi = {
       `/geovision/region/${encodeURIComponent(regionId)}`,
       { params: params(query) }
     )
+    return data
+  },
+
+  historyCoverage: async (query: GeovisionQuery = {}) => {
+    const { data } = await apiClient.get<HistoryCoverageResponse>('/geovision/history-coverage', {
+      params: params(query),
+    })
     return data
   },
 

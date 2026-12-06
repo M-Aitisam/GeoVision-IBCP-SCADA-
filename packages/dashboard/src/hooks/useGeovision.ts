@@ -117,6 +117,20 @@ export function useTrends(metric: MetricKey, dataset?: DatasetName) {
   })
 }
 
+/**
+ * Real stored coverage of every GIS layer for the selected window and place,
+ * so a 5- or 10-year view can say how much of it is genuinely stored.
+ */
+export function useHistoryCoverage() {
+  const key = useFilterKey()
+  const params = useQueryParams()
+
+  return useQuery({
+    queryKey: [ROOT, 'history-coverage', key],
+    queryFn: () => geovisionApi.historyCoverage(params),
+  })
+}
+
 /** Trend series scoped to one region, for the detail panel's charts. */
 export function useRegionTrends(regionId: string | null, metric: MetricKey) {
   const key = useFilterKey()

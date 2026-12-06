@@ -13,9 +13,9 @@ import {
   YAxis,
 } from 'recharts'
 
-import { useTrends } from '@/hooks/useGeovision'
+import { useHistoryCoverage, useTrends } from '@/hooks/useGeovision'
 import { useTheme } from '@/context/ThemeContext'
-import type { MetricKey, SeriesResponse } from '@/services/api/geovisionApi'
+import type { HistoryCoverageLayer, MetricKey, SeriesResponse } from '@/services/api/geovisionApi'
 import {
   formatDate,
   formatValue,
@@ -37,16 +37,39 @@ function bucketLabel(bucket: string): string {
   return bucket === 'day' ? 'daily' : bucket === 'week' ? 'weekly' : 'monthly'
 }
 
+/**
+ * What part of the selected window is genuinely stored, in one line. Only
+ * shown when the window is not fully covered: a 10-year view over a record
+ * that starts in 2016, or a layer with missing years, says so with the real
+ * dates instead of drawing a shorter line without comment. Never estimated.
+ */
+export function coverageNote(layer: HistoryCoverageLayer | undefined): string | null {
+  if (!layer || layer.status === 'complete') return null
+  if (layer.status === 'no_data') {
+    return layer.stored_earliest
+      ? `No ${layer.label} stored in this window. Stored record: ${layer.stored_earliest} to ${layer.stored_latest}.`
+      : `No ${layer.label} observations are stored.`
+  }
+  const years = `${layer.years_available.length} of ${layer.years_requested.length} years`
+  const missing = layer.missing_years.length ? ` Missing: ${layer.missing_years.join(', ')}.` : ''
+  return (
+    `Partial coverage: stored ${layer.first_observation} to ${layer.last_observation} ` +
+    `(${years}, ${layer.months_covered} of ${layer.months_in_window} months).${missing}`
+  )
+}
+
 function TrendChart({
   metric,
   label,
   colour,
   decimals,
+  coverage,
 }: {
   metric: MetricKey
   label: string
   colour: string
   decimals: number
+  coverage?: HistoryCoverageLayer
 }) {
   const query = useTrends(metric)
   const { resolvedTheme } = useTheme()
@@ -194,6 +217,20 @@ function TrendChart({
               </div>
             </dl>
           )}
+          {/* Why there is no change figure, in words rather than a tooltip:
+              for 5-/10-year windows the comparison period often reaches back
+              before the first stored observation, and the reader should see
+              that, not guess at it. */}
+          {coverageNote(coverage) && (
+            <p className="mt-1.5 text-[11px] leading-snug text-sev-watch" data-testid="coverage-note">
+              {coverageNote(coverage)}
+            </p>
+          )}
+          {data?.trend?.status === 'insufficient_data' && data.trend.reason && (
+            <p className="mt-1.5 text-[11px] leading-snug text-content-subtle" data-testid="trend-reason">
+              {data.trend.reason.charAt(0).toUpperCase() + data.trend.reason.slice(1)}.
+            </p>
+          )}
         </>
       </QueryBoundary>
     </Panel>
@@ -201,10 +238,14 @@ function TrendChart({
 }
 
 export default function TrendPanel() {
+  // One request for every chart's coverage. A failure only means no coverage
+  // line: the charts themselves do not depend on it.
+  const coverage = useHistoryCoverage()
+  const byMetric = new Map((coverage.data?.layers ?? []).map((l) => [l.metric, l]))
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
       {CHART_METRICS.map((c) => (
-        <TrendChart key={c.metric} {...c} />
+        <TrendChart key={c.metric} {...c} coverage={byMetric.get(c.metric)} />
       ))}
     </div>
   )

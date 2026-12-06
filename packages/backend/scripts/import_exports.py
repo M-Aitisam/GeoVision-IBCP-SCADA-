@@ -175,6 +175,9 @@ async def import_table(
         read += n
         if not dry_run:
             async with conn.transaction():
+                # LOCAL: also correct behind a transaction pooler, where a
+                # session-level SET would not stick to this transaction.
+                await conn.execute("set local statement_timeout = '15min'")
                 await conn.execute(
                     f'create temp table _stage (like "{table}" including defaults) on commit drop'
                 )
@@ -211,6 +214,10 @@ async def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="read and convert every row, write nothing")
     parser.add_argument("--since", help="only rows dated on/after this day (YYYY-MM-DD)")
     parser.add_argument("--until", help="only rows dated on/before this day (YYYY-MM-DD)")
+    parser.add_argument(
+        "--transaction-pooler", action="store_true",
+        help="connect through the transaction pooler (port 6543) instead of the session pooler",
+    )
     parser.add_argument("--dataset", action="append", help="only rows of this dataset, e.g. chirps (repeatable)")
     args = parser.parse_args()
 
@@ -222,10 +229,12 @@ async def main() -> int:
     print(f"Mode:   {'DRY RUN (nothing written)' if args.dry_run else 'import'}")
 
     dsn = settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://", 1)
+    if args.transaction_pooler:
+        # Supabase's transaction pooler: its own client limit, so an import
+        # can run while the app holds the session pooler's 14 slots.
+        dsn = dsn.replace(":5432/", ":6543/")
     conn = await asyncpg.connect(dsn, statement_cache_size=0)
     try:
-        # A batch can outlast the pooler's default statement timeout.
-        await conn.execute("set statement_timeout = '15min'")
         totals = {}
         for table in tables:
             totals[table] = await import_table(conn, source, table, args.dry_run, args.since, args.until, args.dataset)

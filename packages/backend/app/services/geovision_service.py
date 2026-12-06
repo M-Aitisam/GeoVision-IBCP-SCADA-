@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal, Optional, Sequence
 
-from sqlalchemy import Date, Float, Select, String, and_, column, desc, func, select, table
+from sqlalchemy import Date, Float, Select, String, and_, column, desc, func, or_, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.databases.timestampdb.models import (
@@ -580,6 +580,7 @@ async def window_aggregate(
             src.region_id.label("region_id"),
             time_aggregate.label("region_value"),
             func.count().label("observations"),
+            func.min(src.observation_date).label("first_observation"),
             func.max(src.observation_date).label("last_observation"),
         )
         .where(
@@ -597,6 +598,7 @@ async def window_aggregate(
         func.avg(inner.c.region_value).label("value"),
         func.sum(inner.c.observations).label("observations"),
         func.count().label("regions"),
+        func.min(inner.c.first_observation).label("first_observation"),
         func.max(inner.c.last_observation).label("last_observation"),
     )
     row = (await db.execute(stmt)).one_or_none()
@@ -608,6 +610,9 @@ async def window_aggregate(
         "unit": spec.unit,
         "observations": int(row.observations or 0),
         "regions": int(row.regions or 0),
+        "first_observation": row.first_observation.isoformat()
+        if row.first_observation
+        else None,
         "last_observation": row.last_observation.isoformat()
         if row.last_observation
         else None,
@@ -680,10 +685,13 @@ async def batch_window_stats(
             func.avg(src.value).filter(in_current).label("cur_mean"),
             func.sum(src.value).filter(in_current).label("cur_sum"),
             func.count().filter(in_current).label("cur_n"),
+            func.min(src.observation_date).filter(in_current).label("cur_earliest"),
             func.max(src.observation_date).filter(in_current).label("cur_latest"),
             func.avg(src.value).filter(in_previous).label("prev_mean"),
             func.sum(src.value).filter(in_previous).label("prev_sum"),
             func.count().filter(in_previous).label("prev_n"),
+            func.min(src.observation_date).filter(in_previous).label("prev_earliest"),
+            func.max(src.observation_date).filter(in_previous).label("prev_latest"),
         )
         .where(
             pair_filter,
@@ -702,12 +710,15 @@ async def batch_window_stats(
         func.avg(per_region.c.cur_mean).label("cur_mean"),
         func.avg(per_region.c.cur_sum).label("cur_sum"),
         func.sum(per_region.c.cur_n).label("cur_n"),
+        func.min(per_region.c.cur_earliest).label("cur_earliest"),
         func.max(per_region.c.cur_latest).label("cur_latest"),
         func.count().filter(per_region.c.cur_n > 0).label("cur_regions"),
         func.avg(per_region.c.prev_mean).label("prev_mean"),
         func.avg(per_region.c.prev_sum).label("prev_sum"),
         func.sum(per_region.c.prev_n).label("prev_n"),
         func.count().filter(per_region.c.prev_n > 0).label("prev_regions"),
+        func.min(per_region.c.prev_earliest).label("prev_earliest"),
+        func.max(per_region.c.prev_latest).label("prev_latest"),
     ).group_by(per_region.c.metric, per_region.c.dataset)
 
     rows = (await db.execute(stmt)).all()
@@ -729,6 +740,7 @@ async def batch_window_stats(
                 "unit": spec.unit,
                 "observations": int(row.cur_n or 0),
                 "regions": int(row.cur_regions or 0),
+                "first_observation": row.cur_earliest.isoformat() if row.cur_earliest else None,
                 "last_observation": row.cur_latest.isoformat() if row.cur_latest else None,
                 "aggregation": spec.temporal_aggregation,
                 "dataset": row.dataset,
@@ -741,12 +753,30 @@ async def batch_window_stats(
                 "unit": spec.unit,
                 "observations": int(row.prev_n or 0),
                 "regions": int(row.prev_regions or 0),
-                "last_observation": None,
+                "first_observation": row.prev_earliest.isoformat() if row.prev_earliest else None,
+                "last_observation": row.prev_latest.isoformat() if row.prev_latest else None,
                 "aggregation": spec.temporal_aggregation,
                 "dataset": row.dataset,
             }
 
     return out
+
+
+# How far after a period's start its first observation may fall and the
+# period still count as covered. Longest native cadence in use is the 16-day
+# MOD13Q1 composite; 35 days allows for that plus a missed composite.
+COVERAGE_TOLERANCE_DAYS = 35
+
+
+def coverage_gap_days(period: "Window", aggregate: Optional[dict[str, Any]]) -> Optional[int]:
+    """Days between `period.start` and its first stored observation when that
+    exceeds COVERAGE_TOLERANCE_DAYS (the period is only partly covered), else
+    None. An aggregate without a first_observation is not judged."""
+    first = (aggregate or {}).get("first_observation")
+    if not first:
+        return None
+    gap = (date.fromisoformat(first) - period.start).days
+    return gap if gap > COVERAGE_TOLERANCE_DAYS else None
 
 
 def build_trend(
@@ -791,6 +821,30 @@ def build_trend(
                 else "no observations in the comparison period"
             ),
         }
+
+    # A period whose stored records begin well after the period itself is
+    # not that period: a "previous 10 years" holding only the first months of
+    # 2016 would compare ten years of rainfall with one. Refused with the
+    # actual coverage instead of a misleading percentage.
+    for label, period, side in (
+        ("current", window, current),
+        ("comparison", previous_window, previous),
+    ):
+        uncovered = coverage_gap_days(period, side)
+        if uncovered is not None:
+            return {
+                **base,
+                "status": "insufficient_data",
+                "change_pct": None,
+                "change_absolute": None,
+                "direction": None,
+                "partial_period": label,
+                "reason": (
+                    f"the {label} period {period.start.isoformat()}..{period.end.isoformat()} "
+                    f"is only partly covered: stored observations begin "
+                    f"{side['first_observation']}, {uncovered} days after it starts"
+                ),
+            }
 
     current_value = current["value"]
     previous_value = previous["value"]
@@ -1708,6 +1762,167 @@ async def dataset_coverage(db: AsyncSession) -> dict[str, dict[str, Any]]:
             else None,
         }
         for r in rows
+    }
+
+
+# ---------------------------------------------------------------------------
+# Historical coverage of a window (5-/10-year views)
+# ---------------------------------------------------------------------------
+
+# A window counts as complete when at least this share of its calendar months
+# hold an observation. Below 1.0 because the newest month is routinely empty
+# for composites still in production (MOD13Q1 publishes weeks after the fact).
+COMPLETE_MONTH_SHARE = 0.9
+
+
+def window_months(window: "Window") -> list[tuple[int, int]]:
+    """Every (year, month) the window touches, oldest first."""
+    months: list[tuple[int, int]] = []
+    year, month = window.start.year, window.start.month
+    while (year, month) <= (window.end.year, window.end.month):
+        months.append((year, month))
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return months
+
+
+def summarise_coverage(
+    spec: MetricSpec,
+    window: "Window",
+    month_rows: Sequence[Any],
+    stored_span: Optional[tuple[Optional[date], Optional[date]]] = None,
+) -> dict[str, Any]:
+    """Coverage of one metric over `window`, from per-month aggregates.
+
+    `month_rows` carry year, month, observations, regions, first and last
+    (observation dates) for months inside the window with at least one valid
+    (non-null) value. `stored_span` is the metric's earliest and latest stored
+    observation over all time, so a reader can see how far the record reaches
+    beyond the window. Nothing is estimated: a month with no row is missing.
+    """
+    expected = window_months(window)
+    present = {(int(r.year), int(r.month)): r for r in month_rows}
+    years_requested = sorted({y for y, _ in expected})
+    years_available = sorted({y for y, _ in present})
+    observations = sum(int(r.observations) for r in present.values())
+    firsts = [r.first for r in present.values() if r.first]
+    lasts = [r.last for r in present.values() if r.last]
+    first = min(firsts) if firsts else None
+    last = max(lasts) if lasts else None
+    covered = sum(1 for ym in expected if ym in present)
+    share = round(covered / len(expected), 3) if expected else 0.0
+    missing_years = [y for y in years_requested if y not in years_available]
+    start_gap = coverage_gap_days(window, {"first_observation": first.isoformat()} if first else None)
+
+    if observations == 0:
+        status = "no_data"
+    elif missing_years or start_gap is not None or share < COMPLETE_MONTH_SHARE:
+        status = "partial"
+    else:
+        status = "complete"
+
+    months_by_year: dict[str, list[int]] = {}
+    for y, m in sorted(present):
+        months_by_year.setdefault(str(y), []).append(m)
+    stored_first, stored_last = stored_span or (None, None)
+    return {
+        "metric": spec.key,
+        "label": spec.label,
+        "dataset": spec.default_dataset,
+        "aggregation": spec.temporal_aggregation,
+        "status": status,
+        "window": {"start": window.start.isoformat(), "end": window.end.isoformat()},
+        "first_observation": first.isoformat() if first else None,
+        "last_observation": last.isoformat() if last else None,
+        "stored_earliest": stored_first.isoformat() if stored_first else None,
+        "stored_latest": stored_last.isoformat() if stored_last else None,
+        "observations": observations,
+        "regions": max((int(r.regions) for r in present.values()), default=0),
+        "years_requested": years_requested,
+        "years_available": years_available,
+        "missing_years": missing_years,
+        "months_in_window": len(expected),
+        "months_covered": covered,
+        "completeness": share,
+        "months_by_year": months_by_year,
+        "start_gap_days": start_gap,
+    }
+
+
+async def history_coverage(
+    db: AsyncSession,
+    window: "Window",
+    *,
+    filters: Optional[RegionFilter] = None,
+    metrics: Optional[Sequence[str]] = None,
+) -> dict[str, Any]:
+    """What is genuinely stored for each GIS layer over `window`.
+
+    Reads the combined live + archive view, counts only non-null values (a
+    stored row whose value is NULL is a scene with no usable pixels, not an
+    observation), and aggregates in the database: one row per metric and
+    month, never raw observations.
+    """
+    filters = filters or RegionFilter()
+    wanted = [get_metric(m) for m in (metrics or SUMMARY_METRICS)]
+    src = ALL_OBSERVATIONS.c
+
+    pair_filter = or_(*(and_(src.metric == s.key, src.dataset == s.default_dataset) for s in wanted))
+    year = func.extract("year", src.observation_date)
+    month = func.extract("month", src.observation_date)
+
+    per_month = (
+        select(
+            src.metric,
+            year.label("year"),
+            month.label("month"),
+            func.count().label("observations"),
+            func.count(func.distinct(src.region_id)).label("regions"),
+            func.min(src.observation_date).label("first"),
+            func.max(src.observation_date).label("last"),
+        )
+        .where(
+            pair_filter,
+            src.value.isnot(None),
+            src.observation_date >= window.start,
+            src.observation_date <= window.end,
+        )
+        .group_by(src.metric, year, month)
+    )
+    per_month = filters.apply(per_month, src)
+
+    span = (
+        select(
+            src.metric,
+            func.min(src.observation_date).label("earliest"),
+            func.max(src.observation_date).label("latest"),
+        )
+        .where(pair_filter, src.value.isnot(None))
+        .group_by(src.metric)
+    )
+    span = filters.apply(span, src)
+
+    month_rows = (await db.execute(per_month)).all()
+    spans = {r.metric: (r.earliest, r.latest) for r in (await db.execute(span)).all()}
+
+    layers = [
+        summarise_coverage(
+            spec, window, [r for r in month_rows if r.metric == spec.key], spans.get(spec.key)
+        )
+        for spec in wanted
+    ]
+    return {
+        "window": {"start": window.start.isoformat(), "end": window.end.isoformat(), "label": window.label},
+        "filters": {
+            "province": filters.province,
+            "district": filters.district,
+            "tehsil": filters.tehsil,
+            "region_id": filters.region_id,
+        },
+        "layers": layers,
+        "note": (
+            "Counts are stored, non-null observations only. A missing month or "
+            "year means nothing was stored for it; it is never filled in."
+        ),
     }
 
 

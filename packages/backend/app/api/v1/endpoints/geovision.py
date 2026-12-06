@@ -362,6 +362,29 @@ def _window(
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
+@router.get("/history-coverage")
+@cached_response("history-coverage")
+async def get_history_coverage(
+    metric: Optional[list[str]] = Query(None, description="GIS layer(s); default: every summary layer"),
+    window: gv.Window = Depends(_window),
+    filters: gv.RegionFilter = Depends(_region_filter),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Real stored coverage of each GIS layer over a window (5y, 10y, ...).
+
+    Per layer: first and last observation in the window, the full stored span,
+    valid (non-null) observation count, districts, years present and missing,
+    months covered, and a status of complete / partial / no_data. Read from
+    live and archived observations alike; nothing is estimated.
+    """
+    try:
+        payload = await gv.history_coverage(db, window, filters=filters, metrics=metric)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"status": "success", **payload}
+
+
 @router.get("/overview")
 @cached_response("overview-response")
 async def get_overview(
