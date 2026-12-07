@@ -33,6 +33,7 @@ from app.core.security import (
 )
 from app.databases.timestampdb.events import RegionGeometryStats
 from app.databases.timestampdb.field import OfficerDistrict
+from app.services.district_scope import DISTRICT_SCOPED_ROLES
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
 from app.db.models import ExchangeCode, LoginEvent, OAuthState, RefreshToken, User, _new_uuid
@@ -240,9 +241,10 @@ class CreateUserRequest(RegisterRequest):
     password: Optional[str] = Field(default=None, min_length=password_policy.MIN_LENGTH, max_length=128)
     role: str = DEFAULT_ROLE
     team: Optional[str] = None
-    # The district a field officer account works in (a gv_region_geometry_stats
-    # region_id). Required for role field_officer and refused for every other
-    # role; the endpoint checks it, since the rule depends on `role`.
+    # The district a field officer or operator account works in (a
+    # gv_region_geometry_stats region_id). Required for those two roles and
+    # refused for every other; the endpoint checks it, since the rule depends
+    # on `role`.
     region_id: Optional[str] = Field(default=None, max_length=64)
 
     @field_validator("region_id")
@@ -679,9 +681,18 @@ _DUMMY_HASH = get_password_hash("dummy-password-for-constant-time-comparison")
 
 
 @router.get("/me")
-async def read_current_user(user: User = Depends(get_current_user)):
-    """Return the signed-in user."""
-    return _public_user(user)
+async def read_current_user(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Return the signed-in user, with their districts if the role is district-bound."""
+    body = _public_user(user)
+    if user.role in DISTRICT_SCOPED_ROLES:
+        rows = (await db.execute(
+            select(RegionGeometryStats.region_id, RegionGeometryStats.district, RegionGeometryStats.province)
+            .join(OfficerDistrict, OfficerDistrict.region_id == RegionGeometryStats.region_id)
+            .where(OfficerDistrict.user_id == user.id)
+            .order_by(RegionGeometryStats.region_id)
+        )).all()
+        body["districts"] = [{"region_id": r, "district": d, "province": p} for r, d, p in rows]
+    return body
 
 
 class RefreshRequest(BaseModel):
@@ -824,16 +835,17 @@ async def create_user(
             detail="Only a super administrator may create an administrator account",
         )
 
-    # A field officer is only useful with a district: without one the officer
-    # dashboard has nothing to show and every district endpoint refuses them.
-    # So the account and its first assignment are created together, or not at
-    # all. Other roles have no district, and accepting one would leave an
-    # assignment row the officer checks never read.
+    # Field officers and operators are district-bound: without a district an
+    # officer has nothing to show and an operator's queue is empty. So the
+    # account and its assignment are created together, or not at all. Other
+    # roles are national, and accepting a district would leave an assignment
+    # row nothing reads.
     district = None
-    if payload.role == FIELD_OFFICER:
+    if payload.role in DISTRICT_SCOPED_ROLES:
         if payload.region_id is None:
+            noun = "field officer" if payload.role == FIELD_OFFICER else "operator"
             raise HTTPException(
-                status_code=422, detail="Assign a district to the field officer account"
+                status_code=422, detail=f"Assign a district to the {noun} account"
             )
         district = await db.get(RegionGeometryStats, payload.region_id)
         if district is None:
@@ -843,7 +855,7 @@ async def create_user(
     elif payload.region_id is not None:
         raise HTTPException(
             status_code=422,
-            detail="A district can only be assigned to a field officer account",
+            detail="A district can only be assigned to a field officer or operator account",
         )
 
     clash = await db.scalar(
@@ -1067,11 +1079,12 @@ async def assign_role(
     user.role = payload.role
     user.team = payload.team
 
-    # Leaving the field officer role ends the district assignment: a row left
+    # Leaving a district-bound role ends the district assignment: a row left
     # behind would silently grant those districts again if the account were
-    # ever made an officer once more.
+    # ever given that role once more (and an officer's districts must not
+    # become an operator's, or the other way round).
     cleared: list[str] = []
-    if previous_role == FIELD_OFFICER and payload.role != FIELD_OFFICER:
+    if previous_role in DISTRICT_SCOPED_ROLES and payload.role != previous_role:
         cleared = sorted((await db.execute(
             select(OfficerDistrict.region_id).where(OfficerDistrict.user_id == user_id)
         )).scalars().all())

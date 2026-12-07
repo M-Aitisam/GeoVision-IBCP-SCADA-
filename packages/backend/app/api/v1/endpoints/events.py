@@ -38,6 +38,8 @@ from app.intelligence import flood as flood_engine
 from app.intelligence import patterns
 from app.intelligence.alerts import DISCLAIMER
 
+from app.services.district_scope import Scope, district_scope, narrow, require_in_scope
+
 router = APIRouter()
 
 # Alert lifecycle (§18). Terminal states accept no further transitions.
@@ -76,9 +78,10 @@ async def list_events(
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
+    scope: Scope = Depends(district_scope),
 ):
     """Hazard events, newest activity first."""
-    stmt = select(HazardEvent)
+    stmt = narrow(select(HazardEvent), scope, HazardEvent.region_id)
     if status == "open":
         stmt = stmt.where(HazardEvent.status.in_(event_rules.OPEN_STATES))
     elif status == "resolved":

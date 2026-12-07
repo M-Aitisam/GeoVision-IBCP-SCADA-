@@ -18,6 +18,7 @@ bearer auth, multipart only for photo upload.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -41,10 +42,11 @@ from app.databases.timestampdb.models import HistoryObservation, SatelliteObserv
 from app.db.database import get_db
 from app.db.models import User
 from app.services import report_workflow
-from app.services import field_photos
+from app.services import district_scope, field_photos
 from app.services import region_geometry as region_geometry_service
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 REPORT_KINDS = ("field_report", "incident")
 CATEGORIES = {
@@ -524,6 +526,9 @@ async def _readable_report(db: AsyncSession, user: User, report_id: str) -> Fiel
     if report is None:
         raise HTTPException(status_code=404, detail="no such report")
     if user.role in REVIEWER_ROLES:
+        # Operators review only their own district's reports (and photos).
+        if user.role == district_scope.OPERATOR and report.region_id not in await assigned_region_ids(db, user):
+            raise HTTPException(status_code=404, detail="no such report")
         return report
     if user.role == FIELD_OFFICER and report.reporter_user_id == user.id:
         return report
@@ -531,10 +536,13 @@ async def _readable_report(db: AsyncSession, user: User, report_id: str) -> Fiel
     raise HTTPException(status_code=404, detail="no such report")
 
 
-def _photo_json(p: FieldReportPhoto) -> dict[str, Any]:
+def _photo_json(p: FieldReportPhoto, signed_url: Optional[str] = None) -> dict[str, Any]:
+    # url: the authenticated proxy (always works, needs the bearer token).
+    # signed_url: a short-lived direct Storage link, faster; may be null.
     return {"id": p.id, "content_type": p.content_type, "size_bytes": p.size_bytes,
             "uploaded_by": p.uploaded_by, "uploaded_at": _iso(p.uploaded_at),
-            "url": f"/officer/reports/{p.report_id}/photos/{p.id}"}
+            "url": f"/officer/reports/{p.report_id}/photos/{p.id}",
+            "signed_url": signed_url}
 
 
 @router.get("/reports/{report_id}")
@@ -544,7 +552,10 @@ async def report_detail(report_id: str, db: AsyncSession = Depends(get_db),
     photos = (await db.execute(
         select(FieldReportPhoto).where(FieldReportPhoto.report_id == report_id).order_by(FieldReportPhoto.id)
     )).scalars().all()
-    return {"report": {**_report_json(report), "photos": [_photo_json(p) for p in photos]}}
+    # Signed only now, after _readable_report has allowed this caller.
+    signed = await field_photos.signed_urls([p.storage_path for p in photos])
+    return {"report": {**_report_json(report),
+                       "photos": [_photo_json(p, signed.get(p.storage_path)) for p in photos]}}
 
 
 @router.post("/reports/{report_id}/photos", status_code=201)
@@ -571,6 +582,7 @@ async def upload_photo(report_id: str, file: UploadFile = File(...), db: AsyncSe
     db.add(photo)
     report.photo_reference = report.photo_reference or stored.storage_path
     await db.commit()
+    logger.info("photo %s stored for report %s by %s", stored.storage_path, report_id, user.username)
     return {"photo": _photo_json(photo)}
 
 
@@ -594,8 +606,11 @@ async def get_photo(report_id: str, photo_id: int, db: AsyncSession = Depends(ge
 # ---------------------------------------------------------------- administration
 @router.get("/admin/officers")
 async def list_officers(db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
-    """Every field officer account and its districts, for the admin user page."""
-    officers = (await db.execute(select(User).where(User.role == FIELD_OFFICER).order_by(User.username))).scalars().all()
+    """Every district-bound account (field officers and operators) and its districts."""
+    officers = (await db.execute(
+        select(User).where(User.role.in_(tuple(district_scope.DISTRICT_SCOPED_ROLES)), User.deleted_at.is_(None))
+        .order_by(User.role, User.username)
+    )).scalars().all()
     rows = (await db.execute(select(OfficerDistrict))).scalars().all()
     by_user: dict[str, list[str]] = {}
     for r in rows:
@@ -603,7 +618,8 @@ async def list_officers(db: AsyncSession = Depends(get_db), _admin: User = Depen
     geography = await _geography(db, sorted({r.region_id for r in rows}))
     return {"officers": [
         {"id": u.id, "username": u.username, "full_name": u.full_name, "email": u.email,
-         "is_active": u.is_active,
+         "is_active": u.is_active, "role": u.role,
+         "max_districts": district_scope.MAX_DISTRICTS[u.role],
          "districts": [geography.get(r, {"region_id": r}) for r in sorted(by_user.get(u.id, []))]}
         for u in officers
     ]}
@@ -619,13 +635,18 @@ class AssignmentRequest(BaseModel):
 @router.put("/admin/assignments/{user_id}")
 async def set_assignments(user_id: str, payload: AssignmentRequest, db: AsyncSession = Depends(get_db),
                           admin: User = Depends(require_admin)):
-    """Replace one field officer's district assignment. Administrators only; audited."""
+    """Replace a field officer's or operator's district assignment. Administrators only; audited."""
     target = await db.scalar(select(User).where(User.id == user_id))
     if target is None:
         raise HTTPException(status_code=404, detail="no such user")
-    if target.role != FIELD_OFFICER:
-        raise HTTPException(status_code=409, detail="districts can only be assigned to field officer accounts")
+    if target.role not in district_scope.DISTRICT_SCOPED_ROLES:
+        raise HTTPException(status_code=409,
+                            detail="districts can only be assigned to field officer and operator accounts")
     wanted = sorted(set(payload.region_ids))
+    limit = district_scope.MAX_DISTRICTS[target.role]
+    if len(wanted) > limit:
+        raise HTTPException(status_code=422, detail="an operator covers exactly one district"
+                            if target.role == district_scope.OPERATOR else f"at most {limit} districts")
     if wanted:
         known = set((await db.execute(
             select(RegionGeometryStats.region_id).where(RegionGeometryStats.region_id.in_(wanted))

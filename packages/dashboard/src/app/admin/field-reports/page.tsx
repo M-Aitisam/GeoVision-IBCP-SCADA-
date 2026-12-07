@@ -27,6 +27,7 @@ import { incidentReviewHref, queuesFor } from '@/lib/reportWorkflow'
 import { fieldApi } from '@/services/api/geovisionApi'
 import { CATEGORY_LABEL, type OfficerReport } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
+import OperatorScopeBanner from '@/components/shared/OperatorScopeBanner'
 
 function FieldReports() {
   const { user } = useAuth()
@@ -50,6 +51,7 @@ function FieldReports() {
   return (
     <AppShell title={admin ? 'Escalated reports' : 'Field reports'}>
       <PageBody>
+        <OperatorScopeBanner what="field reports" />
         <Panel flush>
           <PanelHeader
             title={

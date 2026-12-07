@@ -21,6 +21,7 @@ from app.db.database import get_db
 from app.db.models import User
 from app.main import app
 from app.services import report_workflow as wf
+from app.services.district_scope import district_scope
 
 T0 = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
 
@@ -152,12 +153,14 @@ def client():
     app.dependency_overrides.clear()
 
 
-def _as(user: User, session: _Session) -> None:
+def _as(user: User, session: _Session, district: str = "23666") -> None:
     async def fake_db():
         yield session
 
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[get_db] = fake_db
+    # Operators are district-bound; these tests put them in the report's district.
+    app.dependency_overrides[district_scope] = lambda: (district,) if user.role == "operator" else None
 
 
 def _move(client, action, note=None, report_id="FR-20261206-abcd1234"):
@@ -316,7 +319,7 @@ def test_who_has_a_notification_queue(role, expected):
 
 
 def test_marking_read_records_a_row_for_this_user(client):
-    session = _Session(scalars=["FR-20261206-abcd1234"], executes=[[]])
+    session = _Session(scalars=["23666"], executes=[[]])   # the report's district
     _as(_user("operator", "op1"), session)
 
     response = client.post("/api/v1/field/notifications/FR-20261206-abcd1234/read")
@@ -329,7 +332,7 @@ def test_marking_read_records_a_row_for_this_user(client):
 def test_marking_read_again_refreshes_the_existing_row(client):
     earlier = datetime(2020, 1, 1, tzinfo=timezone.utc)
     existing = FieldReportRead(user_id="id-op1", report_id="FR-20261206-abcd1234", read_at=earlier)
-    session = _Session(scalars=["FR-20261206-abcd1234"], executes=[[existing]])
+    session = _Session(scalars=["23666"], executes=[[existing]])
     _as(_user("operator", "op1"), session)
 
     client.post("/api/v1/field/notifications/FR-20261206-abcd1234/read")
@@ -351,3 +354,54 @@ def test_the_detail_lists_the_moves_open_to_this_reviewer(client):
     assert all(a["note_required"] for a in body["actions"])
     assert body["report"]["verification_status"] == wf.IN_REVIEW
     assert body["history"] == []
+
+
+# --- district isolation for operators ----------------------------------------------------
+
+
+def test_an_operator_cannot_open_another_districts_report(client):
+    _as(_user("operator"), _Session(scalars=[_report(wf.IN_REVIEW)]), district="99999")
+    assert client.get("/api/v1/field/FR-20261206-abcd1234").status_code == 404
+
+
+def test_an_operator_cannot_move_another_districts_report(client):
+    report = _report(wf.IN_REVIEW)
+    _as(_user("operator"), _Session(scalars=[report]), district="99999")
+    assert _move(client, "escalate", "not mine").status_code == 404
+    assert report.verification_status == wf.IN_REVIEW
+
+
+class _Capture(_Session):
+    """Records the SQL of each execute, to check the district filter."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.sql: list[str] = []
+
+    async def execute(self, stmt):
+        self.sql.append(str(stmt.compile(compile_kwargs={"literal_binds": True})))
+        return await super().execute(stmt)
+
+
+def test_an_operators_queue_and_bell_hold_only_their_district(client):
+    session = _Capture()
+    _as(_user("operator"), session, district="23666")
+    client.get("/api/v1/field")
+    client.get("/api/v1/field/notifications")
+    assert len(session.sql) >= 2
+    assert all("gv_field_reports.region_id IN ('23666')" in q for q in session.sql[:2])
+
+
+def test_an_unassigned_operator_sees_no_reports(client):
+    session = _Capture()
+    _as(_user("operator"), session)
+    app.dependency_overrides[district_scope] = lambda: ()
+    client.get("/api/v1/field")
+    assert "'__no_district__'" in session.sql[0]
+
+
+def test_administrators_still_see_every_district(client):
+    session = _Capture()
+    _as(_user("admin"), session)
+    client.get("/api/v1/field")
+    assert "region_id IN" not in session.sql[0]

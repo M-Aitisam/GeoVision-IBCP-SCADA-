@@ -428,11 +428,12 @@ def test_admin_grants_access_and_the_user_can_then_sign_in(client, session):
             "username": "newcolleague1",
             "email": EMAIL,
             "full_name": "New Colleague",
-            "role": "operator",
+            # A national role: operators are created with a district.
+            "role": "user",
         },
     )
     assert created.status_code == 201, created.text
-    assert created.json()["role"] == "operator"
+    assert created.json()["role"] == "user"
     # Provisioned without a password, so POST /auth/token cannot be used.
     provisioned = next(u for u in session.users if u.email == EMAIL)
     assert provisioned.hashed_password is None
@@ -445,7 +446,7 @@ def test_admin_grants_access_and_the_user_can_then_sign_in(client, session):
     )
     assert "code=" in redirect_params(callback(client))
     assert provisioned.google_id == GOOGLE_SUB
-    assert provisioned.role == "operator"
+    assert provisioned.role == "user"
 
 
 def test_provisioning_requires_an_administrator(client, session):

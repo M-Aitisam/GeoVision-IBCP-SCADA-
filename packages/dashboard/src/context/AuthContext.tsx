@@ -39,6 +39,12 @@ export interface User {
    * deserialises without it.
    */
   must_change_password?: boolean
+  /**
+   * The districts a district-bound account (field officer, operator) works
+   * in, from /auth/me. Absent for national roles and for sessions stored
+   * before this field existed.
+   */
+  districts?: { region_id: string; district: string | null; province: string | null }[]
 }
 
 export interface CaptchaAnswer {

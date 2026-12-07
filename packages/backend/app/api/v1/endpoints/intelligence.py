@@ -43,6 +43,8 @@ from app.intelligence.analytics_service import FEATURE_VERSION, live_alert_claus
 from app.services import flood_extent as flood_extent_service
 from app.ingestion.registry import DATASETS
 
+from app.services.district_scope import Scope, district_scope, narrow, require_in_scope
+
 router = APIRouter()
 
 DISCLAIMER = alert_rules.DISCLAIMER
@@ -179,8 +181,10 @@ async def list_hazards(
     level: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
+    scope: Scope = Depends(district_scope),
 ):
-    """Per-region hazard scores for one hazard and cycle."""
+    """Per-region hazard scores for one hazard and cycle. An operator gets
+    only their district's row (`scope` is part of the cache key)."""
     target = reference_date or await _latest_scored_date(db, hazard)
     if target is None:
         return {
@@ -193,9 +197,9 @@ async def list_hazards(
             "detail": "no hazard scores have been computed yet",
         }
 
-    stmt = select(HazardScore).where(
+    stmt = narrow(select(HazardScore).where(
         HazardScore.hazard == hazard, HazardScore.reference_date == target
-    )
+    ), scope, HazardScore.region_id)
     if min_score is not None:
         stmt = stmt.where(HazardScore.score >= min_score)
     if level:
@@ -545,15 +549,18 @@ async def list_alerts(
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
+    scope: Scope = Depends(district_scope),
 ):
     """Satellite-derived early-warning indicators. NOT official warnings.
+
+    An operator sees only their district's alerts, and the counts are theirs.
 
     'active' means active and still inside its validity window: an alert past
     `expires_at` that no cycle has expired yet is listed under 'expired', never
     as a live warning.
     """
     now = datetime.now(timezone.utc)
-    stmt = select(Alert)
+    stmt = narrow(select(Alert), scope, Alert.region_id)
     if status == alert_rules.STATUS_ACTIVE:
         stmt = stmt.where(live_alert_clause(now))
     elif status == alert_rules.STATUS_EXPIRED:
@@ -578,7 +585,7 @@ async def list_alerts(
         r[0]: r[1]
         for r in (
             await db.execute(
-                select(Alert.severity, func.count())
+                narrow(select(Alert.severity, func.count()), scope, Alert.region_id)
                 .where(live_alert_clause(now))
                 .group_by(Alert.severity)
             )
@@ -605,11 +612,13 @@ async def acknowledge_alert(
     request: AcknowledgeRequest,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
     """Mark an alert as seen by an operator. Audited."""
     alert = await db.scalar(select(Alert).where(Alert.alert_id == alert_id))
     if alert is None:
         raise HTTPException(status_code=404, detail=f"no alert {alert_id!r}")
+    require_in_scope(scope, alert.region_id, "alert")
 
     alert.acknowledged_at = utcnow()
     alert.acknowledged_by = user.username

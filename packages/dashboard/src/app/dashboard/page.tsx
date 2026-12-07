@@ -39,6 +39,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useOverview } from '@/hooks/useGeovision'
 import { formatDateTime } from '@/lib/dateRange'
 import { isAdmin } from '@/lib/roles'
+import OperatorScopeBanner from '@/components/shared/OperatorScopeBanner'
 
 const DESTINATIONS = [
   {
@@ -115,10 +116,15 @@ function DashboardContent() {
   return (
     <AppShell title="Overview">
       <PageBody>
+        <OperatorScopeBanner what="risk levels, alerts and KPIs" />
         <PageHero
           eyebrow="Environmental intelligence"
           title={`Welcome, ${user?.full_name || user?.username}`}
-          description="The national situation first: severity levels, active events, alerts and priority districts, then the health of the data behind them. Press Ctrl+K to find any district."
+          description={
+            user?.role === 'operator'
+              ? "Your district's situation: severity levels, active events and alerts, then the health of the data behind them."
+              : 'The national situation first: severity levels, active events, alerts and priority districts, then the health of the data behind them. Press Ctrl+K to find any district.'
+          }
           actions={
             <>
               <Link href="/geovision">

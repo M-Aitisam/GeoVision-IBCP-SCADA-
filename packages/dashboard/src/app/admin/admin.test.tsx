@@ -621,7 +621,7 @@ describe('users page', () => {
       ...USERS[1],
       id: '9',
       username: 'newcomer7',
-      role: 'operator',
+      role: 'user',
     })
     wrap(<UsersPage />)
     await screen.findByRole('table')
@@ -634,14 +634,15 @@ describe('users page', () => {
     await userEvent.type(dialog.getByLabelText(/Email/), 'newcomer@example.org')
     await userEvent.selectOptions(dialog.getByLabelText(/Sign-in method/), 'password')
     await userEvent.type(dialog.getByLabelText(/Temporary password/), 'A-Strong-Enough-Password1')
-    await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'operator')
+    // A national role: operators and field officers also need a district.
+    await userEvent.selectOptions(dialog.getByLabelText(/Role/), 'user')
     await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
 
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
           username: 'newcomer7',
-          role: 'operator',
+          role: 'user',
           password: 'A-Strong-Enough-Password1',
         })
       )
@@ -713,7 +714,7 @@ describe('users page', () => {
       return { dialog, create, districts }
     }
 
-    it('shows Assign District only for the field officer role', async () => {
+    it('shows Assign District for the field officer and operator roles only', async () => {
       const { dialog, districts } = await openDialog()
       expect(dialog.queryByLabelText(/Assign District/)).not.toBeInTheDocument()
       expect(districts).not.toHaveBeenCalled()
@@ -721,7 +722,18 @@ describe('users page', () => {
       expect(await dialog.findByRole('combobox', { name: /Assign District/ })).toBeInTheDocument()
       expect(dialog.getByRole('option', { name: 'field officer' })).toBeInTheDocument()
       await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'operator')
+      expect(await dialog.findByRole('combobox', { name: /Assign District/ })).toBeInTheDocument()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'user')
       expect(dialog.queryByLabelText(/Assign District/)).not.toBeInTheDocument()
+    })
+
+    it('refuses to create an operator without a district', async () => {
+      const { dialog, create } = await openDialog()
+      await userEvent.selectOptions(dialog.getByLabelText(/^Role/), 'operator')
+      await dialog.findByRole('combobox', { name: /Assign District/ })
+      await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
+      expect(await dialog.findByText('Assign a district to this operator.')).toBeInTheDocument()
+      expect(create).not.toHaveBeenCalled()
     })
 
     it('refuses to create a field officer without a district', async () => {

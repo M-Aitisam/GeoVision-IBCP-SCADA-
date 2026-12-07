@@ -38,7 +38,27 @@ async def lifespan(_app: FastAPI):
             await warm_default_views()
 
     warming = asyncio.create_task(_warm())
+
+    # Photo storage: make sure the private bucket exists, and say plainly in
+    # the log when it is not configured (photos then answer 503).
+    async def _photo_bucket() -> None:
+        from app.core.config import settings
+        from app.services import field_photos
+
+        log = logging.getLogger("app.photos")
+        if not settings.photo_storage_configured:
+            log.warning("field report photos DISABLED: set SUPABASE_SERVICE_ROLE_KEY "
+                        "(and SUPABASE_URL if not using a Supabase DATABASE_URL)")
+            return
+        try:
+            log.info("field photo bucket '%s': %s", settings.FIELD_PHOTO_BUCKET, await field_photos.ensure_bucket())
+        except field_photos.PhotoStorageUnavailable as exc:
+            log.error("field photo storage check failed: %s", exc)
+
+    photo_check = asyncio.create_task(_photo_bucket())
     yield
+    if not photo_check.done():
+        photo_check.cancel()
     if not warming.done():
         warming.cancel()
     # Hand the connections back to Supabase now. Its session pooler allows 14

@@ -34,6 +34,7 @@ import officerApi, {
   type ReportPhoto,
 } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
+import PhotoGallery, { usePhotoSrc } from './PhotoGallery'
 import { ReportStatus } from './parts'
 import ReportTimeline from './ReportTimeline'
 
@@ -383,28 +384,13 @@ export function ReportList({ kind, emptyText }: { kind: Kind; emptyText: string 
   )
 }
 
+/** A single photo link (signed URL first, proxied fallback). Galleries use PhotoGallery. */
 export function PhotoThumb({ photo }: { photo: ReportPhoto }) {
-  const [url, setUrl] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let current: string | null = null
-    let cancelled = false
-    officerApi
-      .photoUrl(photo)
-      .then((u) => {
-        current = u
-        if (!cancelled) setUrl(u)
-      })
-      .catch(() => !cancelled && setFailed(true))
-    return () => {
-      cancelled = true
-      if (current) URL.revokeObjectURL(current)
-    }
-  }, [photo])
+  const { src, failed, onError } = usePhotoSrc(photo)
   if (failed) return <span className="flex h-24 w-24 items-center justify-center rounded border border-dashed border-line text-micro text-content-subtle">unavailable</span>
-  if (!url) return <span className="gv-shimmer block h-24 w-24 rounded bg-surface-sunken" />
+  if (!src) return <span className="gv-shimmer block h-24 w-24 rounded bg-surface-sunken" />
   // eslint-disable-next-line @next/next/no-img-element
-  return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt="Field photo" className="h-24 w-24 rounded border border-line object-cover" /></a>
+  return <a href={src} target="_blank" rel="noreferrer"><img src={src} onError={onError} alt="Field photo" className="h-24 w-24 rounded border border-line object-cover" /></a>
 }
 
 export function ReportDetail({
@@ -445,14 +431,7 @@ export function ReportDetail({
               <p className="mt-1 whitespace-pre-wrap text-sm">{r.observation}</p>
               {r.notes && <p className="mt-2 whitespace-pre-wrap text-caption text-content-muted">{r.notes}</p>}
             </div>
-            {r.photos && r.photos.length > 0 && (
-              <div>
-                <h3 className="text-micro font-semibold uppercase tracking-wider text-content-subtle">Photos</h3>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {r.photos.map((p) => <PhotoThumb key={p.id} photo={p} />)}
-                </div>
-              </div>
-            )}
+            <PhotoGallery photos={r.photos ?? []} title={r.title || r.report_id} />
             <div className="space-y-1 rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">
               <h3 className="font-semibold">Review</h3>
               {r.triaged_at && (

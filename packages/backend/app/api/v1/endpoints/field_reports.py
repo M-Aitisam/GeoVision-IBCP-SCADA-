@@ -36,6 +36,7 @@ from app.databases.timestampdb.models import utcnow
 from app.db.database import get_db
 from app.db.models import User
 from app.services import field_alerts
+from app.services.district_scope import Scope, district_scope, narrow, require_in_scope, scope_clause
 from app.services import report_workflow as workflow
 
 router = APIRouter()
@@ -133,8 +134,10 @@ async def list_reports(
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
+    scope: Scope = Depends(district_scope),
 ):
-    stmt = select(FieldReport)
+    # An operator's queue holds only their district's reports.
+    stmt = narrow(select(FieldReport), scope, FieldReport.region_id)
     if status:
         wanted = [s.strip() for s in status.split(",") if s.strip()]
         unknown = [s for s in wanted if s not in workflow.STATES]
@@ -209,6 +212,12 @@ CATEGORY_NOUN = {
 }
 
 
+def _scope_where(scope: Scope) -> list:
+    """WHERE clauses (zero or one) narrowing reports to the caller's districts."""
+    clause = scope_clause(scope, FieldReport.region_id)
+    return [] if clause is None else [clause]
+
+
 async def _districts(db: AsyncSession, region_ids: list[str]) -> dict[str, str]:
     if not region_ids:
         return {}
@@ -223,8 +232,11 @@ async def _districts(db: AsyncSession, region_ids: list[str]) -> dict[str, str]:
 async def notifications(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
     """Reports waiting for this reviewer, newest first, with unread state.
+
+    An operator's bell rings only for reports from their own district.
 
     Polled by the top-bar bell. A report counts as unread until this user
     opens it, and becomes unread again when it moves (for example when an
@@ -240,6 +252,7 @@ async def notifications(
             (FieldReportRead.report_id == FieldReport.report_id) & (FieldReportRead.user_id == user.id),
         )
         .where(condition)
+        .where(*_scope_where(scope))
         .order_by(desc(FieldReport.updated_at))
         .limit(NOTIFICATION_LIMIT)
     )).all()
@@ -296,12 +309,13 @@ async def _mark_read(db: AsyncSession, user: User, report_ids: list[str]) -> int
 async def mark_all_notifications_read(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
     condition = _notification_filter(user.role)
     if condition is None:
         return {"marked": 0}
     ids = list((await db.execute(
-        select(FieldReport.report_id).where(condition).limit(NOTIFICATION_LIMIT)
+        select(FieldReport.report_id).where(condition).where(*_scope_where(scope)).limit(NOTIFICATION_LIMIT)
     )).scalars().all())
     return {"marked": await _mark_read(db, user, ids)}
 
@@ -311,10 +325,12 @@ async def mark_notification_read(
     report_id: str,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
-    exists = await db.scalar(select(FieldReport.report_id).where(FieldReport.report_id == report_id))
-    if exists is None:
+    region_id = await db.scalar(select(FieldReport.region_id).where(FieldReport.report_id == report_id))
+    if region_id is None:
         raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
+    require_in_scope(scope, region_id)
     await _mark_read(db, user, [report_id])
     return {"report_id": report_id, "read": True}
 
@@ -361,11 +377,13 @@ async def report_detail(
     report_id: str,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
     """The Incident Review page: the report, its place, its trail, the moves open to this reviewer."""
     report = await db.scalar(select(FieldReport).where(FieldReport.report_id == report_id))
     if report is None:
         raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
+    require_in_scope(scope, report.region_id)
     region = await db.get(RegionGeometryStats, report.region_id)
     return {
         "status": "success",
@@ -396,6 +414,7 @@ async def transition_report(
     request: ReportTransition,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
     """Move a report along the chain of command. Audited.
 
@@ -408,6 +427,7 @@ async def transition_report(
     )
     if report is None:
         raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
+    require_in_scope(scope, report.region_id)
 
     try:
         action = workflow.plan(report.verification_status, user.role, request.action, request.note)
@@ -478,6 +498,7 @@ async def transition_alert(
     request: AlertTransition,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
 ):
     """Move an alert through its lifecycle.
 
@@ -489,6 +510,7 @@ async def transition_alert(
     alert = await db.scalar(select(Alert).where(Alert.alert_id == alert_id))
     if alert is None:
         raise HTTPException(status_code=404, detail=f"no alert {alert_id!r}")
+    require_in_scope(scope, alert.region_id, "alert")
 
     current = alert.status
     allowed = ALERT_TRANSITIONS.get(current)
@@ -559,8 +581,11 @@ async def alert_history(
     alert_id: str,
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
+    scope: Scope = Depends(district_scope),
 ):
     """Every state change this alert has been through."""
+    if scope is not None:
+        require_in_scope(scope, await db.scalar(select(Alert.region_id).where(Alert.alert_id == alert_id)), "alert")
     rows = (
         await db.execute(
             select(AlertHistory)

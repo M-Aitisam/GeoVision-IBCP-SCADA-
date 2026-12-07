@@ -23,6 +23,7 @@ import {
   FIELD_OFFICER_ROLE,
   PASSWORD_RULES,
   creatableRoles,
+  isDistrictRole,
   toCreatePayload,
   validateNewUser,
   type NewUserForm,
@@ -95,7 +96,8 @@ export default function CreateUserDialog({
     if (submitted || touched[key]) showErrors[key] = errors[key]
   }
   const touch = (key: keyof NewUserForm) => () => setTouched((prev) => ({ ...prev, [key]: true }))
-  const isOfficer = form.role === FIELD_OFFICER_ROLE
+  const isOfficer = isDistrictRole(form.role)
+  const who = form.role === FIELD_OFFICER_ROLE ? 'officer' : 'operator'
   // field officer, operator, user — narrowed to what this administrator may
   // grant. `user` is the default (EMPTY_NEW_USER). There is no super_admin
   // option: the one super administrator is the seeded account.
@@ -138,7 +140,7 @@ export default function CreateUserDialog({
       toast.success(
         'Account created',
         chosenDistrict
-          ? `${created.username} can sign in as a field officer for ${districtLabel(chosenDistrict)}.`
+          ? `${created.username} can sign in as ${roleLabel(created.role)} for ${districtLabel(chosenDistrict)}.`
           : `${created.username} can sign in as ${roleLabel(created.role)}.`
       )
       close()
@@ -260,7 +262,7 @@ export default function CreateUserDialog({
               <Select
                 id={id}
                 value={form.role}
-                // Leaving Field Officer drops the district: no other role has one.
+                // Changing role drops the district: it is chosen per role.
                 onChange={(e) => set({ role: e.target.value, region_id: '' })}
               >
                 {roleOptions.map((r) => (
@@ -290,8 +292,10 @@ export default function CreateUserDialog({
             error={showErrors.region_id}
             hint={
               chosenDistrict
-                ? `This officer will see data and alerts for ${districtLabel(chosenDistrict)} only.`
-                : 'Type to search, or open the list to browse. The officer sees only this district.'
+                ? who === 'operator'
+                  ? `This operator will triage reports, see alerts and KPIs, and be notified for ${districtLabel(chosenDistrict)} only.`
+                  : `This officer will see data and alerts for ${districtLabel(chosenDistrict)} only.`
+                : `Type to search, or open the list to browse. The ${who} sees only this district.`
             }
           >
             {({ id, describedBy, invalid }) => (

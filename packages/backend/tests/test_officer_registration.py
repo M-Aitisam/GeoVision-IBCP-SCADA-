@@ -147,7 +147,7 @@ def test_officer_with_an_unknown_district_is_refused(client):
     assert session.added == [] and session.commits == 0
 
 
-@pytest.mark.parametrize("role", ["operator", "user", "viewer"])
+@pytest.mark.parametrize("role", ["user", "viewer"])
 def test_other_roles_refuse_a_district(client, role):
     session = _Session(districts=[LAHORE])
     _as(_user("admin", "boss"), session)
@@ -156,7 +156,7 @@ def test_other_roles_refuse_a_district(client, role):
     assert session.commits == 0
 
 
-@pytest.mark.parametrize("role", ["operator", "user"])
+@pytest.mark.parametrize("role", ["user"])
 def test_other_roles_are_created_as_before(client, role):
     session = _Session(districts=[LAHORE])
     _as(_user("admin", "boss"), session)
@@ -196,10 +196,10 @@ def test_leaving_the_officer_role_clears_its_districts(client):
 
 
 def test_other_role_changes_do_not_touch_assignments(client):
-    operator = _user("operator", "op")
-    session = _Session(get_user=operator)
+    plain = _user("user", "pl")
+    session = _Session(get_user=plain)
     _as(_user("admin", "boss"), session)
-    assert client.put(f"/api/v1/auth/users/{operator.id}/role", json={"role": "viewer"}).status_code == 200
+    assert client.put(f"/api/v1/auth/users/{plain.id}/role", json={"role": "viewer"}).status_code == 200
     assert session.executed == []
     assert "cleared_districts" not in session.of(AuditLog)[0].detail
 
@@ -211,3 +211,28 @@ def test_reassignment_cannot_leave_an_officer_without_a_district(client):
     response = client.put(f"/api/v1/officer/admin/assignments/{officer.id}", json={"region_ids": []})
     assert response.status_code == 422
     assert session.commits == 0
+
+
+def test_an_operator_is_created_with_a_district(client):
+    session = _Session(districts=[LAHORE])
+    _as(_user("admin", "boss"), session)
+    response = client.post("/api/v1/auth/users", json=_payload(role="operator"))
+    assert response.status_code == 201, response.text
+    [row] = session.of(OfficerDistrict)
+    assert row.region_id == LAHORE.region_id
+
+
+def test_an_operator_needs_a_district(client):
+    session = _Session(districts=[LAHORE])
+    _as(_user("admin", "boss"), session)
+    response = client.post("/api/v1/auth/users", json=_payload(role="operator", region_id=None))
+    assert response.status_code == 422 and "operator" in response.json()["detail"]
+    assert session.commits == 0
+
+
+def test_leaving_the_operator_role_clears_its_district(client):
+    operator = _user("operator", "op")
+    session = _Session(get_user=operator, assigned=["23666"])
+    _as(_user("admin", "boss"), session)
+    assert client.put(f"/api/v1/auth/users/{operator.id}/role", json={"role": "viewer"}).status_code == 200
+    assert any("DELETE FROM gv_officer_districts" in s for s in session.executed)

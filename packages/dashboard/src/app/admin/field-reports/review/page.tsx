@@ -15,7 +15,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowLeft, Footprints, History, Map as MapIcon } from 'lucide-react'
 
-import { PhotoThumb } from '@/components/officer/reports'
+import PhotoGallery from '@/components/officer/PhotoGallery'
 import { ReportStatus } from '@/components/officer/parts'
 import ReportTimeline from '@/components/officer/ReportTimeline'
 import StreetViewPanel from '@/components/map/StreetViewPanel'
@@ -192,13 +192,19 @@ function IncidentReview() {
               </div>
               <div><dt className="text-content-subtle">District</dt><dd>{place}</dd></div>
             </dl>
-            {photos.length > 0 && (
-              <div>
-                <h3 className="text-micro font-semibold uppercase tracking-wider text-content-subtle">Photos</h3>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {photos.map((p) => <PhotoThumb key={p.id} photo={p} />)}
-                </div>
+            {withPhotos.isLoading ? (
+              <div className="flex gap-2" aria-label="Loading photos">
+                {[0, 1, 2].map((i) => <span key={i} className="gv-shimmer block h-28 w-36 rounded bg-surface-sunken" />)}
               </div>
+            ) : withPhotos.isError ? (
+              <p className="text-caption text-sev-high">
+                Photos could not be loaded: {apiErrorMessage(withPhotos.error)}{' '}
+                <button type="button" className="underline" onClick={() => withPhotos.refetch()}>Retry</button>
+              </p>
+            ) : photos.length > 0 ? (
+              <PhotoGallery photos={photos} title={r.title || r.report_id} />
+            ) : (
+              <p className="text-caption text-content-subtle">No photos were attached to this report.</p>
             )}
             {(r.triage_notes || r.review_notes) && (
               <div className="space-y-1 rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">

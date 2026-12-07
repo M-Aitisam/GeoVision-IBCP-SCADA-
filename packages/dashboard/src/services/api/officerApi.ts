@@ -91,6 +91,8 @@ export interface ReportPhoto {
   uploaded_at: string | null
   /** API path (relative to the API base), fetched with the session token. */
   url: string
+  /** Short-lived direct Storage URL, loads without the API; null when signing failed. */
+  signed_url?: string | null
 }
 
 export interface Overview {
@@ -235,6 +237,10 @@ export interface OfficerAccount {
   email: string
   is_active: boolean
   districts: OfficerDistrict[]
+  /** 'field_officer' or 'operator'; absent from older servers (field officer). */
+  role?: string
+  /** 20 for a field officer, 1 for an operator. */
+  max_districts?: number
 }
 
 const enc = encodeURIComponent

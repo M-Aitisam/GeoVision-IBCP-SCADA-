@@ -19,6 +19,8 @@ from fastapi.testclient import TestClient
 from app.api.v1.endpoints.auth import validate_password_strength
 from app.core.deps import get_current_user
 from app.core.security import verify_password
+from app.databases.timestampdb.events import RegionGeometryStats
+from app.databases.timestampdb.field import OfficerDistrict
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
 from app.db.models import User
@@ -80,6 +82,9 @@ class _Session:
     async def commit(self):
         self.commits += 1
 
+    async def flush(self):
+        return None
+
     async def refresh(self, _obj):
         return None
 
@@ -106,6 +111,9 @@ def _as(admin: User, session: _Session) -> None:
     app.dependency_overrides[get_db] = fake_db
 
 
+DISTRICT = RegionGeometryStats(region_id="PK-A", district="Lahore", province="Punjab")
+
+
 def _payload(**overrides):
     body = {
         "username": "newcomer7",
@@ -114,6 +122,8 @@ def _payload(**overrides):
         "full_name": "New Comer",
         "role": "operator",
         "team": "geovision",
+        # Operators are district-bound: created with their one district.
+        "region_id": "PK-A",
     }
     body.update(overrides)
     return body
@@ -133,7 +143,7 @@ def test_create_is_admin_only(client, role):
 
 
 def test_create_hashes_the_password_and_never_returns_it(client):
-    session = _Session()
+    session = _Session(get_result=DISTRICT)
     _as(_user("admin", "boss"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload())
@@ -147,7 +157,7 @@ def test_create_hashes_the_password_and_never_returns_it(client):
 
 
 def test_create_applies_the_requested_role_and_team(client):
-    session = _Session()
+    session = _Session(get_result=DISTRICT)
     _as(_user("admin", "boss"), session)
 
     body = client.post("/api/v1/auth/users", json=_payload()).json()
@@ -158,7 +168,7 @@ def test_create_applies_the_requested_role_and_team(client):
 
 
 def test_create_is_audited(client):
-    session = _Session()
+    session = _Session(get_result=DISTRICT)
     _as(_user("admin", "boss"), session)
 
     client.post("/api/v1/auth/users", json=_payload())
@@ -173,14 +183,14 @@ def test_create_is_audited(client):
 
 
 def test_create_rejects_an_unknown_role(client):
-    session = _Session()
+    session = _Session(get_result=DISTRICT)
     _as(_user("admin", "boss"), session)
     assert client.post("/api/v1/auth/users", json=_payload(role="superuser")).status_code == 422
 
 
 def test_create_rejects_a_duplicate_username(client):
     # _payload() uses username "newcomer7", so this row collides on username.
-    session = _Session(scalars=[_user("user", "newcomer7")])
+    session = _Session(get_result=DISTRICT, scalars=[_user("user", "newcomer7")])
     _as(_user("admin", "boss"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload())
@@ -194,7 +204,7 @@ def test_create_rejects_a_duplicate_email(client):
     # lookups, so the clash arrives as a single answer.
     clash = _user("user", "other")
     clash.email = _payload()["email"]
-    session = _Session(scalars=[clash])
+    session = _Session(get_result=DISTRICT, scalars=[clash])
     _as(_user("admin", "boss"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload())
@@ -211,7 +221,7 @@ def test_a_duplicate_from_a_deleted_account_says_so(client):
     """
     clash = _user("user", "newcomer7")
     clash.deleted_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    session = _Session(scalars=[clash])
+    session = _Session(get_result=DISTRICT, scalars=[clash])
     _as(_user("admin", "boss"), session)
 
     response = client.post("/api/v1/auth/users", json=_payload())
@@ -222,9 +232,38 @@ def test_a_duplicate_from_a_deleted_account_says_so(client):
 
 
 def test_create_enforces_the_minimum_password_length(client):
-    session = _Session()
+    session = _Session(get_result=DISTRICT)
     _as(_user("admin", "boss"), session)
     assert client.post("/api/v1/auth/users", json=_payload(password="short")).status_code == 422
+
+
+def test_an_operator_is_created_with_its_district(client):
+    session = _Session(get_result=DISTRICT)
+    _as(_user("admin", "boss"), session)
+
+    response = client.post("/api/v1/auth/users", json=_payload())
+
+    assert response.status_code == 201, response.text
+    (assignment,) = [o for o in session.added if isinstance(o, OfficerDistrict)]
+    assert assignment.region_id == "PK-A" and assignment.user_id == session.users[0].id
+    assert response.json()["districts"][0]["district"] == "Lahore"
+
+
+def test_an_operator_without_a_district_is_refused(client):
+    session = _Session(get_result=DISTRICT)
+    _as(_user("admin", "boss"), session)
+
+    response = client.post("/api/v1/auth/users", json=_payload(region_id=None))
+
+    assert response.status_code == 422
+    assert "operator" in response.json()["detail"]
+    assert session.users == []
+
+
+def test_a_national_role_cannot_be_given_a_district(client):
+    session = _Session(get_result=DISTRICT)
+    _as(_user("admin", "boss"), session)
+    assert client.post("/api/v1/auth/users", json=_payload(role="user")).status_code == 422
 
 
 # --- enable / disable --------------------------------------------------------

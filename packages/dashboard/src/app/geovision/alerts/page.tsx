@@ -34,6 +34,7 @@ import AlertCard, { isExpired } from './components/AlertCard'
 import AlertDetails from './components/AlertDetails'
 import AlertFilters, { DEFAULT_ALERT_FILTERS, type AlertFilterState } from './components/AlertFilters'
 import AlertSubscription from './components/AlertSubscription'
+import OperatorScopeBanner from '@/components/shared/OperatorScopeBanner'
 
 const PAGE = 50
 const MAX = 500 // backend limit ceiling
@@ -77,6 +78,7 @@ function AlertCenter() {
   return (
     <AppShell title="Alert Center">
       <PageBody>
+        <OperatorScopeBanner what="alerts" />
         {alerts.data?.disclaimer && (
           <p role="note" className="rounded border border-line bg-surface-sunken px-3 py-2 text-caption text-content-muted">
             {alerts.data.disclaimer}

@@ -206,6 +206,23 @@ class Settings(BaseSettings):
     SUPABASE_URL: Optional[str] = None  # https://<project-ref>.supabase.co
     SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
     FIELD_PHOTO_BUCKET: str = "field-report-photos"
+    # Reviewers' browsers load photos straight from Storage through a signed
+    # URL minted per request after the access check. One hour outlives any
+    # review session; an expired URL falls back to the authenticated proxy.
+    FIELD_PHOTO_SIGNED_URL_TTL: int = 3600
+
+    @model_validator(mode="after")
+    def _derive_supabase_url(self) -> "Settings":
+        """SUPABASE_URL from a Supabase DATABASE_URL when it is not set, so the
+        service-role key is the only extra secret photo storage needs."""
+        if not self.SUPABASE_URL and self.DATABASE_URL:
+            import re
+
+            m = (re.search(r"//postgres\.([a-z0-9]{20})[:@][^/]*\.pooler\.supabase\.com", self.DATABASE_URL)
+                 or re.search(r"@db\.([a-z0-9]{20})\.supabase\.co", self.DATABASE_URL))
+            if m:
+                self.SUPABASE_URL = f"https://{m.group(1)}.supabase.co"
+        return self
 
     @property
     def photo_storage_configured(self) -> bool:

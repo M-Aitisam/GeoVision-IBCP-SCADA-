@@ -35,6 +35,17 @@ export interface NewUserForm {
 
 /** The role whose accounts work in an assigned district. */
 export const FIELD_OFFICER_ROLE = 'field_officer'
+export const OPERATOR_ROLE = 'operator'
+
+/**
+ * Roles bound to a district (mirrors DISTRICT_SCOPED_ROLES on the server):
+ * created with one, and they see and are notified about that district only.
+ */
+export const DISTRICT_ROLES: readonly string[] = [FIELD_OFFICER_ROLE, OPERATOR_ROLE]
+
+export function isDistrictRole(role: string | null | undefined): boolean {
+  return !!role && DISTRICT_ROLES.includes(role)
+}
 
 export const EMPTY_NEW_USER: NewUserForm = {
   username: '',
@@ -215,10 +226,10 @@ export function validateNewUser(form: NewUserForm): Partial<Record<keyof NewUser
   const fullName = fullNameError(form.full_name)
   if (fullName) errors.full_name = fullName
 
-  // Mirrors create_user on the server, which refuses a field officer without
-  // a district: the officer dashboard would have nothing to show.
-  if (form.role === FIELD_OFFICER_ROLE && !form.region_id) {
-    errors.region_id = 'Assign a district to this field officer.'
+  // Mirrors create_user on the server, which refuses a field officer or an
+  // operator without a district: either would have nothing to work on.
+  if (isDistrictRole(form.role) && !form.region_id) {
+    errors.region_id = `Assign a district to this ${form.role === FIELD_OFFICER_ROLE ? 'field officer' : 'operator'}.`
   }
 
   return errors
@@ -236,8 +247,8 @@ export function toCreatePayload(form: NewUserForm) {
     full_name: form.full_name.trim() || null,
     role: form.role,
     team: form.team.trim() || null,
-    // Only a field officer carries a district; the server refuses one on any
-    // other role, so a stale selection is never sent.
-    region_id: form.role === FIELD_OFFICER_ROLE ? form.region_id || null : null,
+    // Only field officers and operators carry a district; the server refuses
+    // one on any other role, so a stale selection is never sent.
+    region_id: isDistrictRole(form.role) ? form.region_id || null : null,
   }
 }

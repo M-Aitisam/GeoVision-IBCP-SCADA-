@@ -153,14 +153,40 @@ async def load_subscribers(
     return [(sub, user, tokens.get(user.id, [])) for sub, user in rows]
 
 
+async def load_operator_districts(db: AsyncSession, user_ids: list[str]) -> dict[str, set[str]]:
+    """Each operator's assigned districts, one query for the whole cycle."""
+    if not user_ids:
+        return {}
+    from app.databases.timestampdb.field import OfficerDistrict
+
+    out: dict[str, set[str]] = {uid: set() for uid in user_ids}
+    for uid, region_id in (await db.execute(
+        select(OfficerDistrict.user_id, OfficerDistrict.region_id).where(OfficerDistrict.user_id.in_(user_ids))
+    )).all():
+        out[uid].add(region_id)
+    return out
+
+
 def recipients_for(
     subscribers: list[tuple[AlertSubscription, User, list[str]]],
     *,
     hazard: str,
     severity: str,
     province: Optional[str],
+    region_id: Optional[str] = None,
+    operator_districts: Optional[dict[str, set[str]]] = None,
 ) -> list[Recipient]:
-    """Filter pre-loaded subscribers down to those who asked for this alert."""
+    """Filter pre-loaded subscribers down to those who asked for this alert.
+
+    Operators are district-bound: when `operator_districts` is given, an
+    operator only hears about alerts in their own district (an unassigned
+    operator hears about none), whatever their subscription says.
+    """
+    def district_ok(user: User) -> bool:
+        if operator_districts is None or user.role != "operator":
+            return True
+        return region_id is not None and region_id in operator_districts.get(user.id, set())
+
     return [
         Recipient(
             user_id=user.id,
@@ -175,6 +201,7 @@ def recipients_for(
         if subscription_matches(
             sub, hazard=hazard, severity=severity, province=province
         )
+        and district_ok(user)
     ]
 
 
@@ -429,6 +456,9 @@ async def dispatch_notifications(
 
     sent = failed = skipped = 0
     considered = 0
+    operator_districts = await load_operator_districts(
+        db, [user.id for _sub, user, _tokens in subscribers if user.role == "operator"]
+    )
 
     for alert in alerts:
         recipients = recipients_for(
@@ -436,6 +466,8 @@ async def dispatch_notifications(
             hazard=alert.hazard,
             severity=alert.severity,
             province=alert.province,
+            region_id=alert.region_id,
+            operator_districts=operator_districts,
         )
         if not recipients:
             continue

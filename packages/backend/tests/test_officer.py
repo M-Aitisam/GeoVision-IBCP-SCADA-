@@ -45,6 +45,9 @@ class _Session:
     async def scalar(self, _stmt):
         return self.scalars.pop(0) if self.scalars else None
 
+    async def execute(self, _stmt):
+        return SimpleNamespace(all=lambda: [], scalars=lambda: SimpleNamespace(all=lambda: []))
+
     def add(self, obj):
         self.added.append(obj)
 
@@ -208,10 +211,31 @@ async def test_an_officer_cannot_read_another_officers_report():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("role", ["operator", "admin", "super_admin"])
-async def test_reviewers_can_read_any_report(role):
+@pytest.mark.parametrize("role", ["admin", "super_admin"])
+async def test_administrators_can_read_any_report(role):
     report = await officer._readable_report(_Session([_report(owner="u-2")]), _user(role), "FR-1")
     assert report.report_id == "FR-1"
+
+
+@pytest.mark.asyncio
+async def test_an_operator_reads_reports_from_their_own_district(monkeypatch):
+    async def assigned(_db, _user):
+        return ["PK-A"]
+
+    monkeypatch.setattr(officer, "assigned_region_ids", assigned)
+    report = await officer._readable_report(_Session([_report(owner="u-2")]), _user("operator"), "FR-1")
+    assert report.region_id == "PK-A"
+
+
+@pytest.mark.asyncio
+async def test_an_operator_cannot_read_another_districts_report(monkeypatch):
+    async def assigned(_db, _user):
+        return ["PK-B"]
+
+    monkeypatch.setattr(officer, "assigned_region_ids", assigned)
+    with pytest.raises(officer.HTTPException) as exc:
+        await officer._readable_report(_Session([_report(owner="u-2")]), _user("operator"), "FR-1")
+    assert exc.value.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -272,6 +296,147 @@ async def test_storage_errors_do_not_leak_the_response_body(monkeypatch):
     assert "secret" not in str(exc.value) and "400" in str(exc.value)
 
 
+# ------------------------------------------------ photo upload endpoint, end to end
+def _fake_storage(monkeypatch, handler):
+    """Point the photo service at a fake Supabase Storage answering with handler."""
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    real = httpx.AsyncClient
+    monkeypatch.setattr(field_photos.httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_photo_upload_endpoint_stores_the_file_and_records_it(officer_client, monkeypatch):
+    uploads: list[httpx.Request] = []
+
+    def storage(request: httpx.Request) -> httpx.Response:
+        uploads.append(request)
+        return httpx.Response(200, json={"Key": "ok"})
+
+    _fake_storage(monkeypatch, storage)
+    report = _report()
+    officer_client.session.scalars = [report, 0]   # the report, then its photo count
+
+    response = officer_client.post(
+        "/api/v1/officer/reports/FR-1/photos",
+        files={"file": ("damage.jpg", JPEG, "image/jpeg")},
+    )
+
+    assert response.status_code == 201, response.text   # 201 Created: a 2xx success
+    # The bytes reached the private bucket under the report's folder.
+    assert len(uploads) == 1 and uploads[0].method == "POST"
+    assert str(uploads[0].url).startswith(
+        "https://example.supabase.co/storage/v1/object/field-report-photos/FR-1/")
+    assert uploads[0].content == JPEG
+    # A gv_field_report_photos row links the stored object to the report.
+    photo = next(o for o in officer_client.session.added if isinstance(o, officer.FieldReportPhoto))
+    assert photo.report_id == "FR-1" and photo.storage_path.startswith("FR-1/")
+    assert photo.content_type == "image/jpeg" and photo.size_bytes == len(JPEG)
+    assert photo.uploaded_by == "officer1"
+    assert report.photo_reference == photo.storage_path
+    assert officer_client.session.commits == 1
+    assert response.json()["photo"]["url"].startswith("/officer/reports/FR-1/photos/")
+
+
+def test_photo_upload_rejects_a_non_image_and_stores_nothing(officer_client, monkeypatch):
+    _fake_storage(monkeypatch, lambda r: pytest.fail("storage must not be called"))
+    officer_client.session.scalars = [_report(), 0]
+    response = officer_client.post("/api/v1/officer/reports/FR-1/photos",
+                                   files={"file": ("x.jpg", b"<svg/>", "image/jpeg")})
+    assert response.status_code == 422
+    assert officer_client.session.added == [] and officer_client.session.commits == 0
+
+
+def test_photo_upload_without_storage_answers_503(officer_client, monkeypatch):
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", None)
+    officer_client.session.scalars = [_report(), 0]
+    response = officer_client.post("/api/v1/officer/reports/FR-1/photos",
+                                   files={"file": ("d.jpg", JPEG, "image/jpeg")})
+    assert response.status_code == 503 and "not configured" in response.json()["detail"]
+    assert officer_client.session.added == []
+
+
+class _DetailSession(_Session):
+    def __init__(self, report, photos):
+        super().__init__([report])
+        self.photos = photos
+
+    async def execute(self, _stmt):
+        photos = self.photos
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: photos))
+
+
+@pytest.mark.parametrize("role", ["operator", "admin"])
+def test_reviewers_get_signed_photo_urls(client, monkeypatch, role):
+    def storage(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/storage/v1/object/sign/field-report-photos"
+        body = __import__("json").loads(request.content)
+        assert body["expiresIn"] == settings.FIELD_PHOTO_SIGNED_URL_TTL
+        return httpx.Response(200, json=[
+            {"path": p, "signedURL": f"/object/sign/field-report-photos/{p}?token=t", "error": None}
+            for p in body["paths"]])
+
+    _fake_storage(monkeypatch, storage)
+    photo = officer.FieldReportPhoto(id=7, report_id="FR-1", storage_path="FR-1/a.jpg", content_type="image/jpeg",
+                                     size_bytes=10, uploaded_by="officer1",
+                                     uploaded_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    report = _report(owner="u-2")
+    report.reported_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    session = _DetailSession(report, [photo])
+
+    async def fake_db():
+        yield session
+
+    app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_current_user] = lambda: _user(role, "rev", "u-9")
+
+    async def assigned(_db, _user):
+        return ["PK-A"]   # the report's district
+
+    monkeypatch.setattr(officer, "assigned_region_ids", assigned)
+    response = client.get("/api/v1/officer/reports/FR-1")
+    assert response.status_code == 200, response.text
+    [p] = response.json()["report"]["photos"]
+    assert p["signed_url"] == ("https://example.supabase.co/storage/v1/object/sign/"
+                               "field-report-photos/FR-1/a.jpg?token=t")
+    assert p["url"] == "/officer/reports/FR-1/photos/7"   # the proxy fallback stays
+
+
+@pytest.mark.asyncio
+async def test_signing_failure_falls_back_quietly(monkeypatch):
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as http:
+        assert await field_photos.signed_urls(["FR-1/a.jpg"], client=http) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing,expected", [
+    (None, "created"), ({"id": "field-report-photos", "public": False}, "exists"),
+    ({"id": "field-report-photos", "public": True}, "made_private"),
+])
+async def test_ensure_bucket_creates_or_privatises(monkeypatch, existing, expected):
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    writes: list[dict] = []
+
+    def storage(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=existing) if existing else httpx.Response(404, json={})
+        writes.append(__import__("json").loads(request.content))
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(storage)) as http:
+        assert await field_photos.ensure_bucket(client=http) == expected
+    assert all(w["public"] is False for w in writes)
+
+
+def test_supabase_url_is_derived_from_a_pooler_database_url():
+    s = settings.__class__(DATABASE_URL="postgresql://postgres.abcdefghijklmnopqrst:pw@aws-0-x.pooler.supabase.com:5432/postgres",
+                           SUPABASE_URL=None)
+    assert s.SUPABASE_URL == "https://abcdefghijklmnopqrst.supabase.co"
+
+
 # --------------------------------------------------------- administration
 @pytest.mark.parametrize("role", ["operator", "user", "field_officer"])
 def test_assignment_is_admin_only(client, role):
@@ -279,9 +444,9 @@ def test_assignment_is_admin_only(client, role):
     assert client.put("/api/v1/officer/admin/assignments/u-2", json={"region_ids": ["PK-A"]}).status_code == 403
 
 
-def test_districts_can_only_be_assigned_to_field_officers(client):
+def test_districts_can_only_be_assigned_to_district_bound_roles(client):
     app.dependency_overrides[get_current_user] = lambda: _user("admin", "boss", "u-0")
-    session = _Session([_user("operator", "op", "u-2")])
+    session = _Session([_user("viewer", "vw", "u-2")])
 
     async def fake_db():
         yield session
@@ -363,3 +528,16 @@ def test_flood_note_for_officers_names_the_radar_date_not_a_cli_command():
     assert "2026-08-16" in note and "POST" not in note and "cli" not in note.lower()
     assert "No Sentinel-1 radar" in officer._flood_note({"regions": []}, [])
     assert officer._flood_note({"regions": [{"x": 1}], "detail": "kept"}, []) == "kept"
+
+
+def test_an_operator_is_assigned_exactly_one_district(client):
+    app.dependency_overrides[get_current_user] = lambda: _user("admin", "boss", "u-0")
+    session = _Session([_user("operator", "op", "u-2")])
+
+    async def fake_db():
+        yield session
+
+    app.dependency_overrides[get_db] = fake_db
+    two = client.put("/api/v1/officer/admin/assignments/u-2", json={"region_ids": ["PK-A", "PK-B"]})
+    assert two.status_code == 422 and "exactly one" in two.json()["detail"]
+    assert session.commits == 0

@@ -542,7 +542,7 @@ def test_admin_create_user_does_not_need_a_captcha(client, session, monkeypatch)
     authenticate_as(admin)
     response = client.post(
         "/api/v1/auth/users",
-        json={"username": "colleague1", "email": "colleague@example.com", "role": "operator"},
+        json={"username": "colleague1", "email": "colleague@example.com", "role": "user"},
     )
     assert response.status_code == 201
 

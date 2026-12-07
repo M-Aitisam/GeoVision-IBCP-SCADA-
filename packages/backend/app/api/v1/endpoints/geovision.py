@@ -25,6 +25,7 @@ from app.db.models import User
 from app.ingestion.config import ingestion_settings
 from app.services import geovision_service as gv
 from app.services import region_geometry as region_geometry_service
+from app.services.district_scope import NO_DISTRICT, Scope, district_scope
 
 router = APIRouter()
 
@@ -348,6 +349,22 @@ def _region_filter(
     )
 
 
+def _scoped_region_filter(
+    filters: gv.RegionFilter = Depends(_region_filter),
+    scope: Scope = Depends(district_scope),
+) -> gv.RegionFilter:
+    """The requested filter, pinned to the caller's district for an operator.
+
+    Resolved before the response cache builds its key, so an operator can
+    never be served a cached national answer.
+    """
+    if scope is None:
+        return filters
+    if filters.region_id in scope:
+        return gv.RegionFilter(region_id=filters.region_id)
+    return gv.RegionFilter(region_id=scope[0] if scope else NO_DISTRICT)
+
+
 def _window(
     range: str = Query(
         "3m",
@@ -389,7 +406,7 @@ async def get_history_coverage(
 @cached_response("overview-response")
 async def get_overview(
     window: gv.Window = Depends(_window),
-    filters: gv.RegionFilter = Depends(_region_filter),
+    filters: gv.RegionFilter = Depends(_scoped_region_filter),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
