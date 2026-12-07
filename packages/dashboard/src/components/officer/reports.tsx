@@ -59,11 +59,14 @@ export function ReportForm({
   districts,
   defaultRegion,
   onDone,
+  onRegionChange,
 }: {
   kind: Kind
   districts: OfficerDistrict[]
   defaultRegion: string | null
   onDone?: (report: OfficerReport) => void
+  /** Called when the officer picks a district in the form, so a map beside it can follow. */
+  onRegionChange?: (regionId: string) => void
 }) {
   const toast = useToast()
   const options = useReportOptions()
@@ -79,6 +82,15 @@ export function ReportForm({
   useEffect(() => {
     if (!draft.region_id && defaultRegion) setDraft((d) => ({ ...d, region_id: defaultRegion }))
   }, [defaultRegion, draft.region_id])
+
+  // A district picked on the map beside the form becomes the report's district.
+  // Only assigned districts: the backend rejects a report anywhere else.
+  const assignedKey = assigned.join(',')
+  useEffect(() => {
+    if (defaultRegion && assignedKey.split(',').includes(defaultRegion)) {
+      setDraft((d) => (d.region_id === defaultRegion ? d : { ...d, region_id: defaultRegion }))
+    }
+  }, [defaultRegion, assignedKey])
 
   const set = (key: keyof ReportDraft) => (e: { target: { value: string } }) =>
     setDraft((d) => ({ ...d, [key]: e.target.value }))
@@ -160,7 +172,12 @@ export function ReportForm({
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="District" required error={errors.region_id}>
           {({ id, describedBy, invalid }) => (
-            <Select id={id} aria-describedby={describedBy} aria-invalid={invalid} value={draft.region_id} onChange={set('region_id')}>
+            <Select id={id} aria-describedby={describedBy} aria-invalid={invalid} value={draft.region_id}
+              onChange={(e) => {
+                set('region_id')(e)
+                onRegionChange?.(e.target.value)
+              }}
+            >
               {districts.map((d) => (
                 <option key={d.region_id} value={d.region_id}>{districtName(d)}</option>
               ))}

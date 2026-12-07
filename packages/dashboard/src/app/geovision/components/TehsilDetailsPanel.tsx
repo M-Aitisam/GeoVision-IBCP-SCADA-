@@ -143,7 +143,9 @@ function TrendLine({ label, trend }: { label: string; trend: TrendResult | undef
           {trend.change_pct.toFixed(1)}%
         </span>
       }
-      hint={trend.interpretation ? `${trend.interpretation} vs previous period` : 'vs previous period'}
+      hint={`${trend.interpretation ? `${trend.interpretation} ` : ''}${
+        trend.comparison === 'halves' ? 'later vs earlier half of period' : 'vs previous period'
+      }`}
     />
   )
 }

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import and_, bindparam, desc, func, select
+from sqlalchemy import and_, bindparam, desc, func, or_, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -653,6 +653,62 @@ def _expiry(reference_date: date) -> datetime:
     )
 
 
+def day_start(day: date) -> datetime:
+    """Midnight UTC at the start of `day`: the instant a cycle for that day runs at."""
+    return datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc)
+
+
+def live_alert_clause(as_of: datetime):
+    """An alert that is active AND not past its `expires_at` at `as_of`.
+
+    Use this, not `status == 'active'` alone, wherever alerts are shown or
+    counted as current: an alert whose window has passed stays 'active' in the
+    table until a cycle expires it, and must not read as a live warning.
+    """
+    return and_(
+        Alert.status == alert_rules.STATUS_ACTIVE,
+        or_(Alert.expires_at.is_(None), Alert.expires_at > as_of),
+    )
+
+
+async def expire_alerts(db: AsyncSession, *, as_of: datetime) -> int:
+    """Move active alerts whose `expires_at` is at or before `as_of` to 'expired'.
+
+    Each move is written to `gv_alert_history`, like every automated
+    transition. Nothing is deleted: an expired alert stays readable as history.
+    Does not commit; the caller owns the transaction. Returns how many expired.
+    """
+    stale = (
+        await db.execute(
+            select(Alert).where(
+                Alert.status == alert_rules.STATUS_ACTIVE,
+                Alert.expires_at.isnot(None),
+                Alert.expires_at <= as_of,
+            )
+        )
+    ).scalars().all()
+    now = utcnow()
+    for alert in stale:
+        alert.status = alert_rules.STATUS_EXPIRED
+        alert.updated_at = now
+        db.add(
+            AlertHistory(
+                alert_id=alert.alert_id,
+                from_status=alert_rules.STATUS_ACTIVE,
+                to_status=alert_rules.STATUS_EXPIRED,
+                from_severity=alert.severity,
+                to_severity=alert.severity,
+                actor="system",
+                note=f"expired: validity window ended {alert.expires_at.date().isoformat()}",
+                detail={"action": "expire"},
+            )
+        )
+    if stale:
+        # Later queries in the same transaction must see the new status.
+        await db.flush()
+    return len(stale)
+
+
 def apply_decision(
     db: AsyncSession,
     decision: alert_rules.AlertDecision,
@@ -811,6 +867,8 @@ async def evaluate_alerts(
     """Phase 18 — turn hazard scores into deduplicated, hysteretic alerts."""
     result = StageResult(stage="alerts")
     reference_date = reference_date or datetime.now(timezone.utc).date()
+    # Expire first, so an alert past its window is not refreshed as if live.
+    expired = await expire_alerts(db, as_of=day_start(reference_date))
 
     scores = (
         await db.execute(
@@ -899,6 +957,7 @@ async def evaluate_alerts(
         "updated": updated,
         "resolved": closed,
         "suppressed": suppressed,
+        "expired": expired,
     }
     logger.info("alerts: %s", result.details)
     return result
@@ -932,7 +991,7 @@ async def generate_brief(
     active = (
         await db.execute(
             select(Alert.severity, func.count())
-            .where(Alert.status == alert_rules.STATUS_ACTIVE)
+            .where(live_alert_clause(day_start(reference_date)))
             .group_by(Alert.severity)
         )
     ).all()

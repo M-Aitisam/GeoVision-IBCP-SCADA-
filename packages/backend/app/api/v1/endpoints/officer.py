@@ -222,7 +222,7 @@ def _hazard_summary(hazards: Optional[dict]) -> dict[str, Any]:
     return {
         "reference_date": hazards.get("reference_date"),
         "by_hazard": {
-            h["hazard"]: {k: h.get(k) for k in ("score", "level", "confidence", "primary_driver", "reason", "status")}
+            h["hazard"]: {k: h.get(k) for k in ("reference_date", "score", "level", "confidence", "primary_driver", "reason", "status")}
             for h in hazards["hazards"]
         },
     }

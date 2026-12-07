@@ -181,7 +181,9 @@ function TrendChart({
           {data?.trend && (
             <dl className="mt-3 grid grid-cols-3 gap-2 text-[11px] border-t border-line-subtle pt-2">
               <div>
-                <dt className="text-content-subtle">Current</dt>
+                <dt className="text-content-subtle">
+                  {data.trend.comparison === 'halves' ? 'Later half' : 'Current'}
+                </dt>
                 <dd className="font-medium tabular-nums text-content">
                   {data.trend.current
                     ? formatValue(data.trend.current.value, data.unit, decimals)
@@ -189,7 +191,9 @@ function TrendChart({
                 </dd>
               </div>
               <div>
-                <dt className="text-content-subtle">Previous</dt>
+                <dt className="text-content-subtle">
+                  {data.trend.comparison === 'halves' ? 'Earlier half' : 'Previous'}
+                </dt>
                 <dd className="font-medium tabular-nums text-content">
                   {data.trend.previous
                     ? formatValue(data.trend.previous.value, data.unit, decimals)
@@ -224,6 +228,13 @@ function TrendChart({
           {coverageNote(coverage) && (
             <p className="mt-1.5 text-[11px] leading-snug text-sev-watch" data-testid="coverage-note">
               {coverageNote(coverage)}
+            </p>
+          )}
+          {data?.trend?.status === 'ok' && data.trend.comparison === 'halves' && (
+            <p className="mt-1.5 text-[11px] leading-snug text-content-subtle" data-testid="trend-halves-note">
+              Change compares {data.trend.period.start}–{data.trend.period.end} with{' '}
+              {data.trend.previous_period.start}–{data.trend.previous_period.end}: the period before this
+              window is not stored.
             </p>
           )}
           {data?.trend?.status === 'insufficient_data' && data.trend.reason && (

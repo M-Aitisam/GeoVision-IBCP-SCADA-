@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import cached_response, invalidate_observation_caches
@@ -39,7 +39,7 @@ from app.intelligence import baselines as baseline_engine
 from app.intelligence import hazards as hazard_engine
 from app.intelligence import orchestrator
 from app.intelligence import registry_service
-from app.intelligence.analytics_service import FEATURE_VERSION
+from app.intelligence.analytics_service import FEATURE_VERSION, live_alert_clause
 from app.services import flood_extent as flood_extent_service
 from app.ingestion.registry import DATASETS
 
@@ -399,10 +399,18 @@ async def region_hazards(
     This is the "why is this region at risk?" answer: each score's inputs,
     their weights and their signed contributions, ranked by influence.
     """
-    # The newest cycle that scored ANY hazard for this region. Using the newest
-    # multi-hazard cycle instead showed an all-unscored cycle for a district
-    # whose heat-stress alert came from an earlier, scored one.
+    # One cycle for every hazard: the newest in which the region's combined
+    # (multi-hazard) score was computed, i.e. every input was usable. Taking
+    # the newest cycle that scored ANY hazard picked a cycle with fresh heat
+    # inputs but stale rainfall, where drought, crop and combined were all
+    # INSUFFICIENT_DATA although the cycle before had scored them.
     target = reference_date or await db.scalar(
+        select(func.max(HazardScore.reference_date)).where(
+            HazardScore.region_id == region_id,
+            HazardScore.hazard == hazard_engine.HAZARD_MULTI,
+            HazardScore.score.isnot(None),
+        )
+    ) or await db.scalar(
         select(func.max(HazardScore.reference_date)).where(
             HazardScore.region_id == region_id, HazardScore.score.isnot(None)
         )
@@ -439,6 +447,7 @@ async def region_hazards(
         "hazards": [
             {
                 "hazard": r.hazard,
+                "reference_date": r.reference_date.isoformat(),
                 "score": r.score,
                 "level": r.level,
                 "confidence": r.confidence,
@@ -537,9 +546,24 @@ async def list_alerts(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
-    """Satellite-derived early-warning indicators. NOT official warnings."""
+    """Satellite-derived early-warning indicators. NOT official warnings.
+
+    'active' means active and still inside its validity window: an alert past
+    `expires_at` that no cycle has expired yet is listed under 'expired', never
+    as a live warning.
+    """
+    now = datetime.now(timezone.utc)
     stmt = select(Alert)
-    if status != "all":
+    if status == alert_rules.STATUS_ACTIVE:
+        stmt = stmt.where(live_alert_clause(now))
+    elif status == alert_rules.STATUS_EXPIRED:
+        stmt = stmt.where(
+            or_(
+                Alert.status == alert_rules.STATUS_EXPIRED,
+                and_(Alert.status == alert_rules.STATUS_ACTIVE, Alert.expires_at <= now),
+            )
+        )
+    elif status != "all":
         stmt = stmt.where(Alert.status == status)
     if hazard:
         stmt = stmt.where(Alert.hazard == hazard)
@@ -555,7 +579,7 @@ async def list_alerts(
         for r in (
             await db.execute(
                 select(Alert.severity, func.count())
-                .where(Alert.status == alert_rules.STATUS_ACTIVE)
+                .where(live_alert_clause(now))
                 .group_by(Alert.severity)
             )
         ).all()

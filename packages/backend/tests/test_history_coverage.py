@@ -181,3 +181,62 @@ async def test_the_coverage_query_reads_live_and_archive_and_skips_nulls():
 async def test_an_unknown_layer_is_refused():
     with pytest.raises(ValueError):
         await g.history_coverage(_RecordingDB(), g.resolve_window("5y", today=TODAY), metrics=["ndwi"])
+
+
+# --- long windows whose preceding period is not stored: compare halves --------
+
+
+def test_window_halves_are_equal_adjacent_and_end_on_the_window_end():
+    for key in ("1y", "5y", "10y"):
+        window = g.resolve_window(key, today=TODAY)
+        first, second = window.halves
+        assert first.days == second.days
+        assert (second.start - first.end).days == 1
+        assert second.end == window.end and first.start >= window.start
+
+
+def test_ten_year_window_compares_its_halves_when_the_previous_decade_is_not_stored():
+    window = g.resolve_window("10y", today=TODAY)
+    first, second = window.halves
+    out = g.build_trend(
+        "rainfall_mm", window, agg(2400.0, window.start.isoformat()), None,
+        (agg(1000.0, first.start.isoformat()), agg(1100.0, second.start.isoformat())),
+    )
+    assert out["status"] == "ok" and out["comparison"] == "halves"
+    assert out["change_pct"] == 10.0
+    assert out["period"] == {"start": second.start.isoformat(), "end": window.end.isoformat()}
+    assert out["previous_period"] == {"start": first.start.isoformat(), "end": first.end.isoformat()}
+    assert out["current_window_total"]["value"] == 2400.0
+    assert window.previous.start.isoformat() in out["note"]
+
+
+def test_the_preceding_period_is_preferred_when_it_is_stored():
+    window = g.resolve_window("5y", today=TODAY)
+    first, second = window.halves
+    out = g.build_trend(
+        "rainfall_mm", window,
+        agg(1100.0, window.start.isoformat()), agg(1000.0, window.previous.start.isoformat()),
+        (agg(1.0, first.start.isoformat()), agg(5.0, second.start.isoformat())),
+    )
+    assert out["comparison"] == "previous_period" and out["change_pct"] == 10.0
+
+
+def test_a_half_that_is_only_partly_stored_is_still_refused():
+    # LST over 10 years: stored from 2021, so the first half (from Dec 2016) is mostly empty.
+    window = g.resolve_window("10y", today=TODAY)
+    first, second = window.halves
+    out = g.build_trend(
+        "lst_day_c", window, agg(30.0, "2021-01-01"), None,
+        (agg(29.0, "2021-01-01"), agg(30.0, second.start.isoformat())),
+    )
+    assert out["status"] == "insufficient_data"
+    assert "halves comparison also unavailable" in out["reason"]
+    assert "2021-01-01" in out["reason"]
+
+
+def test_short_windows_never_fall_back_to_halves():
+    window = g.resolve_window("3m", today=TODAY)
+    first, second = window.halves
+    out = g.build_trend("ndvi", window, agg(0.3, window.start.isoformat()), None,
+                        (agg(0.2, first.start.isoformat()), agg(0.3, second.start.isoformat())))
+    assert out["status"] == "insufficient_data" and out["comparison"] == "previous_period"

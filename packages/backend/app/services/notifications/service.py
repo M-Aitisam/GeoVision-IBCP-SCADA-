@@ -50,7 +50,7 @@ from app.databases.timestampdb.notifications import (
 )
 from app.db.models import User
 from app.intelligence import alerts as alert_rules
-from app.intelligence.analytics_service import StageResult
+from app.intelligence.analytics_service import StageResult, day_start
 from app.services.notifications import channels
 
 logger = logging.getLogger(__name__)
@@ -392,6 +392,8 @@ async def dispatch_notifications(
             select(Alert)
             .where(
                 Alert.status == alert_rules.STATUS_ACTIVE,
+                # Never notify about an alert whose validity window has passed.
+                or_(Alert.expires_at.is_(None), Alert.expires_at > day_start(reference_date)),
                 # A backfill or a long outage must not mail out weeks of history
                 # the first time a channel is configured.
                 Alert.reference_date >= cutoff,

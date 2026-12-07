@@ -30,7 +30,7 @@ import { ALERT_SEVERITIES } from '@/lib/severity'
 import type { AlertRecord } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 import HazardCoverage from '@/components/intelligence/HazardCoverage'
-import AlertCard from './components/AlertCard'
+import AlertCard, { isExpired } from './components/AlertCard'
 import AlertDetails from './components/AlertDetails'
 import AlertFilters, { DEFAULT_ALERT_FILTERS, type AlertFilterState } from './components/AlertFilters'
 import AlertSubscription from './components/AlertSubscription'
@@ -158,6 +158,12 @@ function AlertCenter() {
                   Showing {list.length} alert{list.length === 1 ? '' : 's'}
                   {alerts.isFetching ? ' · refreshing…' : ''}
                 </p>
+                {list.every((a) => isExpired(a) || a.status !== 'active') && (
+                  <p role="note" className="rounded border border-line bg-surface-sunken px-3 py-2 text-caption text-content-muted">
+                    None of these alerts is currently live. They are the most recent alerts the engine raised, shown
+                    for reference; a new alert appears here once newer satellite data is processed.
+                  </p>
+                )}
                 <ul className="space-y-2">
                   {list.map((alert) => (
                     <li key={alert.alert_id}>

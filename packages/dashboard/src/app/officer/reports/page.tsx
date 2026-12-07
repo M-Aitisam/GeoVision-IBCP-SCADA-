@@ -8,6 +8,7 @@ import { useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 import { ClipboardList, FilePlus2 } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
+import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
 import { NotAssigned, SectionTitle } from '@/components/officer/parts'
 import { ReportForm, ReportList } from '@/components/officer/reports'
 import Button from '@/components/ui/Button'
@@ -15,15 +16,18 @@ import { Panel } from '@/components/ui/Card'
 import { PanelLoading } from '@/components/ui/States'
 
 function Reports() {
-  const { districts, regionId, profile } = useSelectedDistrict()
+  const { districts, regionId, select, profile } = useSelectedDistrict()
   const search = useSearchParams()
   const [formOpen, setFormOpen] = useState(search.get('new') === '1')
 
   if (profile.isLoading) return <Panel flush><PanelLoading rows={6} /></Panel>
   if (!districts.length) return <NotAssigned />
+  const mapRegion = regionId ?? districts[0].region_id
 
   return (
     <div className="space-y-5">
+      {/* The same district map as the officer overview; picking a district on it fills the form. */}
+      <DistrictGlance3D regionId={mapRegion} onSelect={select} mapHref={`/officer/map?region=${encodeURIComponent(mapRegion)}`} />
       <Panel>
         <SectionTitle
           action={
@@ -38,7 +42,13 @@ function Reports() {
         </SectionTitle>
         {formOpen ? (
           <div className="gv-swap">
-            <ReportForm kind="field_report" districts={districts} defaultRegion={regionId} onDone={() => setFormOpen(false)} />
+            <ReportForm
+              kind="field_report"
+              districts={districts}
+              defaultRegion={regionId}
+              onRegionChange={select}
+              onDone={() => setFormOpen(false)}
+            />
           </div>
         ) : (
           <p className="text-caption text-content-subtle">

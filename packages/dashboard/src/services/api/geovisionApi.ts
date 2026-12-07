@@ -280,6 +280,10 @@ export interface TrendResult {
   direction: 'up' | 'down' | 'stable' | null
   interpretation?: 'improving' | 'declining' | null
   reason?: string
+  /** 'halves': the preceding period is not stored, so the window's later half
+   *  (`period`) is compared with its earlier half (`previous_period`). */
+  comparison?: 'previous_period' | 'halves'
+  note?: string
 }
 
 export interface SeriesPoint {

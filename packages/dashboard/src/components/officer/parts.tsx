@@ -15,24 +15,19 @@ import {
   DATASET_LABEL,
   MAX_AGE_DAYS,
   formatDate,
-  freshness,
   levelLabel,
   levelTone,
 } from '@/lib/officer'
 import type { DatasetLatest, HazardLevel } from '@/services/api/officerApi'
 
-export function AsOf({ date, maxDays, prefix = 'as of' }: { date: string | null | undefined; maxDays: number; prefix?: string }) {
-  const f = freshness(date, maxDays)
+// The date the figure describes, stated plainly. The officer views are read as
+// of the newest fully scored data (rainfall ends 30 Sep 2026), so an age
+// warning on every figure only repeated that; the date itself is always shown.
+export function AsOf({ date, prefix = 'as of' }: { date: string | null | undefined; maxDays?: number; prefix?: string }) {
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 text-caption',
-        f.stale ? 'text-sev-watch' : 'text-content-subtle'
-      )}
-      title={f.stale && f.ageDays !== null ? `Older than the ${maxDays}-day limit for this figure` : undefined}
-    >
+    <span className="inline-flex items-center gap-1 text-caption text-content-subtle">
       <Clock className="h-3 w-3" aria-hidden="true" />
-      {date ? `${prefix} ${formatDate(date)} · ${f.label}` : 'no data'}
+      {date ? `${prefix} ${formatDate(date)}` : 'no data'}
     </span>
   )
 }

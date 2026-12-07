@@ -573,6 +573,7 @@ async def get_region_detail(
             window,
             stats.get(metric, {}).get("current"),
             stats.get(metric, {}).get("previous"),
+            (stats.get(metric, {}).get("first_half"), stats.get(metric, {}).get("second_half")),
         )
         for metric in gv.SUMMARY_METRICS
     }

@@ -16,19 +16,22 @@ export interface AlertFilterState {
 }
 
 export const DEFAULT_ALERT_FILTERS: AlertFilterState = {
-  status: 'active',
+  // Every alert, newest first: an empty 'active' view hid the latest alerts
+  // once their validity window ended. Expired ones are labelled on the card.
+  status: 'all',
   severity: '',
   hazard: '',
 }
 
 const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'active', label: 'Active' },
+  { value: 'all', label: 'All alerts (newest first)' },
+  { value: 'active', label: 'Active (still valid)' },
+  { value: 'expired', label: 'Expired' },
   { value: 'ACKNOWLEDGED', label: 'Acknowledged' },
   { value: 'INVESTIGATING', label: 'Investigating' },
   { value: 'CONFIRMED', label: 'Confirmed' },
   { value: 'RESOLVED', label: 'Resolved' },
   { value: 'DISMISSED', label: 'Dismissed' },
-  { value: 'all', label: 'All (history)' },
 ]
 
 export default function AlertFilters({

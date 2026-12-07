@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.databases.timestampdb.intelligence import Alert, HazardScore, ModelVersion, Prediction
 from app.intelligence import alerts as alert_rules
 from app.intelligence import hazards as hazard_engine
-from app.intelligence.analytics_service import StageResult, apply_decision
+from app.intelligence.analytics_service import StageResult, apply_decision, day_start, expire_alerts
 from app.intelligence.event_service import _region_geography
 from app.services.ml.forecast_model import TARGET
 
@@ -40,8 +40,14 @@ STAGE = "forecast_alerts"
 FORECAST_MAX_INPUT_AGE_DAYS = 21
 
 
-async def active_forecasts(db: AsyncSession) -> tuple[Optional[str], dict[str, Prediction]]:
-    """The active model version and its newest stored forecast per district."""
+async def active_forecasts(
+    db: AsyncSession, *, as_of: Optional[date] = None
+) -> tuple[Optional[str], dict[str, Prediction]]:
+    """The active model version and its newest stored forecast per district.
+
+    With `as_of`, only forecasts made from inputs on or before that date: a
+    cycle run for a past date must not see forecasts made after it.
+    """
     version = await db.scalar(
         select(ModelVersion.model_version)
         .where(ModelVersion.target == TARGET, ModelVersion.status == "active")
@@ -50,10 +56,12 @@ async def active_forecasts(db: AsyncSession) -> tuple[Optional[str], dict[str, P
     )
     if version is None:
         return None, {}
+    stmt = select(Prediction).where(Prediction.target == TARGET, Prediction.model_version == version)
+    if as_of is not None:
+        stmt = stmt.where(Prediction.reference_date <= as_of)
     rows = (
         await db.execute(
-            select(Prediction)
-            .where(Prediction.target == TARGET, Prediction.model_version == version)
+            stmt
             .distinct(Prediction.region_id)
             .order_by(Prediction.region_id, desc(Prediction.reference_date), desc(Prediction.generated_at))
         )
@@ -61,22 +69,32 @@ async def active_forecasts(db: AsyncSession) -> tuple[Optional[str], dict[str, P
     return version, {p.region_id: p for p in rows}
 
 
-async def _latest_drought_scores(db: AsyncSession) -> dict[str, HazardScore]:
-    """Latest drought hazard score per region."""
+async def _latest_drought_scores(
+    db: AsyncSession, *, as_of: Optional[date] = None
+) -> dict[str, HazardScore]:
+    """Latest drought hazard score per region, on or before `as_of` when given.
+
+    Without the bound, a cycle run for a past date compared each forecast with
+    a score computed for a later date (for example today's INSUFFICIENT_DATA),
+    so every forecast read as an escalation.
+    """
+    conditions = [
+        HazardScore.hazard == hazard_engine.HAZARD_DROUGHT,
+        HazardScore.calculation_version == hazard_engine.HAZARD_VERSION,
+    ]
+    if as_of is not None:
+        conditions.append(HazardScore.reference_date <= as_of)
     ranked = (
         select(
             HazardScore.id,
             func.row_number()
             .over(
                 partition_by=HazardScore.region_id,
-                order_by=desc(HazardScore.reference_date),
+                order_by=(desc(HazardScore.reference_date), desc(HazardScore.computed_at)),
             )
             .label("rn"),
         )
-        .where(
-            HazardScore.hazard == hazard_engine.HAZARD_DROUGHT,
-            HazardScore.calculation_version == hazard_engine.HAZARD_VERSION,
-        )
+        .where(*conditions)
         .subquery()
     )
     rows = (
@@ -96,7 +114,7 @@ async def evaluate_forecast_alerts(
     result = StageResult(stage=STAGE)
     reference_date = reference_date or datetime.now(timezone.utc).date()
 
-    version, forecasts = await active_forecasts(db)
+    version, forecasts = await active_forecasts(db, as_of=reference_date)
     if not forecasts:
         result.status = "partial"
         result.details = {
@@ -109,7 +127,10 @@ async def evaluate_forecast_alerts(
         logger.info("forecast alerts skipped: %s", result.details["note"])
         return result
 
-    droughts = await _latest_drought_scores(db)
+    # Expire past-window forecast alerts before deciding, so one is not
+    # refreshed as if live (this stage can run without the alerts stage).
+    expired = await expire_alerts(db, as_of=day_start(reference_date))
+    droughts = await _latest_drought_scores(db, as_of=reference_date)
     geography = await _region_geography(db)
 
     hazard = alert_rules.HAZARD_DROUGHT_FORECAST
@@ -192,6 +213,7 @@ async def evaluate_forecast_alerts(
         "resolved": closed,
         "suppressed": suppressed,
         "stale_forecasts": stale,
+        "expired": expired,
         "newest_forecast_input": newest_input.isoformat(),
         "model_version": version,
     }

@@ -10,6 +10,9 @@ import { Mountain } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import DistrictMap3DLazy from '@/components/map/DistrictMap3DLazy'
+import { BasemapSwitch } from '@/components/fieldops/parts'
+import type { BasemapStyle } from '@/components/map/basemapUrls'
+import { cn } from '@/lib/cn'
 import { Panel } from '@/components/ui/Card'
 import { PanelLoading } from '@/components/ui/States'
 import { useOfficerMap } from '@/hooks/useOfficer'
@@ -36,7 +39,10 @@ export default function DistrictGlance3D({
   mapHref: string
 }) {
   const map = useOfficerMap()
-  const [flat, setFlat] = useState(false)
+  // Flat by default: districts drawn as coloured borders over the basemap.
+  // The 3D view (filled columns) is one click away.
+  const [flat, setFlat] = useState(true)
+  const [basemap, setBasemap] = useState<BasemapStyle>('default')
 
   const hazards = map.data?.hazards
   const height = useMemo<LayerHeight>(
@@ -58,6 +64,20 @@ export default function DistrictGlance3D({
             <Mountain className="h-4 w-4" aria-hidden="true" /> {flat ? 'District map' : 'District in 3D'}
           </span>
         </SectionTitle>
+        <div className="flex flex-wrap items-center gap-2 pb-2">
+          <BasemapSwitch value={basemap} onChange={setBasemap} />
+          <button
+            type="button"
+            aria-pressed={!flat}
+            onClick={() => setFlat((v) => !v)}
+            className={cn(
+              'gv-press ml-auto rounded-sm px-2 py-1 text-caption font-medium',
+              !flat ? 'bg-brand text-brand-fg' : 'text-content-muted hover:bg-surface-sunken hover:text-content'
+            )}
+          >
+            3D view
+          </button>
+        </div>
       </div>
       <div className="relative isolate h-[300px] sm:h-[340px]">
         {map.isLoading ? (
@@ -74,6 +94,8 @@ export default function DistrictGlance3D({
             selectedId={regionId}
             onSelect={(id) => id && onSelect(id)}
             styleKey="glance-2d"
+            basemap={basemap}
+            outline
             ariaLabel="Map of your assigned districts"
           />
         ) : (
@@ -82,6 +104,7 @@ export default function DistrictGlance3D({
             colourFor={(id) => severityColour(levelOf(id))}
             height={height}
             terrain
+            basemap={basemap}
             labelFor={(p) => `${p.name ?? p.region_id}: ${levelLabel(levelOf(p.region_id))}`}
             selectedId={regionId}
             onSelect={(id) => id && onSelect(id)}

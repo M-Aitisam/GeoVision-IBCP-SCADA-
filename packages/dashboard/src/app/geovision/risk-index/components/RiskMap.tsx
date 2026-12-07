@@ -4,8 +4,11 @@
 // Risk choropleth on the shared map infrastructure (same component as the
 // district map). Colour = backend risk level; grey = not scored.
 import type { FeatureCollection } from 'geojson'
+import { useState } from 'react'
 
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
+import { BasemapSwitch } from '@/components/fieldops/parts'
+import { fillOpacityFor, type BasemapStyle } from '@/components/map/basemapUrls'
 import SeverityBadge, { SeverityLegend } from '@/components/ui/SeverityBadge'
 import type { RiskRow } from '@/lib/riskIndex'
 import { RISK_LEVELS, severityColour, severityLabel, STEP_COLOURS } from '@/lib/severity'
@@ -26,6 +29,7 @@ export default function RiskMap({
   onSelect: (id: string | null) => void
 }) {
   const selected = selectedId ? rows.get(selectedId) : undefined
+  const [basemap, setBasemap] = useState<BasemapStyle>('default')
 
   return (
     <div className="space-y-2">
@@ -47,8 +51,13 @@ export default function RiskMap({
           selectedId={selectedId}
           onSelect={(id) => onSelect(id)}
           styleKey={`risk:${hazardName}:${rows.size}`}
+          basemap={basemap}
+          fillOpacity={fillOpacityFor(basemap)}
           ariaLabel={`${hazardName} map by district`}
         />
+        <div className="absolute right-3 top-3 z-[400] rounded border border-line bg-surface/95 p-1 shadow-sm">
+          <BasemapSwitch value={basemap} onChange={setBasemap} />
+        </div>
         <div className="absolute bottom-3 left-3 z-[400] rounded border border-line bg-surface/95 p-2.5 shadow-sm">
           <SeverityLegend
             title={`${hazardName} level (backend bands)`}

@@ -58,12 +58,12 @@ describe('ForecastPanel', () => {
     inference_ms: null, missing_inputs: [], disclaimer: '',
   } as unknown as ForecastDetail
 
-  it('shows the model, when it ran, and that its inputs are old', () => {
+  it('shows the model, when it ran, and the date of its inputs', () => {
     render(<ForecastPanel forecast={forecast} note={null} history={[]} />)
     expect(screen.getAllByText('Moderate').length).toBe(2) // the badge and its probability row
     expect(screen.getByText('drought-catboost-v2-9c6edeab')).toBeInTheDocument()
     expect(within(screen.getByRole('list', { name: 'Class probabilities' })).getByText('84%')).toBeInTheDocument()
-    expect(screen.getByText(/outdated/)).toBeInTheDocument()
+    expect(screen.queryByText(/outdated/)).toBeNull()
     expect(screen.getByText(/No earlier forecast for this district has been checked/)).toBeInTheDocument()
   })
 

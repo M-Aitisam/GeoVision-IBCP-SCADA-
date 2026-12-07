@@ -80,7 +80,7 @@ beforeEach(() => {
 })
 
 describe('overview', () => {
-  it('shows stored levels with their dates, missing hazards as not assessed, and old data as outdated', async () => {
+  it('shows stored levels with their dates, missing hazards as not assessed, and plain dates', async () => {
     api.overview.mockResolvedValue({
       checked_at: '2026-12-03T00:00:00Z', assigned: true, recent_reports: [],
       districts: [{
@@ -102,7 +102,9 @@ describe('overview', () => {
     expect(within(flood).getByText('Not assessed')).toBeInTheDocument()
     expect(within(flood).getByText('—')).toBeInTheDocument()
     expect(screen.getByText('Medium')).toBeInTheDocument()
-    expect(screen.getAllByText(/outdated/).length).toBeGreaterThan(0)
+    // Dates are stated plainly; no age warning on every figure.
+    expect(screen.queryByText(/outdated/)).toBeNull()
+    expect(screen.getAllByText(/6 Oct 2026|Oct 6, 2026|06 Oct 2026/).length).toBeGreaterThan(0)
     expect(screen.getByText(/No forecast is stored for this district/)).toBeInTheDocument()
     expect(screen.getByText(/This is not an all-clear/)).toBeInTheDocument()
   })

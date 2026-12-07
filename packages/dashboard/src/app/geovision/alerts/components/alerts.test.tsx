@@ -16,7 +16,7 @@ import {
   type NotificationSubscription,
   type SubscriptionResponse,
 } from '@/services/api/operationsApi'
-import AlertCard from './AlertCard'
+import AlertCard, { isExpired } from './AlertCard'
 import AlertSubscription from './AlertSubscription'
 
 const alert: AlertRecord = {
@@ -197,5 +197,21 @@ describe('AlertSubscription', () => {
 
     expect(await screen.findByText('Could not save your preferences.')).toBeInTheDocument()
     expect(screen.queryByText('Saved, with limitations:')).not.toBeInTheDocument()
+  })
+})
+
+describe('expired alerts', () => {
+  const now = new Date('2026-12-07T00:00:00Z')
+
+  it('treats a past validity window as expired, whatever the stored status says', () => {
+    expect(isExpired({ ...alert, status: 'expired', expires_at: '2026-10-07T00:00:00Z' }, now)).toBe(true)
+    expect(isExpired({ ...alert, status: 'active', expires_at: '2026-10-07T00:00:00Z' }, now)).toBe(true)
+    expect(isExpired({ ...alert, status: 'active', expires_at: '2026-12-14T00:00:00Z' }, now)).toBe(false)
+    expect(isExpired({ ...alert, status: 'active', expires_at: null }, now)).toBe(false)
+  })
+
+  it('labels an expired alert on its card', () => {
+    wrap(<AlertCard alert={{ ...alert, status: 'expired', expires_at: '2026-10-07T00:00:00Z' }} canOperate={false} onOpen={() => {}} />)
+    expect(screen.getAllByText(/Expired/).length).toBeGreaterThanOrEqual(2)
   })
 })

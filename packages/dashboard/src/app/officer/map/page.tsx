@@ -5,11 +5,13 @@
 // national GIS view uses. Boundaries, hazard levels and flood polygons all come
 // from Supabase through /officer/map. The header says how old the figures are;
 // it is called "live" nowhere, because the inputs are periodic satellite
-// products, and is marked outdated when the newest analytics cycle is.
+// products; the header states the date of the analytics cycle shown.
 import type { FeatureCollection } from 'geojson'
 import { useMemo, useState } from 'react'
-import { AlertTriangle, Layers } from 'lucide-react'
+import { Layers } from 'lucide-react'
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
+import { BasemapSwitch } from '@/components/fieldops/parts'
+import type { BasemapStyle } from '@/components/map/basemapUrls'
 import type { MapOverlay } from '@/components/map/ChoroplethMap'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import Link from 'next/link'
@@ -21,7 +23,7 @@ import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useOfficerMap } from '@/hooks/useOfficer'
 import Button from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
-import { MAX_AGE_DAYS, floodCheckResult, formatDate, freshness, levelLabel, levelTone } from '@/lib/officer'
+import { MAX_AGE_DAYS, floodCheckResult, formatDate, levelLabel, levelTone } from '@/lib/officer'
 import { STEP_COLOURS, severityColour } from '@/lib/severity'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -47,6 +49,7 @@ function RiskMap() {
   const map = useOfficerMap()
   const [layer, setLayer] = useState<LayerKey>('multi_hazard')
   const [showFlood, setShowFlood] = useState(true)
+  const [basemap, setBasemap] = useState<BasemapStyle>('default')
 
   const overlay = useMemo<MapOverlay | null>(() => {
     if (!map.data || !showFlood || map.data.flood.features.length === 0) return null
@@ -67,24 +70,14 @@ function RiskMap() {
     .filter(Boolean)
     .sort()
     .pop() ?? null
-  const age = freshness(cycle, MAX_AGE_DAYS.hazards)
   const levelOf = (id: string) => data.hazards[id]?.by_hazard[layer]?.level ?? null
 
   return (
     <div className="space-y-4">
-      <div
-        className={cn(
-          'flex flex-wrap items-center gap-3 rounded border px-4 py-2.5 text-caption',
-          age.stale ? 'border-sev-watch/40 bg-sev-watch-soft text-content' : 'border-line bg-surface text-content-muted'
-        )}
-        role="status"
-      >
-        {age.stale && <AlertTriangle className="h-4 w-4 text-sev-watch" aria-hidden="true" />}
+      <div className="flex flex-wrap items-center gap-3 rounded border border-line bg-surface px-4 py-2.5 text-caption text-content-muted" role="status">
         <span>
           {cycle
-            ? age.stale
-              ? `Not current: the newest analytics cycle is from ${formatDate(cycle)} (${age.label}). Colours show that cycle, not today.`
-              : `Risk levels from the analytics cycle of ${formatDate(cycle)} (${age.label}).`
+            ? `Data as of ${formatDate(cycle)}.`
             : 'No analytics cycle has scored these districts yet; every district is shown as not assessed.'}
         </span>
       </div>
@@ -109,6 +102,8 @@ function RiskMap() {
                 </button>
               ))}
             </div>
+            <span className="h-4 w-px bg-line" aria-hidden="true" />
+            <BasemapSwitch value={basemap} onChange={setBasemap} />
             <label className="ml-auto flex items-center gap-2 text-caption text-content-muted">
               <input type="checkbox" checked={showFlood} onChange={(e) => setShowFlood(e.target.checked)} />
               Flood extent ({data.flood.features.length} polygons)
@@ -132,6 +127,8 @@ function RiskMap() {
                 selectedId={regionId}
                 onSelect={(id) => id && select(id)}
                 styleKey={layer}
+                basemap={basemap}
+                outline
                 ariaLabel="Risk map of your assigned districts"
                 overlay={overlay}
               />

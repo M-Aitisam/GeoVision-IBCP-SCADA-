@@ -241,6 +241,26 @@ class Window:
             label=f"previous {self.label}",
         )
 
+    @property
+    def halves(self) -> tuple["Window", "Window"]:
+        """The earlier and later halves of this window, of equal length. For an
+        odd span the window's first day belongs to neither half, so the two
+        sides always cover the same number of days."""
+        half = self.days // 2
+        second_start = self.end - timedelta(days=half - 1)
+        return (
+            Window(start=second_start - timedelta(days=half), end=second_start - timedelta(days=1),
+                   bucket=self.bucket, label=f"first half of {self.label}"),
+            Window(start=second_start, end=self.end, bucket=self.bucket,
+                   label=f"second half of {self.label}"),
+        )
+
+
+#: Windows at least this long fall back to comparing their own halves when the
+#: preceding window of equal length is not stored (5y and 10y over a record
+#: that starts in 2016). Shorter windows keep the strict preceding-period rule.
+HALVES_MIN_DAYS = 365
+
 
 def choose_bucket(days: int) -> Bucket:
     """Pick a bucket that keeps the response small without hiding detail.
@@ -657,7 +677,9 @@ async def batch_window_stats(
     if not wanted:
         return {}
 
-    previous = window.previous
+    periods: dict[str, Window] = {"cur": window, "prev": window.previous}
+    if window.days >= HALVES_MIN_DAYS:
+        periods["h1"], periods["h2"] = window.halves
 
     pair_filter = None
     for metric in wanted:
@@ -668,63 +690,56 @@ async def batch_window_stats(
         )
         pair_filter = clause if pair_filter is None else (pair_filter | clause)
 
-    in_current = and_(
-        src.observation_date >= window.start,
-        src.observation_date <= window.end,
-    )
-    in_previous = and_(
-        src.observation_date >= previous.start,
-        src.observation_date <= previous.end,
-    )
+    region_cols = []
+    for key, period in periods.items():
+        inside = and_(
+            src.observation_date >= period.start,
+            src.observation_date <= period.end,
+        )
+        region_cols += [
+            func.avg(src.value).filter(inside).label(f"{key}_mean"),
+            func.sum(src.value).filter(inside).label(f"{key}_sum"),
+            func.count().filter(inside).label(f"{key}_n"),
+            func.min(src.observation_date).filter(inside).label(f"{key}_earliest"),
+            func.max(src.observation_date).filter(inside).label(f"{key}_latest"),
+        ]
 
     per_region = (
         select(
             src.metric.label("metric"),
             src.dataset.label("dataset"),
             src.region_id.label("region_id"),
-            func.avg(src.value).filter(in_current).label("cur_mean"),
-            func.sum(src.value).filter(in_current).label("cur_sum"),
-            func.count().filter(in_current).label("cur_n"),
-            func.min(src.observation_date).filter(in_current).label("cur_earliest"),
-            func.max(src.observation_date).filter(in_current).label("cur_latest"),
-            func.avg(src.value).filter(in_previous).label("prev_mean"),
-            func.sum(src.value).filter(in_previous).label("prev_sum"),
-            func.count().filter(in_previous).label("prev_n"),
-            func.min(src.observation_date).filter(in_previous).label("prev_earliest"),
-            func.max(src.observation_date).filter(in_previous).label("prev_latest"),
+            *region_cols,
         )
         .where(
             pair_filter,
             src.value.isnot(None),
-            # One bounded scan spanning both windows.
-            src.observation_date >= previous.start,
+            # One bounded scan spanning every period.
+            src.observation_date >= window.previous.start,
             src.observation_date <= window.end,
         )
         .group_by(src.metric, src.dataset, src.region_id)
     )
     per_region = filters.apply(per_region, src).subquery()
 
-    stmt = select(
-        per_region.c.metric,
-        per_region.c.dataset,
-        func.avg(per_region.c.cur_mean).label("cur_mean"),
-        func.avg(per_region.c.cur_sum).label("cur_sum"),
-        func.sum(per_region.c.cur_n).label("cur_n"),
-        func.min(per_region.c.cur_earliest).label("cur_earliest"),
-        func.max(per_region.c.cur_latest).label("cur_latest"),
-        func.count().filter(per_region.c.cur_n > 0).label("cur_regions"),
-        func.avg(per_region.c.prev_mean).label("prev_mean"),
-        func.avg(per_region.c.prev_sum).label("prev_sum"),
-        func.sum(per_region.c.prev_n).label("prev_n"),
-        func.count().filter(per_region.c.prev_n > 0).label("prev_regions"),
-        func.min(per_region.c.prev_earliest).label("prev_earliest"),
-        func.max(per_region.c.prev_latest).label("prev_latest"),
-    ).group_by(per_region.c.metric, per_region.c.dataset)
+    c = per_region.c
+    total_cols = []
+    for key in periods:
+        total_cols += [
+            func.avg(c[f"{key}_mean"]).label(f"{key}_mean"),
+            func.avg(c[f"{key}_sum"]).label(f"{key}_sum"),
+            func.sum(c[f"{key}_n"]).label(f"{key}_n"),
+            func.min(c[f"{key}_earliest"]).label(f"{key}_earliest"),
+            func.max(c[f"{key}_latest"]).label(f"{key}_latest"),
+            func.count().filter(c[f"{key}_n"] > 0).label(f"{key}_regions"),
+        ]
+    stmt = select(c.metric, c.dataset, *total_cols).group_by(c.metric, c.dataset)
 
     rows = (await db.execute(stmt)).all()
 
+    names = {"cur": "current", "prev": "previous", "h1": "first_half", "h2": "second_half"}
     out: dict[str, dict[str, Optional[dict[str, Any]]]] = {
-        m: {"current": None, "previous": None} for m in wanted
+        m: {names[k]: None for k in periods} for m in wanted
     }
 
     for row in rows:
@@ -732,29 +747,19 @@ async def batch_window_stats(
         if spec is None:
             continue
         use_sum = spec.temporal_aggregation == "sum"
-
-        current_value = row.cur_sum if use_sum else row.cur_mean
-        if current_value is not None and (row.cur_n or 0) > 0:
-            out[row.metric]["current"] = {
-                "value": _round(current_value, spec.decimals),
+        for key in periods:
+            value = getattr(row, f"{key}_sum") if use_sum else getattr(row, f"{key}_mean")
+            n = getattr(row, f"{key}_n") or 0
+            if value is None or n <= 0:
+                continue
+            earliest, latest = getattr(row, f"{key}_earliest"), getattr(row, f"{key}_latest")
+            out[row.metric][names[key]] = {
+                "value": _round(value, spec.decimals),
                 "unit": spec.unit,
-                "observations": int(row.cur_n or 0),
-                "regions": int(row.cur_regions or 0),
-                "first_observation": row.cur_earliest.isoformat() if row.cur_earliest else None,
-                "last_observation": row.cur_latest.isoformat() if row.cur_latest else None,
-                "aggregation": spec.temporal_aggregation,
-                "dataset": row.dataset,
-            }
-
-        previous_value = row.prev_sum if use_sum else row.prev_mean
-        if previous_value is not None and (row.prev_n or 0) > 0:
-            out[row.metric]["previous"] = {
-                "value": _round(previous_value, spec.decimals),
-                "unit": spec.unit,
-                "observations": int(row.prev_n or 0),
-                "regions": int(row.prev_regions or 0),
-                "first_observation": row.prev_earliest.isoformat() if row.prev_earliest else None,
-                "last_observation": row.prev_latest.isoformat() if row.prev_latest else None,
+                "observations": int(n),
+                "regions": int(getattr(row, f"{key}_regions") or 0),
+                "first_observation": earliest.isoformat() if earliest else None,
+                "last_observation": latest.isoformat() if latest else None,
                 "aggregation": spec.temporal_aggregation,
                 "dataset": row.dataset,
             }
@@ -784,6 +789,7 @@ def build_trend(
     window: Window,
     current: Optional[dict[str, Any]],
     previous: Optional[dict[str, Any]],
+    halves: Optional[tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
     """Assemble a trend result from already-fetched aggregates.
 
@@ -792,9 +798,40 @@ def build_trend(
     zero-baseline case — instead of two copies that can drift.
     """
     spec = get_metric(metric)
-    previous_window = window.previous
+    standard = _compare(metric, window, window.previous, current, previous, "previous_period")
+    if standard["status"] == "ok" or halves is None or window.days < HALVES_MIN_DAYS:
+        return standard
+
+    # The preceding window is not stored (a 10-year window over a record that
+    # starts in 2016 would need 2006-2016). Compare the window's own halves
+    # instead: real stored data on both sides, with the dates stated, rather
+    # than "insufficient data" over a fully stored window.
+    first_window, second_window = window.halves
+    split = _compare(metric, second_window, first_window, halves[1], halves[0], "halves")
+    if split["status"] == "ok":
+        split["current_window_total"] = current
+        split["note"] = (
+            f"no stored data for the preceding period {window.previous.start.isoformat()}.."
+            f"{window.previous.end.isoformat()}; compares the second half of the window with the first"
+        )
+        return split
+    split["reason"] = f"{standard['reason']}; halves comparison also unavailable: {split['reason']}"
+    return split
+
+
+def _compare(
+    metric: str,
+    window: Window,
+    previous_window: Window,
+    current: Optional[dict[str, Any]],
+    previous: Optional[dict[str, Any]],
+    comparison: str,
+) -> dict[str, Any]:
+    """`current` over `window` against `previous` over `previous_window`."""
+    spec = get_metric(metric)
 
     base: dict[str, Any] = {
+        "comparison": comparison,
         "metric": metric,
         "label": spec.label,
         "unit": spec.unit,
@@ -916,7 +953,15 @@ async def trend(
     previous = await window_aggregate(
         db, metric, window.previous, dataset=dataset, filters=filters
     )
-    return build_trend(metric, window, current, previous)
+    result = build_trend(metric, window, current, previous)
+    if result["status"] == "ok" or window.days < HALVES_MIN_DAYS:
+        return result
+    first_window, second_window = window.halves
+    halves = (
+        await window_aggregate(db, metric, first_window, dataset=dataset, filters=filters),
+        await window_aggregate(db, metric, second_window, dataset=dataset, filters=filters),
+    )
+    return build_trend(metric, window, current, previous, halves)
 
 
 # ---------------------------------------------------------------------------
@@ -2398,9 +2443,11 @@ async def overview(
     kpis: dict[str, Any] = {}
     for metric in headline:
         pair = stats.get(metric, {"current": None, "previous": None})
-        result = build_trend(metric, window, pair["current"], pair["previous"])
+        result = build_trend(metric, window, pair["current"], pair["previous"],
+                             (pair.get("first_half"), pair.get("second_half")))
         spec = get_metric(metric)
-        current = result["current"]
+        # The KPI value is the whole window's, even when the trend compares halves.
+        current = pair["current"]
         kpis[metric] = {
             "metric": metric,
             "label": spec.label,

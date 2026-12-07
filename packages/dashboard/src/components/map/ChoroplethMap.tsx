@@ -160,6 +160,9 @@ export interface ChoroplethMapProps {
   fillOpacity?: number
   /** Draw district boundary lines. The selected district is always outlined. */
   boundaries?: boolean
+  /** No fill: each district is drawn as a thick border in its colour, so the
+   *  basemap (streets, imagery) stays visible inside it. */
+  outline?: boolean
   /** Centre and zoom here on open, with a marker, instead of fitting the country. */
   focusPoint?: FocusPoint | null
 }
@@ -207,6 +210,7 @@ export default function ChoroplethMap({
   basemap = 'default',
   fillOpacity = 0.78,
   boundaries = true,
+  outline = false,
   focusPoint = null,
 }: ChoroplethMapProps) {
   const safe = useMemo(() => renderableFeatures(geojson), [geojson])
@@ -219,6 +223,17 @@ export default function ChoroplethMap({
     const id = String(feature?.properties?.region_id ?? '')
     const isDimmed = dimmed?.(id) ?? false
     const selected = id === selectedId
+    if (outline) {
+      const colour = colourFor(id) ?? STEP_COLOURS.unknown
+      return {
+        // A fill of zero opacity, not fill: false, so a click inside the district still selects it.
+        fillColor: colour,
+        fillOpacity: 0,
+        color: colour,
+        weight: selected ? 5 : 3,
+        opacity: isDimmed ? 0.35 : 1,
+      }
+    }
     return {
       fillColor: colourFor(id) ?? STEP_COLOURS.unknown,
       fillOpacity: isDimmed ? 0.15 : fillOpacity,
@@ -255,7 +270,7 @@ export default function ChoroplethMap({
         <Basemap style={basemap} />
         <GeoJSON
           // react-leaflet does not diff styles; remounting re-runs style().
-          key={`${styleKey}:${selectedId ?? ''}:${safe.features.length}:${fillOpacity}:${boundaries ? 1 : 0}`}
+          key={`${styleKey}:${selectedId ?? ''}:${safe.features.length}:${fillOpacity}:${boundaries ? 1 : 0}:${outline ? 'o' : 'f'}`}
           data={safe}
           style={style}
           onEachFeature={onEachFeature}

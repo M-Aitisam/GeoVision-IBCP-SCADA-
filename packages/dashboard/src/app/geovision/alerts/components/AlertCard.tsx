@@ -24,6 +24,12 @@ export function alertTitle(alert: AlertRecord): string {
   return `${hazardLabel(alert.hazard)}: ${where}`
 }
 
+/** Past its validity window: the backend status, or an expiry no cycle has applied yet. */
+export function isExpired(alert: AlertRecord, now: Date = new Date()): boolean {
+  if (alert.status === 'expired') return true
+  return alert.status === 'active' && alert.expires_at !== null && new Date(alert.expires_at) <= now
+}
+
 export default function AlertCard({
   alert,
   canOperate,
@@ -68,7 +74,13 @@ export default function AlertCard({
             <span className="rounded-sm border border-line px-1.5 py-0.5 text-micro font-semibold uppercase tracking-wider text-content-muted">
               {hazardLabel(alert.hazard)}
             </span>
-            <span className="text-micro uppercase tracking-wider text-content-subtle">{severityLabel(alert.status)}</span>
+            {isExpired(alert) ? (
+              <span className="rounded-sm border border-line bg-surface-sunken px-1.5 py-0.5 text-micro font-semibold uppercase tracking-wider text-content-muted">
+                Expired
+              </span>
+            ) : (
+              <span className="text-micro uppercase tracking-wider text-content-subtle">{severityLabel(alert.status)}</span>
+            )}
           </div>
           <h3 id={`alert-${alert.alert_id}`} className="text-sm font-semibold text-content">
             {alertTitle(alert)}
@@ -83,6 +95,11 @@ export default function AlertCard({
               <Clock aria-hidden="true" className="h-3 w-3" />
               Reference {formatDay(alert.reference_date)} · first detected {formatDay(alert.first_detected)}
             </span>
+            {alert.expires_at && (
+              <span>
+                {isExpired(alert) ? 'Expired' : 'Valid until'} {formatDay(alert.expires_at)}
+              </span>
+            )}
             {alert.score !== null && <span className="gv-numeric">Score {Math.round(alert.score)}/100</span>}
           </p>
         </div>
