@@ -35,7 +35,7 @@ describe('legendForView', () => {
       ndviBands: NDVI_BANDS,
     })
     const legend = legendForView(view)
-    expect(legend.heading).toBe('NDVI — Vegetation health')
+    expect(legend.heading).toBe('Crop health')
     expect(legend.status).toBe('ok')
     expect(legend.items.map((i) => i.label)).toEqual([
       'Very healthy',
@@ -45,7 +45,11 @@ describe('legendForView', () => {
       'Very low / bare',
       'No data',
     ])
-    expect(legend.items.map((i) => i.range)).toEqual([
+    // The thresholds stay on the view; the legend shows class names only.
+    expect(legend.items.every((i) => i.range === undefined)).toBe(true)
+    expect(legend.note).toBeUndefined()
+    expect(legend.footer).toBeUndefined()
+    expect(view.legend.items.map((i) => i.range)).toEqual([
       '≥ 0.60',
       '0.45 to < 0.60',
       '0.30 to < 0.45',
@@ -60,29 +64,28 @@ describe('legendForView', () => {
     expect(view.colourFor('1')).toBe(legend.items[1].colour)
   })
 
-  it('NDWI: says there is no data and why, with no colour key', () => {
-    const legend = legendForView(buildLayerView('ndwi', {}))
-    expect(legend.heading).toBe('NDWI — Water index')
-    expect(legend.status).toBe('unavailable')
-    expect(legend.items).toHaveLength(0)
-    expect(legend.reason).toMatch(/not computed or stored/)
-  })
-
-  it('drought: the five Module 9.2 tiers with their score ranges', () => {
-    const legend = legendForView(buildLayerView('drought', { drought: new Map([['1', drought('1', 45, 'Moderate')]]) }))
-    expect(legend.heading).toMatch(/^Drought/)
+  it('drought: the five tiers by name, without score ranges or the formula', () => {
+    const view = buildLayerView('drought', { drought: new Map([['1', drought('1', 45, 'Moderate')]]) })
+    const legend = legendForView(view)
+    expect(legend.heading).toBe('Drought')
+    // "Drought level" under "Drought" would repeat itself.
+    expect(legend.subtitle).toBeUndefined()
+    expect(legend.note).toBeUndefined()
+    expect(legend.footer).toBeUndefined()
     const tiers = legend.items.filter((i) => i.label !== 'No data')
     expect(tiers.map((i) => i.label)).toEqual(DROUGHT_TIER_BANDS.map((b) => b.tier))
-    expect(tiers.map((i) => i.range)).toEqual(['80–100', '60–79', '40–59', '20–39', '0–19'])
+    expect(tiers.every((i) => i.range === undefined)).toBe(true)
+    expect(view.legend.items.slice(0, 5).map((i) => i.range)).toEqual(['80–100', '60–79', '40–59', '20–39', '0–19'])
     expect(tiers[0].colour).toBe(severityColour('Normal'))
     expect(tiers[3].colour).toBe(severityColour('Severe'))
   })
 
   it('flood: the flood engine levels with their new-water thresholds', () => {
-    const legend = legendForView(buildLayerView('flood', { flood: new Map([['1', hazard('1', 40, 'MODERATE')]]) }))
+    const view = buildLayerView('flood', { flood: new Map([['1', hazard('1', 40, 'MODERATE')]]) })
+    const legend = legendForView(view)
     const levels = legend.items.filter((i) => i.label !== 'No data')
     expect(levels.map((i) => i.label)).toEqual(['Severe', 'Major', 'Moderate', 'Minor', 'None'])
-    expect(levels.map((i) => i.range)).toEqual([
+    expect(view.legend.items.slice(0, 5).map((i) => i.range)).toEqual([
       '≥ 35% new water',
       '20% to < 35% new water',
       '10% to < 20% new water',
@@ -95,8 +98,8 @@ describe('legendForView', () => {
     const view = buildLayerView('crop', { crop: new Map([['1', hazard('1', 27, 'WATCH')]]) })
     const legend = legendForView(view)
     expect(HAZARD_LAYERS.some((l) => l.key === 'crop')).toBe(true)
-    expect(legend.heading).toMatch(/Agricultural stress/)
-    expect(legend.items.slice(0, 5).map((i) => `${i.label} ${i.range}`)).toEqual([
+    expect(legend.heading).toBe('Crop stress')
+    expect(view.legend.items.slice(0, 5).map((i) => `${i.label} ${i.range}`)).toEqual([
       'Extreme ≥ 80',
       'Severe 60 to < 80',
       'Moderate 40 to < 60',
@@ -117,8 +120,9 @@ describe('legendForView', () => {
       ],
     })
     const legend = legendForView(view)
-    expect(legend.heading).toBe('Combined multi-hazard risk')
-    expect(legend.items.map((i) => `${i.label} ${i.range ?? ''}`.trim())).toEqual([
+    expect(legend.heading).toBe('Overall risk (all hazards)')
+    expect(legend.items.map((i) => i.label)).toEqual(['Critical', 'High', 'Medium', 'Low', 'No data'])
+    expect(view.legend.items.map((i) => `${i.label} ${i.range ?? ''}`.trim())).toEqual([
       'Critical 80–100',
       'High 60–79',
       'Medium 40–59',
@@ -144,7 +148,7 @@ describe('legendForView', () => {
     const legend = legendForView(buildLayerView('risk', { risk: new Map([['1', hazard('1', null, 'INSUFFICIENT_DATA')]]) }))
     expect(legend.status).toBe('unavailable')
     expect(legend.items).toHaveLength(0)
-    expect(legend.reason).toMatch(/INSUFFICIENT_DATA/)
+    expect(legend.reason).toMatch(/not enough information/)
   })
 
   it('no-data swatch is the shared grey, never green', () => {
@@ -154,18 +158,18 @@ describe('legendForView', () => {
 })
 
 describe('overlay and 3D legends', () => {
-  it('flood extent: a single blue class, the radar threshold and the period', () => {
+  it('flood extent: a single blue class and the period, with no radar jargon', () => {
     const legend = floodExtentLegend({ colour: '#1d4ed8', thresholdDb: -15, dates: ['2026-09-02', '2026-08-28'] })
-    expect(legend.items[0]).toEqual({ label: 'Newly inundated area', colour: '#1d4ed8', range: 'VV < -15 dB' })
+    expect(legend.items[0]).toEqual({ label: 'Newly flooded land', colour: '#1d4ed8' })
     expect(legend.items[1].colour).toBe('transparent')
     expect(legend.subtitle).toBe('Detected 2026-08-28 to 2026-09-02')
-    expect(legend.note).toMatch(/not depth/)
+    expect(legend.note).toMatch(/not how deep/)
   })
 
   it('3D: column height is stated as a data encoding, terrain as measured elevation', () => {
     const view = buildLayerView('risk', { risk: new Map([['1', hazard('1', 35, 'LOW')]]) })
     const legend = reliefLegend({ columns: view.height, terrain: { exaggeration: 1.5 } })!
-    expect(legend.items[0].label).toBe('Height: risk score 0–100 (taller = more severe)')
+    expect(legend.items[0].label).toBe('Height: overall risk score 0–100 (taller = more severe)')
     expect(legend.items[1].label).toMatch(/measured elevation .*×1\.5/)
     expect(legend.note).toMatch(/not ground elevation/)
     expect(reliefLegend({ columns: null, terrain: null })).toBeNull()

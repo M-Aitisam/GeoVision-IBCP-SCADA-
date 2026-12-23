@@ -41,26 +41,20 @@ export type HazardLayerKey =
   | 'flood'
   | 'risk'
 
+// Labels and hover text are plain words for the people who run the programme;
+// the satellite products behind each layer are documented in
+// packages/backend/docs, not on the map. NDWI is not in the list: the
+// ingestion pipeline does not produce it, so it was only ever a disabled button.
 export const HAZARD_LAYERS: Array<{ key: HazardLayerKey; label: string; source: string }> = [
-  { key: 'drought', label: 'Drought', source: 'Module 9.2 drought score (/features/drought)' },
-  { key: 'ndvi', label: 'NDVI', source: 'MODIS MOD13Q1 NDVI, latest composite (/geovision/regions)' },
-  {
-    key: 'ndwi',
-    label: 'NDWI',
-    source: 'Normalised difference water index. Not produced by the ingestion pipeline.',
-  },
-  { key: 'spi', label: 'SPI', source: 'SPI computed by Module 9.2 from CHIRPS rainfall' },
-  { key: 'lst', label: 'LST', source: 'MODIS MOD11A2 daytime land surface temperature, °C' },
-  { key: 'rain', label: 'Rainfall', source: 'CHIRPS rainfall summed over the last 3 months (/geovision/regions)' },
-  { key: 'heat', label: 'Heat stress', source: 'Heat stress hazard score, latest analytics cycle (/intelligence/hazards)' },
-  {
-    key: 'crop',
-    label: 'Crop stress',
-    source:
-      'Agricultural (crop) stress hazard score from NDVI, EVI, rainfall and LST anomalies, latest analytics cycle (/intelligence/hazards)',
-  },
-  { key: 'flood', label: 'Flood', source: 'Flood hazard score, latest analytics cycle (/intelligence/hazards)' },
-  { key: 'risk', label: 'Risk', source: 'Multi-hazard risk index, latest analytics cycle' },
+  { key: 'drought', label: 'Drought', source: 'How severe drought is in each district' },
+  { key: 'ndvi', label: 'Crop health', source: 'How green and healthy the crops and vegetation are' },
+  { key: 'spi', label: 'Rainfall shortage', source: 'Rainfall over the last 3 months compared with normal' },
+  { key: 'lst', label: 'Temperature', source: 'Daytime ground temperature, °C' },
+  { key: 'rain', label: 'Rainfall', source: 'Total rainfall over the last 3 months' },
+  { key: 'heat', label: 'Heat stress', source: 'How much extreme heat is affecting each district' },
+  { key: 'crop', label: 'Crop stress', source: 'How much crops are under stress' },
+  { key: 'flood', label: 'Flood', source: 'Flood risk in each district' },
+  { key: 'risk', label: 'Overall risk', source: 'All hazards combined' },
 ]
 
 export interface LayerData {
@@ -150,10 +144,10 @@ const HAZARD_LEGEND_TITLES: Record<'flood' | 'heat' | 'crop' | 'risk', string> =
 }
 
 const HAZARD_HEADINGS: Record<'flood' | 'heat' | 'crop' | 'risk', string> = {
-  flood: 'Flood — hazard level',
+  flood: 'Flood risk',
   heat: 'Heat stress',
-  crop: 'Agricultural stress — crop condition',
-  risk: 'Combined multi-hazard risk',
+  crop: 'Crop stress',
+  risk: 'Overall risk (all hazards)',
 }
 
 /** Legend rows for levels given lowest first, each with its range text. */
@@ -202,9 +196,9 @@ function hazardView(
   const scored = all.filter((r) => r.score !== null && r.score !== undefined)
   let reason: string | null = null
   if (all.length === 0) {
-    reason = `No ${label.toLowerCase()} scores have been computed yet.`
+    reason = `No ${label.toLowerCase()} information is available yet.`
   } else if (scored.length === 0) {
-    reason = `${all.length} districts were assessed in the latest cycle, but none had enough input data for a score (INSUFFICIENT_DATA).`
+    reason = `There was not enough information in the latest update to classify any district.`
   }
 
   let items: LegendItem[]
@@ -234,8 +228,7 @@ function hazardView(
     valueText: (id) => {
       const row = rows?.get(id)
       if (!row) return 'Not assessed'
-      if (row.score === null) return severityLabel(row.level)
-      return `${severityLabel(row.level)} · ${Math.round(row.score)}/100`
+      return severityLabel(row.level)
     },
     legend: {
       title: HAZARD_LEGEND_TITLES[key],
@@ -269,7 +262,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
         unavailableReason:
           items.length > 0
             ? null
-            : 'No drought scores have been computed yet. The Module 9.2 job skips any district whose NDVI, LST or rainfall record cannot support a score, rather than guessing.',
+            : 'No drought information is available yet.',
         valueCount: items.length,
         colourFor: (id) => {
           const row = data.drought?.get(id)
@@ -277,11 +270,11 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
         },
         valueText: (id) => {
           const row = data.drought?.get(id)
-          return row ? `${row.severity} · ${row.drought_score}/100` : 'No score'
+          return row ? row.severity : 'No data'
         },
         legend: {
-          title: 'Drought tier (score 0–100, higher = healthier)',
-          heading: 'Drought — Module 9.2 score',
+          title: 'Drought level',
+          heading: 'Drought',
           kind: 'categorical',
           items: [
             ...DROUGHT_TIER_BANDS.map((b) => ({
@@ -300,7 +293,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
             return row ? 100 - row.drought_score : null
           },
           domain: [0, 100],
-          label: 'Height: 100 − drought score (taller = drier)',
+          label: 'Height: taller = drier',
         },
       }
     }
@@ -313,13 +306,17 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
       unavailableReason:
         withSpi.length > 0
           ? null
-          : 'No SPI values are stored. SPI is produced by the drought job, which needs a complete 30-day rainfall window plus at least 10 prior years for the same window.',
+          : 'No rainfall information is available yet.',
       valueCount: withSpi.length,
       colourFor: (id) => spiClass(data.drought?.get(id)?.spi_value)?.colour ?? null,
-      valueText: (id) => fmt(data.drought?.get(id)?.spi_value, 2),
+      // The class name ("Moderately dry"), without the index value or its range.
+      valueText: (id) => {
+        const label = spiClass(data.drought?.get(id)?.spi_value)?.label
+        return label ? label.replace(/ \(.*\)$/, '') : 'No data'
+      },
       legend: {
-        title: 'SPI class (McKee et al. 1993)',
-        heading: 'SPI — Standardised precipitation index',
+        title: 'Rainfall compared with normal',
+        heading: 'Rainfall shortage',
         kind: 'categorical',
         // SPI class labels already carry their ranges, e.g. "Very wet (1.5 to 2.0)".
         items: [
@@ -337,7 +334,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
           return spi === null || spi === undefined ? null : -spi
         },
         domain: null,
-        label: 'Height: −SPI, stretched over the values shown (taller = drier)',
+        label: 'Height: taller = drier',
       },
     }
   }
@@ -359,16 +356,21 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
       label: meta.label,
       source: meta.source,
       available: count > 0,
-      unavailableReason: count > 0 ? null : 'No NDVI observations in the last 3 months.',
+      unavailableReason: count > 0 ? null : 'No crop health data in the last 3 months.',
       valueCount: count,
       colourFor: (id) => {
         const v = value(id)
         return v === null ? null : categoricalColour(v, bands, palette)
       },
-      valueText: (id) => fmt(value(id), 3),
+      // The class name ("Healthy"), not the index value.
+      valueText: (id) => {
+        const v = value(id)
+        if (v === null) return 'No data'
+        return (bands.find((b) => v >= b.min) ?? bands[bands.length - 1])?.label ?? 'No data'
+      },
       legend: {
-        title: 'NDVI band (server classification)',
-        heading: 'NDVI — Vegetation health',
+        title: 'Crop and vegetation health',
+        heading: 'Crop health',
         kind: 'categorical',
         items: [
           // The palette runs low→high; bands run high→low.
@@ -381,7 +383,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
         ],
         note: 'MODIS 16-day composite, district mean. Index −1 to 1; bare soil and water sit below 0.15.',
       },
-      height: { valueFor: value, domain: null, label: 'Height: NDVI, stretched over the values shown (taller = greener)' },
+      height: { valueFor: value, domain: null, label: 'Height: taller = greener' },
     }
   }
 
@@ -419,7 +421,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
       label: meta.label,
       source: meta.source,
       available: values.length > 0,
-      unavailableReason: values.length > 0 ? null : 'No land surface temperature observations in the last 3 months.',
+      unavailableReason: values.length > 0 ? null : 'No temperature data in the last 3 months.',
       valueCount: values.length,
       colourFor: (id) => {
         const v = value(id)
@@ -428,8 +430,8 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
       // Raw temperature, labelled as such. This layer is NOT an anomaly.
       valueText: (id) => fmt(value(id), 1, '°C'),
       legend: {
-        title: 'Daytime LST, °C (raw temperature, not anomaly)',
-        heading: 'Land surface temperature — day',
+        title: 'Daytime ground temperature, °C',
+        heading: 'Temperature',
         kind: 'gradient',
         items: scale
           ? [
@@ -442,7 +444,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
           : [NO_DATA_ITEM],
         note: 'Ramp stretched over the districts shown: there is no climate-independent "hot" threshold.',
       },
-      height: { valueFor: value, domain: null, label: 'Height: daytime LST, stretched over the values shown (taller = hotter)' },
+      height: { valueFor: value, domain: null, label: 'Height: taller = hotter' },
     }
   }
 
@@ -461,7 +463,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
       label: meta.label,
       source: meta.source,
       available: values.length > 0,
-      unavailableReason: values.length > 0 ? null : 'No CHIRPS rainfall observations in the last 3 months.',
+      unavailableReason: values.length > 0 ? null : 'No rainfall information in the last 3 months.',
       valueCount: values.length,
       colourFor: (id) => {
         const v = value(id)
@@ -475,7 +477,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
         return `${t.value.toFixed(1)} mm (sum of ${t.observations} stored day${t.observations === 1 ? '' : 's'})`
       },
       legend: {
-        title: 'Rainfall, mm over the last 3 months (stored CHIRPS days only)',
+        title: 'Total rainfall, mm',
         heading: 'Rainfall — last 3 months',
         kind: 'gradient',
         items: scale
@@ -489,7 +491,7 @@ export function buildLayerView(key: HazardLayerKey, data: LayerData): LayerView 
           : [NO_DATA_ITEM],
         note: 'Ramp stretched over the districts shown.',
       },
-      height: { valueFor: value, domain: null, label: 'Height: rainfall total, stretched over the values shown (taller = wetter)' },
+      height: { valueFor: value, domain: null, label: 'Height: taller = wetter' },
     }
   }
 

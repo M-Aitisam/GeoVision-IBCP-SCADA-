@@ -38,17 +38,17 @@ vi.mock('@/components/ui/Toast', () => ({
 
 const PAGES = [
   { key: 'dashboard', label: 'Overview', group: 'Situation', kind: 'route', default_min_role: 'viewer' },
-  { key: 'flood', label: 'Flood SCADA', group: 'Operations', kind: 'route', default_min_role: 'viewer' },
-  { key: 'nav.satellite', label: 'Satellite', group: 'Data', kind: 'sidebar', default_min_role: 'viewer' },
+  { key: 'predictions', label: 'Forecast', group: 'Analysis', kind: 'route', default_min_role: 'viewer' },
+  { key: 'nav.shortcut', label: 'Shortcut', group: 'Menu', kind: 'sidebar', default_min_role: 'viewer' },
   { key: 'admin.users', label: 'Users', group: 'Administration', kind: 'route', default_min_role: 'admin' },
 ]
 const ROLES = ['viewer', 'user', 'operator', 'admin']
 
 const defaults = () => ({
-  viewer: { dashboard: true, flood: true, 'nav.satellite': true, 'admin.users': false },
-  user: { dashboard: true, flood: true, 'nav.satellite': true, 'admin.users': false },
-  operator: { dashboard: true, flood: true, 'nav.satellite': true, 'admin.users': false },
-  admin: { dashboard: true, flood: true, 'nav.satellite': true, 'admin.users': true },
+  viewer: { dashboard: true, predictions: true, 'nav.shortcut': true, 'admin.users': false },
+  user: { dashboard: true, predictions: true, 'nav.shortcut': true, 'admin.users': false },
+  operator: { dashboard: true, predictions: true, 'nav.shortcut': true, 'admin.users': false },
+  admin: { dashboard: true, predictions: true, 'nav.shortcut': true, 'admin.users': true },
 })
 
 const { rolePages, saveRolePages } = vi.hoisted(() => ({
@@ -105,13 +105,31 @@ afterEach(() => {
 describe('the settings matrix', () => {
   it('renders a row per page and a column per configurable role', async () => {
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
     for (const page of PAGES) {
       for (const role of ROLES) {
         expect(cell(page.label, role)).toBeInTheDocument()
       }
     }
+  })
+
+  it('does not offer pages retired from the UI', async () => {
+    rolePages.mockResolvedValue({
+      pages: [
+        ...PAGES,
+        { key: 'admin.model_performance', label: 'ML Intelligence', group: 'Administration', kind: 'route', default_min_role: 'operator' },
+        { key: 'nav.satellite', label: 'Satellite', group: 'Data', kind: 'sidebar', default_min_role: 'viewer' },
+      ],
+      roles: ROLES,
+      permissions: defaults(),
+      defaults: defaults(),
+    })
+    renderPage()
+    await screen.findByText('Forecast')
+    expect(screen.queryByText('ML Intelligence')).not.toBeInTheDocument()
+    expect(screen.queryByText('Satellite')).not.toBeInTheDocument()
+    expect(screen.getByText(/4 pages × 4 roles/)).toBeInTheDocument()
   })
 
   it('warns that saving applies immediately, before the controls', async () => {
@@ -122,48 +140,48 @@ describe('the settings matrix', () => {
 
   it('marks a sidebar-only row as such, so it is not mistaken for a route guard', async () => {
     renderPage()
-    await screen.findByText('Satellite')
-    // The four anchor entries open a view inside /geovision; hiding one
+    await screen.findByText('Shortcut')
+    // A sidebar-only entry opens a view inside another page; hiding one
     // removes the shortcut, it does not guard a route.
     expect(screen.getByText('sidebar only')).toBeInTheDocument()
   })
 
   it('shows super_admin as checked and not editable', async () => {
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
     const fixed = screen.getByRole('checkbox', {
-      name: /Flood SCADA is always visible to super_admin/i,
+      name: /Forecast is always visible to super_admin/i,
     })
     expect(fixed).toBeChecked()
     expect(fixed).toBeDisabled()
     // Rendered rather than omitted: it has to be visible that the tier is not
     // merely defaulted to everything but cannot be changed.
-    expect(screen.queryByRole('checkbox', { name: /Flood SCADA visible to super_admin/ }))
+    expect(screen.queryByRole('checkbox', { name: /Forecast visible to super_admin/ }))
       .not.toBeInTheDocument()
   })
 
   it('keeps Save disabled until something actually changes', async () => {
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
     const save = screen.getByRole('button', { name: /save changes/i })
     expect(save).toBeDisabled()
 
-    await userEvent.click(cell('Flood SCADA', 'operator'))
+    await userEvent.click(cell('Forecast', 'operator'))
     expect(save).toBeEnabled()
   })
 
   it('hides a page from a role and sends the whole matrix', async () => {
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
-    await userEvent.click(cell('Flood SCADA', 'operator'))
+    await userEvent.click(cell('Forecast', 'operator'))
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(saveRolePages).toHaveBeenCalledTimes(1))
     const sent = saveRolePages.mock.calls[0][0]
-    expect(sent.operator.flood).toBe(false)
+    expect(sent.operator.predictions).toBe(false)
     // The whole matrix, not a diff: a partial save against a stale view would
     // reinstate whatever this tab last saw.
     expect(Object.keys(sent).sort()).toEqual([...ROLES].sort())
@@ -171,16 +189,16 @@ describe('the settings matrix', () => {
       expect(Object.keys(sent[role]).sort()).toEqual(PAGES.map((p) => p.key).sort())
     }
     // Nothing else moved.
-    expect(sent.admin.flood).toBe(true)
+    expect(sent.admin.predictions).toBe(true)
     expect(sent.operator.dashboard).toBe(true)
     await waitFor(() => expect(success).toHaveBeenCalled())
   })
 
   it('never offers a super_admin column to edit', async () => {
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
-    await userEvent.click(cell('Flood SCADA', 'operator'))
+    await userEvent.click(cell('Forecast', 'operator'))
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(saveRolePages).toHaveBeenCalled())
@@ -191,23 +209,23 @@ describe('the settings matrix', () => {
     rolePages.mockResolvedValue({
       pages: PAGES,
       roles: ROLES,
-      // Arriving with flood already withheld from operators.
+      // Arriving with the forecast already withheld from operators.
       permissions: {
         ...defaults(),
-        operator: { ...defaults().operator, flood: false },
+        operator: { ...defaults().operator, predictions: false },
       },
       defaults: defaults(),
     })
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
     const reset = screen.getByRole('button', { name: /reset to defaults/i })
     expect(reset).toBeEnabled()
-    expect(cell('Flood SCADA', 'operator')).not.toBeChecked()
+    expect(cell('Forecast', 'operator')).not.toBeChecked()
 
     await userEvent.click(reset)
 
-    expect(cell('Flood SCADA', 'operator')).toBeChecked()
+    expect(cell('Forecast', 'operator')).toBeChecked()
     // Nothing left to restore.
     expect(reset).toBeDisabled()
 
@@ -218,12 +236,12 @@ describe('the settings matrix', () => {
   it('reports a failed save instead of pretending it applied', async () => {
     saveRolePages.mockRejectedValue({
       isAxiosError: true,
-      response: { status: 400, data: { detail: 'Missing page keys for operator: flood' } },
+      response: { status: 400, data: { detail: 'Missing page keys for operator: predictions' } },
     })
     renderPage()
-    await screen.findByText('Flood SCADA')
+    await screen.findByText('Forecast')
 
-    await userEvent.click(cell('Flood SCADA', 'operator'))
+    await userEvent.click(cell('Forecast', 'operator'))
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(error).toHaveBeenCalled())

@@ -19,10 +19,9 @@ import UtcClock from '@/components/landing/UtcClock'
 
 // The same constants the landing hero pins to its base.
 const CONSTANTS = [
-  { k: '119', v: 'districts', s: 'FAO GAUL level 2' },
-  { k: '5', v: 'collections', s: 'optical · radar · thermal' },
-  { k: '10 m', v: 'finest resolution', s: 'Sentinel-1 / -2' },
-  { k: '3 yr', v: 'minimum baseline', s: 'before a z-score' },
+  { k: '119', v: 'districts', s: 'monitored' },
+  { k: '3', v: 'portals', s: 'admin · operator · field' },
+  { k: 'Field', v: 'reports', s: 'from officers on the ground' },
 ]
 
 export interface AuthShellProps {
@@ -33,9 +32,13 @@ export interface AuthShellProps {
   children: ReactNode
   /** Line under the form, e.g. the link to the other auth page. */
   footer?: ReactNode
+  /** Shown above the eyebrow, e.g. a link back to the portal choice. */
+  above?: ReactNode
+  /** Children are laid out without the raised form card (the portal chooser). */
+  bare?: boolean
 }
 
-export default function AuthShell({ eyebrow, title, subtitle, children, footer }: AuthShellProps) {
+export default function AuthShell({ eyebrow, title, subtitle, children, footer, above, bare }: AuthShellProps) {
   return (
     <div className="min-h-screen bg-canvas text-content lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       {/* ---- Form column ------------------------------------------------ */}
@@ -74,8 +77,9 @@ export default function AuthShell({ eyebrow, title, subtitle, children, footer }
           </Link>
         </header>
 
-        <div className="relative flex flex-1 flex-col justify-center py-10">
-          <div className="mx-auto w-full max-w-sm">
+        <div className="relative flex flex-1 flex-col justify-center py-6 lg:py-8">
+          <div className={bare ? 'mx-auto w-full max-w-md' : 'mx-auto w-full max-w-sm'}>
+            {above && <div className="mb-6">{above}</div>}
             <div className="flex items-center gap-3">
               <span aria-hidden="true" className="h-px w-8 bg-gradient-to-r from-[hsl(var(--gv-accent))] to-transparent" />
               <span className="text-micro font-semibold uppercase tracking-[0.22em] text-brand">{eyebrow}</span>
@@ -86,16 +90,20 @@ export default function AuthShell({ eyebrow, title, subtitle, children, footer }
             {/* The form sits on a raised surface with the landing page's
                 corner brackets, so it reads as one instrument, not loose
                 fields on a background. */}
-            <div className="gv-bracket mt-8 rounded-lg border border-line bg-surface/90 p-6 shadow-lg backdrop-blur-sm sm:p-7">
-              {children}
-            </div>
+            {bare ? (
+              <div className="mt-8">{children}</div>
+            ) : (
+              <div className="mt-8 rounded-lg border border-line bg-surface/90 p-6 shadow-lg backdrop-blur-sm sm:p-7">
+                {children}
+              </div>
+            )}
 
             {footer && <div className="mt-6 text-center text-caption text-content-subtle">{footer}</div>}
           </div>
         </div>
 
         <footer className="relative flex flex-wrap items-center justify-between gap-2 text-micro text-content-subtle">
-          <span>Indicators are derived from satellite measurement, not official warnings.</span>
+          <span>Drought levels are early indicators, not official warnings.</span>
           <span className="tracking-[0.18em]">
             <UtcClock />
           </span>
@@ -105,9 +113,9 @@ export default function AuthShell({ eyebrow, title, subtitle, children, footer }
       {/* ---- Hero panel (lg+) -------------------------------------------- */}
       <aside
         aria-hidden="true"
-        className="relative hidden overflow-hidden bg-[hsl(var(--gv-overlay))] text-white lg:flex lg:flex-col"
+        className="relative hidden overflow-hidden bg-[hsl(var(--gv-overlay))] text-white lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col"
       >
-        <div className="absolute inset-0 bg-gradient-to-br from-[#04101f] via-[#071b2e] to-[#020a14]" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#0b3d2a] via-[#0f5132] to-[#052e1c]" />
         <div
           className="pointer-events-none absolute inset-0 opacity-90"
           style={{
@@ -122,41 +130,29 @@ export default function AuthShell({ eyebrow, title, subtitle, children, footer }
           className="absolute -right-1/4 top-1/4 h-[60vh] w-[60vh] rounded-full blur-3xl"
           style={{ background: 'radial-gradient(circle, hsl(var(--gv-primary) / 0.28), transparent 65%)' }}
         />
-        <div className="gv-scanline absolute inset-0" />
 
-        <div className="relative flex flex-1 flex-col justify-between p-12 xl:p-16">
+        <div className="relative flex flex-1 flex-col justify-between p-10 xl:p-14">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="inline-flex items-center gap-2 rounded-sm border border-white/15 bg-white/[0.06] px-2.5 py-1 backdrop-blur">
               <span className="gv-pulse h-1.5 w-1.5 rounded-full bg-sev-ok" />
               <span className="text-micro font-semibold uppercase tracking-[0.2em] text-white/75">
-                Earth observation
+                Drought monitoring · Pakistan
               </span>
-            </span>
-            <span className="text-micro tracking-[0.2em] text-white/35">
-              24&#176;N–37&#176;N / 61&#176;E–77&#176;E
             </span>
           </div>
 
           <div>
             <p className="text-display font-semibold leading-[0.98] tracking-[-0.04em]">
-              We do not
+              Know early.
               <br />
-              guess where
-              <br />
-              <span className="relative inline-block">
-                <span className="bg-gradient-to-r from-[hsl(var(--gv-accent))] via-[hsl(var(--gv-accent))] to-[hsl(var(--gv-primary))] bg-clip-text text-transparent">
-                  it is failing.
-                </span>
-                <span className="absolute -bottom-2 left-0 h-px w-full bg-gradient-to-r from-[hsl(var(--gv-accent))] to-transparent" />
-              </span>
+              <span className="text-emerald-300">Act early.</span>
             </p>
             <p className="mt-8 max-w-md text-sm leading-relaxed text-white/60">
-              Optical and radar observations across every district of Pakistan, each scored
-              against its own multi-year baseline. Drought, flood, heat and crop stress as
-              traceable indices.
+              Drought conditions for every district of Pakistan, alerts when a district
+              needs attention, and reports from officers in the field, all in one place.
             </p>
 
-            <dl className="mt-10 grid max-w-xl grid-cols-4 divide-x divide-white/10 border-t border-white/10 pt-6">
+            <dl className="mt-10 grid max-w-xl grid-cols-3 divide-x divide-white/10 border-t border-white/10 pt-6">
               {CONSTANTS.map((c, i) => (
                 <div key={c.v} className={i === 0 ? 'pr-4' : 'px-4'}>
                   <dt className="gv-numeric text-xl font-semibold leading-none">{c.k}</dt>

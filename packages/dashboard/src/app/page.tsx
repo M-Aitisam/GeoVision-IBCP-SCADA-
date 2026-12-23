@@ -34,6 +34,7 @@ import type { LucideIcon } from 'lucide-react'
 import AnomalySignal from '@/components/landing/AnomalySignal'
 import GlobeHero from '@/components/landing/GlobeHero'
 import LandingNav from '@/components/landing/LandingNav'
+import PortalCards from '@/components/auth/PortalCards'
 import RevisitTimeline from '@/components/landing/RevisitTimeline'
 import { DISTRICTS, TOTAL_AREA_KM2, provinceCounts } from '@/components/landing/districts'
 import Reveal from '@/components/motion/Reveal'
@@ -50,64 +51,65 @@ const SOURCES = [
 ]
 
 type Status = 'operational' | 'evaluating' | 'validation' | 'config'
+// Short, plain badges. The detail behind each one sits in the card's note.
 const STATUS: Record<Status, { label: string; className: string }> = {
-  operational: { label: 'Operational', className: 'border-sev-ok/30 bg-sev-ok-soft text-sev-ok' },
-  evaluating: { label: 'Operational · under evaluation', className: 'border-brand/30 bg-brand/10 text-brand' },
-  validation: { label: 'Needs field validation', className: 'border-sev-watch/30 bg-sev-watch-soft text-sev-watch' },
-  config: { label: 'Delivery needs configuration', className: 'border-sev-watch/30 bg-sev-watch-soft text-sev-watch' },
+  operational: { label: 'Live', className: 'border-sev-ok/30 bg-sev-ok-soft text-sev-ok' },
+  evaluating: { label: 'In testing', className: 'border-brand/30 bg-brand/10 text-brand' },
+  validation: { label: 'Being checked in the field', className: 'border-sev-watch/30 bg-sev-watch-soft text-sev-watch' },
+  config: { label: 'Live in the app', className: 'border-sev-ok/30 bg-sev-ok-soft text-sev-ok' },
 }
 
-// What the platform does today, each with its honest status (see the module
-// reports for Phases 1 and 2).
+// What the platform does today, in plain words, each with its honest status
+// (see the module reports for Phases 1 and 2).
 const FEATURES: { title: string; body: string; icon: LucideIcon; tone: string; status: Status; note?: string }[] = [
   {
     title: 'Drought Monitoring',
-    body: 'A weekly drought hazard score for every district from vegetation (NDVI), rainfall anomaly (SPI) and land-surface temperature, each compared with that district’s own seasonal normal.',
+    body: 'Every week, each district gets a drought level based on rainfall, crop greenness and heat, compared with what is normal for that district at that time of year.',
     icon: Sun, tone: 'text-sev-watch', status: 'operational',
   },
   {
     title: 'AI Drought Forecasting',
-    body: 'A gradient-boosted model forecasts each district’s drought class seven days ahead, every day. Forecasts are scored against what actually happened and against a simple persistence baseline.',
+    body: 'A forecast of each district’s drought level for the week ahead, updated every day and checked against what really happened.',
     icon: BrainCircuit, tone: 'text-brand', status: 'evaluating',
-    note: 'It does not yet beat persistence on every class; the comparison is published, not hidden.',
+    note: 'Accuracy is still being improved, and the results are shown openly.',
   },
   {
     title: 'Flood Detection',
-    body: 'Newly inundated land mapped from Sentinel-1 radar by change detection, drawn as flood-extent polygons. Water that recurs in the same season, typically paddy irrigation, is flagged rather than counted as flood.',
+    body: 'Radar satellites see through cloud and show land that has newly gone under water. Fields that flood every season on purpose, like rice paddies, are not counted as floods.',
     icon: Waves, tone: 'text-domain-water', status: 'validation',
   },
   {
     title: 'Agricultural Stress Monitoring',
-    body: 'Crop stress per district from vegetation condition, rainfall deficit and heat, with the contribution of each input shown beside the score.',
+    body: 'Shows which districts’ crops are under stress from dry weather or heat, and what is causing it.',
     icon: Sprout, tone: 'text-domain-agriculture', status: 'operational',
   },
   {
     title: 'Combined District Risk',
-    body: 'Drought, flood, heat and crop stress fused into one ranked risk level per district, with the drivers behind every score.',
+    body: 'Drought, flood, heat and crop stress combined into one risk level per district, so the districts that need help most are at the top.',
     icon: Gauge, tone: 'text-domain-disaster', status: 'operational',
   },
   {
     title: 'Emergency and Risk Alerts',
-    body: 'Alerts raised only when a signal persists with enough confidence, deduplicated, tracked through a lifecycle and shown to the officers of the affected district.',
+    body: 'An alert is raised only when a problem lasts and the evidence is strong, and it goes to the officers of the affected district.',
     icon: Bell, tone: 'text-sev-high', status: 'config',
-    note: 'In-app alerts work today; email and push delivery switch on once their providers are configured.',
+    note: 'Email and SMS alerts are coming next.',
   },
 ]
 
 const WORKFLOW: { title: string; body: string; icon: LucideIcon }[] = [
-  { title: 'Satellite Data Collection', body: 'Rainfall, vegetation, temperature and radar products queried per district through Google Earth Engine.', icon: Satellite },
-  { title: 'Data Processing', body: 'Every observation quality-scored and compared with the district’s own multi-year baseline. Gaps stay gaps.', icon: Database },
-  { title: 'AI Analysis', body: 'Forecasting and detection models run on the processed record, with their accuracy measured against reality.', icon: Cpu },
-  { title: 'Risk Assessment', body: 'Hazard scores fused into a district risk level, each one traceable to its inputs.', icon: Gauge },
-  { title: 'Interactive Maps and Alerts', body: 'District maps for analysts, a dedicated dashboard for field officers, and alerts for the districts affected.', icon: MapIcon },
+  { title: 'Satellite Data Collection', body: 'Rainfall, crop greenness, temperature and radar images for every district, from public satellites.', icon: Satellite },
+  { title: 'Data Processing', body: 'Each reading is checked and compared with what is normal for that district. Missing data is never guessed.', icon: Database },
+  { title: 'AI Analysis', body: 'Models look for drought and flood signs, and their accuracy is measured against what really happened.', icon: Cpu },
+  { title: 'Risk Assessment', body: 'Each district gets one clear risk level, with the reasons behind it.', icon: Gauge },
+  { title: 'Interactive Maps and Alerts', body: 'Maps for the team, a simple dashboard for field officers, and alerts for the districts at risk.', icon: MapIcon },
 ]
 
 const ABOUT: { title: string; body: string; icon: LucideIcon }[] = [
-  { title: 'Satellite-based monitoring', body: 'Five public Earth-observation collections, optical, radar and thermal, read at source.', icon: Satellite },
-  { title: 'Artificial intelligence', body: 'Models that forecast drought and detect change, evaluated in the open.', icon: BrainCircuit },
-  { title: 'Geospatial intelligence', body: 'Every figure tied to a district boundary, a date and the scenes behind it.', icon: Globe2 },
-  { title: 'District-level monitoring', body: 'All 119 districts compared with their own history, not a national average.', icon: MapIcon },
-  { title: 'Disaster preparedness', body: 'Early indicators and field reporting that close the loop between orbit and ground.', icon: ShieldCheck },
+  { title: 'Satellite-based monitoring', body: 'Free public satellites that watch rainfall, crops, heat and water across Pakistan.', icon: Satellite },
+  { title: 'Artificial intelligence', body: 'Models that warn of drought and spot floods, with their accuracy shown openly.', icon: BrainCircuit },
+  { title: 'Geospatial intelligence', body: 'Every number is tied to a place on the map and a date.', icon: Globe2 },
+  { title: 'District-level monitoring', body: 'All 119 districts, each compared with its own normal, not a national average.', icon: MapIcon },
+  { title: 'Disaster preparedness', body: 'Early warnings, plus reports from officers on the ground to confirm them.', icon: ShieldCheck },
 ]
 
 const PROVINCE_COLOUR: Record<string, string> = {
@@ -167,7 +169,8 @@ function DistrictMap() {
 
 export default function Home() {
   const { isAuthenticated, user } = useAuth()
-  const start = isAuthenticated ? homeFor(user?.role) : '/login'
+  // Signed out, every "start" control scrolls to the three portal cards.
+  const start = isAuthenticated ? homeFor(user?.role) : '#portals'
   const provinces = provinceCounts()
 
   return (
@@ -220,10 +223,10 @@ export default function Home() {
             </div>
             <dl className="gv-stagger mt-12 grid max-w-lg grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-4">
               {[
-                { k: '119', v: 'districts' },
-                { k: '5', v: 'satellite collections' },
-                { k: '2016', v: 'records from' },
+                { k: '119', v: 'districts watched' },
+                { k: 'Daily', v: 'updates' },
                 { k: '7-day', v: 'drought forecast' },
+                { k: 'Field', v: 'reports from officers' },
               ].map((s) => (
                 <div key={s.v}>
                   <dt className="gv-numeric text-2xl font-semibold leading-none">{s.k}</dt>
@@ -235,11 +238,31 @@ export default function Home() {
           <div className="relative h-[46vh] min-h-[320px] lg:h-[78vh]">
             <GlobeHero />
             <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-micro tracking-wider text-white/35">
-              Points: the 119 monitored district centroids · green outline: the monitored region · orbit illustrative
+              Dots: the 119 districts we monitor
             </p>
           </div>
         </div>
       </section>
+
+      {/* PORTALS ========================================================= */}
+      {!isAuthenticated && (
+        <section id="portals" aria-labelledby="portals-heading" className="scroll-mt-14 bg-canvas py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="mx-auto max-w-2xl text-center">
+              <p className="text-micro font-semibold uppercase tracking-[0.22em] text-brand">Sign in</p>
+              <h2 id="portals-heading" className="mt-3 text-display-sm font-semibold tracking-[-0.025em]">
+                Choose your portal
+              </h2>
+              <p className="mt-3 text-sm leading-relaxed text-content-muted">
+                Each portal is built for one kind of account. Pick yours to sign in.
+              </p>
+            </div>
+            <div className="mt-12">
+              <PortalCards />
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* ABOUT =========================================================== */}
       <section id="about" className="scroll-mt-14 border-t border-line bg-canvas py-24">
@@ -251,10 +274,9 @@ export default function Home() {
                 Satellite evidence, district by district, for the people who act on it
               </h2>
               <p className="max-w-xl text-sm leading-relaxed text-content-muted">
-                GeoVision AI turns public satellite observations into district-level indicators of drought, flood,
-                heat and crop stress across Pakistan. Analysts see the national picture; field officers see their own
-                districts and report what they find on the ground, so satellite findings can be confirmed or
-                corrected.
+                GeoVision AI uses free satellite images to spot drought, floods, heat and crop stress in every
+                district of Pakistan. The team sees the whole country; field officers see their own districts and
+                report what they find on the ground, so every warning can be confirmed or corrected.
               </p>
             </div>
           </Reveal>
@@ -277,11 +299,11 @@ export default function Home() {
             <SectionLabel index="02">Platform capabilities</SectionLabel>
             <div className="mt-8 grid gap-6 lg:grid-cols-2 lg:items-end">
               <h2 className="max-w-2xl text-display-sm font-semibold tracking-[-0.025em]">
-                Seven capabilities, each with its real status
+                What GeoVision AI does
               </h2>
               <p className="max-w-xl text-sm leading-relaxed text-content-muted lg:justify-self-end">
-                Everything below runs in the platform today. Where a module still needs validation on the ground or
-                configuration to deliver, it says so.
+                Six tools that work together to warn early about drought and floods. Each one shows honestly how
+                ready it is.
               </p>
             </div>
           </Reveal>

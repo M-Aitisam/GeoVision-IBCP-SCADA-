@@ -15,6 +15,8 @@ import { Suspense, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
 import dynamic from 'next/dynamic'
+import LandDroughtSection from '@/components/drought/LandDroughtSection'
+import LandFloodSection from '@/components/flood/LandFloodSection'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import Button from '@/components/ui/Button'
 import { openRegion } from '@/store/intelligenceDrawer'
@@ -296,6 +298,8 @@ function RiskIndex() {
           </p>
         </div>
         {body}
+        {hazard === 'drought' && <LandDroughtSection selectedId={selectedId} />}
+        {hazard === 'flood' && <LandFloodSection selectedId={selectedId} />}
         {active.data?.disclaimer && <p className="text-micro text-content-subtle">{active.data.disclaimer}</p>}
       </PageBody>
     </AppShell>

@@ -6,6 +6,7 @@
 // water-fraction record, and the hazard history.
 import Link from 'next/link'
 import { Waves } from 'lucide-react'
+import LandFloodPanel from '@/components/flood/LandFloodPanel'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import { HazardHistoryChart, MetricChart } from '@/components/officer/charts'
 import { AsOf, HazardTile, NotAssigned, SectionTitle } from '@/components/officer/parts'
@@ -85,6 +86,8 @@ function Flood() {
         <MetricChart regionId={regionId} metric="water_fraction" dataset="sentinel1" title="Radar open-water fraction" days={730} colour="hsl(var(--gv-domain-water))" />
         <MetricChart regionId={regionId} metric="rainfall_mm" title="Daily rainfall (CHIRPS)" unit="mm" colour="hsl(var(--gv-domain-water))" />
       </div>
+
+      <LandFloodPanel regionId={regionId} base="officer" districtName={districtName(d.region)} />
     </div>
   )
 }

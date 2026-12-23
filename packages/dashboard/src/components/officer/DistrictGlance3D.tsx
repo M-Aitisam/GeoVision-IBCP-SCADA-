@@ -7,7 +7,7 @@
 // (/officer/map); without WebGL it falls back to the flat map.
 import type { FeatureCollection } from 'geojson'
 import { Mountain } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import DistrictMap3DLazy from '@/components/map/DistrictMap3DLazy'
 import { BasemapSwitch } from '@/components/fieldops/parts'
@@ -17,6 +17,7 @@ import { Panel } from '@/components/ui/Card'
 import { PanelLoading } from '@/components/ui/States'
 import { useOfficerMap } from '@/hooks/useOfficer'
 import type { LayerHeight } from '@/lib/hazardLayers'
+import type { ReportPin } from '@/lib/reportLocation'
 import { levelLabel } from '@/lib/officer'
 import { STEP_COLOURS, severityColour } from '@/lib/severity'
 import { QuickLink, SectionTitle } from './parts'
@@ -33,16 +34,29 @@ export default function DistrictGlance3D({
   regionId,
   onSelect,
   mapHref,
+  pin = null,
+  pinLabel,
+  onPick,
 }: {
   regionId: string
   onSelect: (regionId: string) => void
   mapHref: string
+  /** Report location to mark on the map. */
+  pin?: ReportPin | null
+  pinLabel?: string
+  /** Given on report pages: a click inside a district sets the report location. */
+  onPick?: (lat: number, lng: number) => void
 }) {
   const map = useOfficerMap()
   // Flat by default: districts drawn as coloured borders over the basemap.
   // The 3D view (filled columns) is one click away.
   const [flat, setFlat] = useState(true)
   const [basemap, setBasemap] = useState<BasemapStyle>('default')
+  // Only the flat map can show and pick a point: a GPS fix or typed
+  // coordinates bring it back so the pin is visible.
+  useEffect(() => {
+    if (pin && pin.source !== 'map') setFlat(true)
+  }, [pin])
 
   const hazards = map.data?.hazards
   const height = useMemo<LayerHeight>(
@@ -92,10 +106,24 @@ export default function DistrictGlance3D({
             colourFor={(id) => severityColour(levelOf(id))}
             labelFor={(p) => `${p.name ?? p.region_id}: ${levelLabel(levelOf(p.region_id))}`}
             selectedId={regionId}
-            onSelect={(id) => id && onSelect(id)}
+            onSelect={(id, at) => {
+              if (id) onSelect(id)
+              if (at && onPick) onPick(at.lat, at.lng)
+            }}
             styleKey="glance-2d"
             basemap={basemap}
             outline
+            focusPoint={
+              pin
+                ? {
+                    lat: pin.lat,
+                    lng: pin.lng,
+                    label: pinLabel ?? 'Report location',
+                    zoom: 15,
+                    keepView: pin.source === 'map',
+                  }
+                : null
+            }
             ariaLabel="Map of your assigned districts"
           />
         ) : (
@@ -122,6 +150,9 @@ export default function DistrictGlance3D({
           </span>
         ))}
         {!flat && <span className="ml-auto text-micro text-content-subtle">Column height = combined risk score</span>}
+        {flat && onPick && (
+          <span className="ml-auto text-micro text-content-subtle">Click inside your district to set the report location</span>
+        )}
       </div>
     </Panel>
   )

@@ -27,31 +27,38 @@ export interface MapLegendSpec {
   reason?: string | null
 }
 
-/** Legend for a district layer (the 2D and 3D district maps). */
+/**
+ * Legend for a district layer (the 2D and 3D district maps).
+ *
+ * Classification only: each colour and its name. Score ranges, how a score is
+ * computed and coverage counts are left off: the people reading the map need
+ * the class, not the method. (The ranges stay on the LayerView for the code
+ * and tests that need them.)
+ */
 export function legendForView(view: LayerView, { loading = false }: { loading?: boolean } = {}): MapLegendSpec {
+  const title = view.legend.title
+  const heading = view.legend.heading
   const base = {
     id: `layer:${view.key}`,
-    heading: view.legend.heading,
-    subtitle: view.legend.title,
+    heading,
+    // "Drought" over "Drought level" says the same thing twice.
+    subtitle: title && !title.toLowerCase().startsWith(heading.toLowerCase()) ? title : undefined,
     kind: view.legend.kind,
   }
   if (loading) return { ...base, status: 'loading', items: [] }
   if (!view.available) {
-    return { ...base, status: 'unavailable', items: [], reason: view.unavailableReason, footer: view.source }
+    return { ...base, status: 'unavailable', items: [], reason: view.unavailableReason }
   }
   return {
     ...base,
     status: 'ok',
-    items: view.legend.items,
-    note: view.legend.note,
-    footer: `${view.valueCount} district${view.valueCount === 1 ? '' : 's'} with data · ${view.source}`,
+    items: view.legend.items.map(({ label, colour }) => ({ label, colour })),
   }
 }
 
 /** Module 9.3 flood extent: one class only, so one colour only. */
 export function floodExtentLegend({
   colour,
-  thresholdDb,
   dates,
 }: {
   colour: string
@@ -67,23 +74,18 @@ export function floodExtentLegend({
         : `${sorted[0]} to ${sorted[sorted.length - 1]}`
   return {
     id: 'overlay:flood-extent',
-    heading: 'Flood extent — Sentinel-1',
+    heading: 'Flooded area',
     subtitle: period ? `Detected ${period}` : undefined,
     status: 'ok',
     kind: 'categorical',
     items: [
-      {
-        label: 'Newly inundated area',
-        colour,
-        range:
-          thresholdDb !== null && thresholdDb !== undefined
-            ? `VV < ${thresholdDb} dB`
-            : undefined,
-      },
+      // The radar threshold (thresholdDb) is not shown: it explains how the
+      // area was detected, not what the reader should know about it.
+      { label: 'Newly flooded land', colour },
       { label: 'Not drawn: no new water detected, or not assessed', colour: 'transparent' },
     ],
     // The extent is a single class; there is no depth or intensity to grade.
-    note: 'Pre-flood vs during-flood radar change. Permanent water (rivers, reservoirs) is not drawn. One class only: the radar gives extent, not depth.',
+    note: 'Land that is newly under water. Rivers and lakes are not drawn. Shows where water is, not how deep.',
   }
 }
 
@@ -105,7 +107,7 @@ export function reliefLegend({
   }
   if (terrain) {
     items.push({
-      label: `Terrain: measured elevation (SRTM-based AWS Terrain Tiles), vertical exaggeration ×${terrain.exaggeration}`,
+      label: `Terrain: measured elevation (height exaggerated ×${terrain.exaggeration})`,
       colour: 'transparent',
     })
   }

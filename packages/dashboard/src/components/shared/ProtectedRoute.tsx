@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { Loader2, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useMyPages } from '@/hooks/usePagePermissions'
-import { pageAllowed, pageKeyForPath } from '@/lib/pagePermissions'
+import { pageAllowed, pageKeyForPath, retiredRedirect } from '@/lib/pagePermissions'
 import { FIELD_OFFICER, isFieldOfficer, roleSatisfies } from '@/lib/roles'
 import Button from '@/components/ui/Button'
 
@@ -43,6 +43,9 @@ export default function ProtectedRoute({
   // the page's requests meanwhile, and hiding a page the account is entitled
   // to on every slow load would be the worse failure.
   const { keys: allowedPages } = useMyPages()
+  // A page retired from the UI sends everyone, super_admin included, on to
+  // its replacement. See RETIRED_ROUTES.
+  const retiredTo = retiredRedirect(pathname)
   const pageKey = pageKeyForPath(pathname)
   // /dashboard is where a withheld page redirects to, so it is the one page
   // that cannot be redirected away from: hiding it from a role would otherwise
@@ -80,6 +83,10 @@ export default function ProtectedRoute({
       router.replace('/officer')
       return
     }
+    if (retiredTo) {
+      router.replace(retiredTo)
+      return
+    }
     // A page the configured policy withholds is not an "Access restricted"
     // panel but a redirect: the page is not part of this role's console at
     // all, so explaining which roles may see it would disclose the policy to
@@ -87,7 +94,7 @@ export default function ProtectedRoute({
     if (!pagePermitted) {
       router.replace('/dashboard')
     }
-  }, [loading, isAuthenticated, officerElsewhere, pagePermitted, router])
+  }, [loading, isAuthenticated, officerElsewhere, retiredTo, pagePermitted, router])
 
   if (loading) {
     return (
@@ -100,7 +107,7 @@ export default function ProtectedRoute({
     )
   }
 
-  if (!isAuthenticated || officerElsewhere || !pagePermitted) {
+  if (!isAuthenticated || officerElsewhere || retiredTo || !pagePermitted) {
     // The effect above is already redirecting; render nothing meanwhile.
     return null
   }

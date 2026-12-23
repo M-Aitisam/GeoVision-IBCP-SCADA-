@@ -11,7 +11,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { forwardRef, useImperativeHandle } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const login = vi.fn()
 vi.mock('@/context/AuthContext', () => ({
@@ -41,10 +41,54 @@ vi.mock('@/components/auth/Captcha', () => ({
 }))
 
 import LoginPage from './page'
+import { PortalMismatchError, PORTALS } from '@/lib/portals'
+
+beforeEach(() => {
+  // Most cases are the form itself, reached through a chosen portal.
+  window.location.search = '?portal=operator'
+})
 
 afterEach(() => {
   vi.clearAllMocks()
   window.location.href = 'http://localhost/'
+  window.location.search = ''
+  sessionStorage.clear()
+})
+
+describe('portal choice', () => {
+  it('offers exactly Admin, Operator and Field Officer when no portal was chosen', () => {
+    window.location.search = ''
+    render(<LoginPage />)
+    expect(screen.getByRole('heading', { name: 'Choose your portal' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Admin login' })).toHaveAttribute('href', '/login?portal=admin')
+    expect(screen.getByRole('link', { name: 'Operator login' })).toHaveAttribute('href', '/login?portal=operator')
+    expect(screen.getByRole('link', { name: 'Field Officer login' })).toHaveAttribute('href', '/login?portal=field_officer')
+    expect(screen.getAllByRole('link', { name: / login$/ })).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+  })
+
+  it('names the chosen portal and links back to the choice', () => {
+    render(<LoginPage />)
+    expect(screen.getByText('Operator portal')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /choose a different portal/i })).toHaveAttribute('href', '/login')
+  })
+
+  it('shows the portal mismatch message when the account has another role', async () => {
+    login.mockRejectedValue(new PortalMismatchError(PORTALS[1]))
+    render(<LoginPage />)
+    await userEvent.type(screen.getByLabelText(/username/i), 'officer1')
+    await userEvent.type(screen.getByLabelText(/^password/i), 'a-good-password')
+    await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/cannot sign in to the Operator portal/)
+  })
+
+  it('remembers the portal across the Google redirect', async () => {
+    render(<LoginPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
+    await userEvent.click(screen.getByRole('button', { name: /continue with google/i }))
+    expect(sessionStorage.getItem('gv-portal')).toBe('operator')
+  })
 })
 
 describe('login page', () => {
@@ -80,7 +124,7 @@ describe('login page', () => {
     await userEvent.type(screen.getByLabelText(/^password/i), 'a-good-password')
     await userEvent.click(screen.getByRole('button', { name: 'Solve CAPTCHA' }))
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(login).toHaveBeenCalledWith('operator1', 'a-good-password', { id: 'c1', answer: 'K7QW3N' })
+    expect(login).toHaveBeenCalledWith('operator1', 'a-good-password', { id: 'c1', answer: 'K7QW3N' }, 'operator')
   })
 
   it('demands a fresh CAPTCHA after a failed attempt', async () => {

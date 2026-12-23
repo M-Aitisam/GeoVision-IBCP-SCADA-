@@ -86,15 +86,14 @@ describe('admin navigation visibility', () => {
 
   it('shows the admin-only sections to an admin', () => {
     expect(names('admin')).toContain('Users')
-    expect(names('admin')).toContain('Audit logs')
+    expect(names('admin')).toContain('Field Reports')
   })
 
   it('hides accounts and the audit log from an operator', () => {
     // An operator runs pipelines; reading colleagues' actions is a separate
     // privilege, and the backend enforces it with require_admin.
     expect(names('operator')).not.toContain('Users')
-    expect(names('operator')).not.toContain('Audit logs')
-    expect(names('operator')).toContain('Data quality')
+    expect(names('operator')).toContain('Field Reports')
   })
 
   it.each([null, undefined, 'user', 'viewer'])('hides every admin entry from %p', (role) => {

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import apiClient from '@/utils/axios'
 import { useAuth, User } from '@/context/AuthContext'
+import { PORTAL_STORAGE_KEY, PortalMismatchError } from '@/lib/portals'
 
 /**
  * Error codes the backend redirects here with.
@@ -102,7 +103,15 @@ function AuthCallbackInner() {
         { code }
       )
       .then((response) => {
-        loginWithToken(response.data.access_token, response.data.user, response.data.refresh_token)
+        // The portal chosen before leaving for Google (see the login page).
+        const portal = sessionStorage.getItem(PORTAL_STORAGE_KEY)
+        sessionStorage.removeItem(PORTAL_STORAGE_KEY)
+        try {
+          loginWithToken(response.data.access_token, response.data.user, response.data.refresh_token, portal)
+        } catch (err) {
+          if (!(err instanceof PortalMismatchError)) throw err
+          setError({ title: 'Wrong portal', message: err.message })
+        }
       })
       .catch(() => {
         // The exchange endpoint also refuses a code whose account was disabled
@@ -117,7 +126,7 @@ function AuthCallbackInner() {
 
   if (error) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
+      <div className="min-h-screen flex items-center justify-center bg-canvas">
         <div className="text-center max-w-sm px-4">
           <div className="text-red-500 text-5xl mb-4" aria-hidden="true">
             ⚠️
@@ -136,7 +145,7 @@ function AuthCallbackInner() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
+    <div className="min-h-screen flex items-center justify-center bg-canvas">
       <div className="text-center">
         <Loader2 className="w-10 h-10 text-brand animate-spin mx-auto mb-4" />
         <p className="text-content-muted font-medium">

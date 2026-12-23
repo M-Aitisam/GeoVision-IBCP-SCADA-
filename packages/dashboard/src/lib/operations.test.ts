@@ -99,7 +99,7 @@ describe('buildLayerView', () => {
   it('reports the drought layer unavailable, with a reason, when nothing is scored', () => {
     const view = buildLayerView('drought', { drought: new Map() })
     expect(view.available).toBe(false)
-    expect(view.unavailableReason).toMatch(/No drought scores/)
+    expect(view.unavailableReason).toMatch(/No drought information/)
     expect(view.colourFor('X')).toBeNull()
   })
 
@@ -107,8 +107,8 @@ describe('buildLayerView', () => {
     const view = buildLayerView('drought', { drought: new Map([['1', drought('1', 31, 'Severe')]]) })
     expect(view.available).toBe(true)
     expect(view.colourFor('1')).toBe(severityColour('Severe'))
-    expect(view.valueText('1')).toBe('Severe · 31/100')
-    expect(view.legend.title).toMatch(/higher = healthier/)
+    expect(view.valueText('1')).toBe('Severe')
+    expect(view.legend.title).toBe('Drought level')
   })
 
   it('treats SPI as unavailable when every score lacks it', () => {
@@ -121,15 +121,15 @@ describe('buildLayerView', () => {
     const rows = new Map([['1', hazard('1', null, 'INSUFFICIENT_DATA')]])
     const view = buildLayerView('risk', { risk: rows })
     expect(view.available).toBe(false)
-    expect(view.unavailableReason).toMatch(/INSUFFICIENT_DATA/)
+    expect(view.unavailableReason).toMatch(/not enough information/)
     expect(view.valueText('1')).toBe('Insufficient data')
   })
 
-  it('labels LST as raw temperature, not an anomaly', () => {
+  it('labels the temperature layer as plain daytime temperature', () => {
     const region = { region_id: '1', metrics: { lst_day_c: { value: 38.2 } } } as unknown as RegionSummary
     const view = buildLayerView('lst', { regions: new Map([['1', region]]) })
     expect(view.valueText('1')).toBe('38.2 °C')
-    expect(view.legend.title).toMatch(/raw temperature, not anomaly/)
+    expect(view.legend.title).toBe('Daytime ground temperature, °C')
   })
 })
 
@@ -379,7 +379,7 @@ describe('rainfall and heat layers', () => {
     const view = buildLayerView('heat', { heat: new Map([['1', hazard('1', 42, 'MODERATE')]]) })
     expect(view.available).toBe(true)
     expect(view.colourFor('1')).toBe(severityColour('MODERATE'))
-    expect(view.valueText('1')).toBe('Moderate · 42/100')
+    expect(view.valueText('1')).toBe('Moderate')
   })
 
   it('opens the map on the first layer that has data', () => {

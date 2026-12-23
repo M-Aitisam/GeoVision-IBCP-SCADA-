@@ -7,13 +7,16 @@
 // The auth flow itself is unchanged: the same useAuth().login and the same
 // backend Google OAuth redirect, both carrying the security code the backend
 // verifies for every role.
-import { useRef, useState } from 'react'
-import { ArrowRight, Eye, EyeOff } from 'lucide-react'
+import Link from 'next/link'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import Button from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import AuthShell from '@/components/auth/AuthShell'
 import Captcha, { type CaptchaHandle, type CaptchaValue } from '@/components/auth/Captcha'
+import PortalCards from '@/components/auth/PortalCards'
+import { PORTAL_STORAGE_KEY, PortalMismatchError, portalByKey, type Portal } from '@/lib/portals'
 
 import { API_URL } from '@/utils/axios'
 
@@ -26,6 +29,12 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [captcha, setCaptcha] = useState<CaptchaValue | null>(null)
   const captchaRef = useRef<CaptchaHandle>(null)
+  // Read from the address on mount rather than with useSearchParams, which a
+  // static export would make suspend the whole page.
+  const [portal, setPortal] = useState<Portal | null | undefined>(undefined)
+  useEffect(() => {
+    setPortal(portalByKey(new URLSearchParams(window.location.search).get('portal')))
+  }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -37,9 +46,11 @@ export default function LoginPage() {
     setLoading(true)
 
     try {
-      await login(username, password, captcha)
+      await login(username, password, captcha, portal?.key)
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Login failed')
+      setError(
+        err instanceof PortalMismatchError ? err.message : err.response?.data?.detail || 'Login failed'
+      )
       // Each code allows one attempt and the server has used it, so a retry
       // needs a new code.
       captchaRef.current?.reset()
@@ -53,6 +64,9 @@ export default function LoginPage() {
       setError('Please enter the security code shown in the image.')
       return
     }
+    // The callback page checks the account against this portal on return.
+    if (portal) sessionStorage.setItem(PORTAL_STORAGE_KEY, portal.key)
+    else sessionStorage.removeItem(PORTAL_STORAGE_KEY)
     const query = new URLSearchParams({ captcha_id: captcha.id, captcha_answer: captcha.answer })
     window.location.href = `${API_URL}/auth/google?${query}`
   }
@@ -61,16 +75,45 @@ export default function LoginPage() {
   // (ALLOW_SELF_REGISTRATION=False) and Google sign-in refuses any address an
   // administrator has not provisioned. The old "Register now" link in the
   // footer led to a form whose submit always ended in a 403.
+  const footer = (
+    <>
+      Accounts are issued by an administrator. Contact your system
+      administrator to request access.
+    </>
+  )
+
+  // Still reading the address: render nothing rather than flash the chooser.
+  if (portal === undefined) return null
+
+  if (portal === null) {
+    return (
+      <AuthShell
+        eyebrow="Welcome"
+        title="Choose your portal"
+        subtitle="Pick the portal that matches your account."
+        footer={footer}
+        bare
+      >
+        <PortalCards layout="stack" onChoose={(p) => setPortal(p)} />
+      </AuthShell>
+    )
+  }
+
   return (
     <AuthShell
-      eyebrow="Console access"
+      eyebrow={`${portal.title} portal`}
       title="Sign in"
-      subtitle="Welcome back. Sign in to the GeoVision operational console."
-      footer={
-        <>
-          Accounts are issued by an administrator. Contact your system
-          administrator to request access.
-        </>
+      subtitle={portal.description}
+      footer={footer}
+      above={
+        <Link
+          href="/login"
+          onClick={() => setPortal(null)}
+          className="inline-flex items-center gap-1.5 text-caption font-medium text-brand hover:underline"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          Choose a different portal
+        </Link>
       }
     >
       {error && (

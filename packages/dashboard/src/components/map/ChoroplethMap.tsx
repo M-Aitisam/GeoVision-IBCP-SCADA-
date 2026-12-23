@@ -86,16 +86,23 @@ function FocusRegion({
   geojson,
   regionId,
   skipInitial = false,
+  suppress = false,
 }: {
   geojson: FeatureCollection
   regionId: string | null
   /** Leave the district selected on open unfitted (a focus point owns the view). */
   skipInitial?: boolean
+  /** A focus point owns the view now: note the district but do not fit it. */
+  suppress?: boolean
 }) {
   const map = useMap()
   const last = useRef<string | null>(skipInitial ? regionId : null)
   useEffect(() => {
     if (!regionId || last.current === regionId) return
+    if (suppress) {
+      last.current = regionId
+      return
+    }
     const feature = geojson.features.find(
       (f) => (f.properties as RegionProps | null)?.region_id === regionId
     )
@@ -107,7 +114,7 @@ function FocusRegion({
         last.current = regionId
       }
     })
-  }, [geojson, regionId, map])
+  }, [geojson, regionId, map, suppress])
   return null
 }
 
@@ -118,6 +125,8 @@ export interface FocusPoint {
   label: string
   /** Leaflet zoom; street scale by default. */
   zoom?: number
+  /** Mark the point without moving the map (it was just clicked there). */
+  keepView?: boolean
 }
 
 export const FOCUS_ZOOM = 14
@@ -129,8 +138,9 @@ function FocusOnPoint({ point }: { point: FocusPoint }) {
   useEffect(() => {
     const key = `${point.lat},${point.lng}`
     if (last.current === key) return
-    map.setView([point.lat, point.lng], point.zoom ?? FOCUS_ZOOM)
     last.current = key
+    if (point.keepView) return
+    map.setView([point.lat, point.lng], point.zoom ?? FOCUS_ZOOM)
   }, [point, map])
   return null
 }
@@ -308,7 +318,12 @@ export default function ChoroplethMap({
         {overlay?.fitToOverlay && safeOverlay && safeOverlay.features.length > 0 && (
           <FitOverlay geojson={safeOverlay} fitKey={overlay.key} maxZoom={overlay.fitToOverlay.maxZoom} />
         )}
-        <FocusRegion geojson={safe} regionId={selectedId} skipInitial={Boolean(focusPoint)} />
+        <FocusRegion
+          geojson={safe}
+          regionId={selectedId}
+          skipInitial={Boolean(focusPoint)}
+          suppress={Boolean(focusPoint && !focusPoint.keepView)}
+        />
         {focusPoint && (
           <Pane name="map-focus" style={{ zIndex: 470 }}>
             <FocusOnPoint point={focusPoint} />

@@ -1,6 +1,7 @@
 // packages/dashboard/src/components/shell/navigation.test.ts
 import { describe, expect, it } from 'vitest'
 import { ADMIN_ITEMS, NAV_SECTIONS, isNavItemActive, navPath, visibleSections } from './navigation'
+import { RETIRED_ROUTES, retiredRedirect } from '@/lib/pagePermissions'
 
 const names = (role: string | null | undefined) =>
   visibleSections(role).flatMap((s) => s.items.map((i) => i.name))
@@ -8,34 +9,39 @@ const names = (role: string | null | undefined) =>
 const hrefs = (role: string | null | undefined) =>
   visibleSections(role).flatMap((s) => s.items.map((i) => i.href))
 
-describe('visibleSections', () => {
-  it('shows operator-only entries to admins and operators', () => {
-    expect(names('admin')).toContain('Data Pipeline')
-    expect(names('operator')).toContain('Data Pipeline')
+describe('the simplified menu', () => {
+  it('is seven plain destinations for an administrator, in this order', () => {
+    expect(names('admin')).toEqual([
+      'Home',
+      'Map',
+      'Forecast',
+      'Alerts',
+      'Field Reports',
+      'Districts',
+      'Users',
+    ])
   })
 
-  it('is case insensitive, since role casing varies across the API', () => {
-    expect(names('ADMIN')).toContain('Data Pipeline')
+  it('shows a super_admin the same seven, with no technical pages', () => {
+    expect(names('super_admin')).toEqual(names('admin'))
   })
 
-  // Failing closed matters: a viewer seeing an ingestion control they cannot
-  // use produces a confusing 403 rather than a clean absence.
-  it.each([null, undefined, 'viewer', 'nonsense'])(
-    'hides operator-only entries from %p',
+  it.each(['viewer', 'user', 'operator', 'admin', 'super_admin', null])(
+    'never lists a model, satellite, pipeline or placeholder page for %p',
     (role) => {
-      expect(names(role as string | null | undefined)).not.toContain('Data Pipeline')
-      expect(names(role as string | null | undefined)).not.toContain('System Status')
+      const listed = hrefs(role).map(navPath)
+      for (const path of listed) {
+        expect(retiredRedirect(path)).toBeNull()
+      }
+      expect(names(role)).not.toContain('Satellite')
+      expect(names(role)).not.toContain('Data Pipeline')
+      expect(names(role)).not.toContain('Model Overview')
     }
   )
 
-  it('still shows unrestricted entries to a viewer', () => {
-    expect(names('viewer')).toContain('GIS Command')
-    expect(names('viewer')).toContain('Overview')
-  })
-
-  it('drops sections that end up empty rather than rendering a bare heading', () => {
-    const sections = visibleSections('viewer')
-    expect(sections.every((s) => s.items.length > 0)).toBe(true)
+  it('lists every href once, so no route appears twice', () => {
+    const all = NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.href))
+    expect(new Set(all).size).toBe(all.length)
   })
 
   it('gives every entry a description, used as the sidebar tooltip', () => {
@@ -44,135 +50,76 @@ describe('visibleSections', () => {
   })
 })
 
-// The regression this guards against: the role ladder was added to the API and
-// to lib/roles.ts, but the filter here still did `roles.includes(role)`. Since
-// 'super_admin' is not the string 'admin', the entire Administration section
-// disappeared from the sidebar for the one account that outranks everyone.
-describe('the role ladder in the sidebar', () => {
-  const sectionLabels = (role: string) => visibleSections(role).map((s) => s.label)
-
-  it('shows a super_admin every administration entry', () => {
-    // Checked by href, not by name: ADMIN_ITEMS is the admin page's own tab
-    // strip, and its ML entry reaches the sidebar under the ML Intelligence
-    // group's label ('Model Overview') rather than its own, since listing both
-    // would put /admin/model-performance in the sidebar twice. Every
-    // administration route must still be reachable for the tier that outranks
-    // everyone — which is the regression this guards against.
-    const reachable = hrefs('super_admin')
-    for (const item of ADMIN_ITEMS) {
-      expect(reachable).toContain(item.href)
-    }
-    expect(sectionLabels('super_admin')).toContain('Administration')
-    expect(sectionLabels('super_admin')).toContain('ML Intelligence')
-  })
-
-  it('shows a super_admin everything a plain admin sees', () => {
-    expect(new Set(names('admin'))).toEqual(
-      new Set(names('super_admin').filter((n) => names('admin').includes(n)))
-    )
-    // Nothing an admin can reach is hidden from the tier above it.
-    for (const entry of names('admin')) {
-      expect(names('super_admin')).toContain(entry)
-    }
-  })
-
-  it('still shows a plain admin the admin-only entries', () => {
-    expect(names('admin')).toContain('Users')
-    expect(names('admin')).toContain('Audit logs')
-  })
-
-  it('hides admin-only entries from an operator but keeps the shared ones', () => {
+describe('visibleSections', () => {
+  it('shows Field Reports to operators but not Users', () => {
+    expect(names('operator')).toContain('Field Reports')
     expect(names('operator')).not.toContain('Users')
-    expect(names('operator')).not.toContain('Audit logs')
-    expect(names('operator')).toContain('System overview')
-    expect(names('operator')).toContain('Data quality')
   })
 
-  it.each(['user', 'viewer'])('hides the Administration section from %s', (role) => {
-    expect(sectionLabels(role)).not.toContain('Administration')
-  })
-
-  it('is case insensitive for the new tier too', () => {
+  it('is case insensitive, since role casing varies across the API', () => {
+    expect(names('ADMIN')).toContain('Users')
     expect(names('SUPER_ADMIN')).toContain('Users')
+  })
+
+  // Failing closed matters: a viewer seeing a review queue they cannot use
+  // produces a confusing 403 rather than a clean absence.
+  it.each([null, undefined, 'viewer', 'nonsense'])('hides restricted entries from %p', (role) => {
+    expect(names(role as string | null | undefined)).not.toContain('Field Reports')
+    expect(names(role as string | null | undefined)).not.toContain('Users')
+  })
+
+  it('still shows the shared entries to a viewer', () => {
+    expect(names('viewer')).toEqual(['Home', 'Map', 'Forecast', 'Alerts', 'Districts'])
+  })
+
+  it('drops sections that end up empty rather than rendering a bare heading', () => {
+    expect(visibleSections('viewer').every((s) => s.items.length > 0)).toBe(true)
   })
 })
 
-describe('workflow navigation', () => {
-  it('groups the sidebar as situation → analysis → operations → data → administration → ML', () => {
-    expect(NAV_SECTIONS.map((s) => s.label)).toEqual([
-      'Situation',
-      'Analysis',
-      'Operations',
-      'Data',
-      'Administration',
-      'ML Intelligence',
+describe('the admin tab strip', () => {
+  it('keeps the account and review pages, and no technical page', () => {
+    expect(ADMIN_ITEMS.map((i) => i.href)).toEqual([
+      '/admin/users',
+      '/admin/field-reports',
+      '/admin/field-operations',
+      '/admin/alerts',
+      '/admin/audit-logs',
+      '/admin/settings',
     ])
+    for (const item of ADMIN_ITEMS) expect(retiredRedirect(item.href)).toBeNull()
+  })
+})
+
+describe('retired routes', () => {
+  it.each([
+    ['/admin/', '/admin/field-reports'],
+    ['/admin/model-performance/', '/dashboard'],
+    ['/admin/model-performance/training/', '/dashboard'],
+    ['/admin/data-quality/', '/dashboard'],
+    ['/flood/', '/dashboard'],
+    ['/soil/', '/dashboard'],
+  ])('sends %s to %s', (path, to) => {
+    expect(retiredRedirect(path)).toBe(to)
   })
 
-  it('lists every href once, so no route appears twice', () => {
-    const hrefs = NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.href))
-    expect(new Set(hrefs).size).toBe(hrefs.length)
-  })
+  it.each(['/admin/users/', '/admin/field-reports/', '/dashboard/', '/geovision/', '/forecast/', null])(
+    'leaves %p alone',
+    (path) => {
+      expect(retiredRedirect(path)).toBeNull()
+    }
+  )
 
-  it('keeps admin-only entries admin-only after the move', () => {
-    expect(names('operator')).toContain('Data quality')
-    expect(names('operator')).not.toContain('Users')
-    expect(names('viewer')).not.toContain('Data quality')
+  it('matches a prefix only at a path boundary', () => {
+    expect(retiredRedirect('/admin/model-performance-notes')).toBeNull()
+    expect(RETIRED_ROUTES.length).toBeGreaterThan(0)
   })
+})
 
+describe('active state', () => {
   it('highlights only the plain entry for a shared page', () => {
     expect(isNavItemActive('/geovision', '/geovision/')).toBe(true)
     expect(isNavItemActive('/geovision?view=map', '/geovision/')).toBe(false)
-    expect(isNavItemActive('/geovision#satellite', '/geovision/')).toBe(false)
     expect(navPath('/geovision/risk-index?hazard=flood')).toBe('/geovision/risk-index')
-  })
-})
-
-describe('ML Intelligence navigation', () => {
-  it('has its own section with the six ML pages', () => {
-    const ml = NAV_SECTIONS.find((s) => s.label === 'ML Intelligence')
-    expect(ml?.items.map((i) => i.name)).toEqual([
-      'Model Overview',
-      'Training',
-      'Evaluation',
-      'Predictions',
-      'Feature Analysis',
-      'Model Versions',
-    ])
-  })
-
-  it('is hidden from viewers and plain users', () => {
-    expect(names('viewer')).not.toContain('Training')
-    expect(names('user')).not.toContain('Model Overview')
-    expect(names('operator')).toContain('Evaluation')
-  })
-})
-
-// Two different pages that both show forecasts: the end-user Forecast and the
-// admin model audit trail. Neither may be mistaken for, or hide, the other.
-describe('forecast pages', () => {
-  const sectionOf = (href: string) => NAV_SECTIONS.find((s) => s.items.some((i) => i.href === href))?.label
-
-  it.each(['viewer', 'user', 'operator', 'admin', 'super_admin'])(
-    'shows the Forecast (/forecast) to %s',
-    (role) => {
-      expect(hrefs(role)).toContain('/forecast')
-    }
-  )
-
-  it.each(['operator', 'admin', 'super_admin'])(
-    'shows the admin Predictions page to %s',
-    (role) => {
-      expect(hrefs(role)).toContain('/admin/model-performance/predictions')
-    }
-  )
-
-  it.each([null, 'viewer', 'user'])('hides the admin Predictions page from %p', (role) => {
-    expect(hrefs(role)).not.toContain('/admin/model-performance/predictions')
-  })
-
-  it('keeps them in separate sections', () => {
-    expect(sectionOf('/forecast')).toBe('Analysis')
-    expect(sectionOf('/admin/model-performance/predictions')).toBe('ML Intelligence')
   })
 })

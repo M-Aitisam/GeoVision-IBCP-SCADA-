@@ -14,7 +14,10 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 
-const STORAGE_KEY = 'ibcp-theme-preference'
+// v2: the light green theme. The old key held an automatic 'system' value for
+// every visitor, which kept dark-OS users in dark mode; a new key starts
+// everyone on light once, and an explicit choice is remembered from then on.
+const STORAGE_KEY = 'ibcp-theme-preference-v2'
 
 function resolve(theme: Theme): 'light' | 'dark' {
   if (theme === 'system') {
@@ -29,13 +32,14 @@ function applyTheme(resolved: 'light' | 'dark') {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>('system')
+  // Light by default; dark is an explicit choice from the toggle.
+  const [theme, setThemeState] = useState<Theme>('light')
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light')
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY) as Theme | null
-    const initial = stored && ['light', 'dark', 'system'].includes(stored) ? stored : 'system'
+    const initial = stored && ['light', 'dark', 'system'].includes(stored) ? stored : 'light'
     setThemeState(initial)
     const initialResolved = resolve(initial)
     setResolvedTheme(initialResolved)

@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { Bell, FilePlus2, CloudSun, Gauge, Satellite, Siren, Sprout, Waves } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
+import LandConditionsHero from '@/components/land/LandConditionsHero'
 import { MetricChart } from '@/components/officer/charts'
 import { AsOf, DatasetList, HazardTile, NotAssigned, QuickLink, ReportStatus, SectionTitle } from '@/components/officer/parts'
 import Badge from '@/components/ui/Badge'
@@ -55,6 +56,13 @@ function Overview() {
           </Link>
         </div>
       </section>
+
+      {/* Land-level drought and flood for this district, square by square. */}
+      <LandConditionsHero
+        base="officer"
+        regionId={card.region_id}
+        detailsHref={(id, h) => `/officer/${h}?region=${encodeURIComponent(id)}`}
+      />
 
       {/* What the satellites see: the districts in 3D, and the vegetation
           trend behind the drought and crop scores. */}

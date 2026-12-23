@@ -6,9 +6,8 @@
  * these through the Tailwind theme (see tailwind.config.js), never by writing
  * raw hex values — so a palette change happens here and nowhere else.
  *
- * Dark-first. An operations room is a dark room: a wall of white panels at 3am
- * is fatiguing and washes out the severity colours that the whole interface
- * depends on. Light is a complete, deliberate theme rather than an inversion.
+ * Light-first, in a soft green palette: a calm mint canvas, white cards and a
+ * leaf-green brand. Dark remains available from the theme toggle.
  *
  * Colours are HSL triplets without the hsl() wrapper so Tailwind can apply
  * opacity modifiers — `bg-surface/60` only works if the value is composable.
@@ -16,33 +15,31 @@
 
 :root {
   /* ---- Base surfaces (light theme) --------------------------------- */
-  --gv-canvas: 210 40% 98%;
+  --gv-canvas: 135 33% 96%;
   --gv-surface: 0 0% 100%;
-  --gv-surface-raised: 210 40% 99%;
-  --gv-surface-sunken: 210 40% 96%;
-  --gv-overlay: 222 47% 11%;
+  --gv-surface-raised: 135 40% 99%;
+  --gv-surface-sunken: 135 28% 93%;
+  --gv-overlay: 150 40% 10%;
 
   /* ---- Borders and separators --------------------------------------- */
-  --gv-border: 214 32% 88%;
-  --gv-border-strong: 214 25% 78%;
-  --gv-border-subtle: 214 32% 93%;
+  --gv-border: 138 20% 86%;
+  --gv-border-strong: 138 16% 74%;
+  --gv-border-subtle: 138 24% 92%;
 
   /* ---- Text ---------------------------------------------------------- */
-  --gv-text: 222 47% 11%;
-  --gv-text-muted: 215 20% 42%;
-  --gv-text-subtle: 215 16% 57%;
-  --gv-text-inverse: 210 40% 98%;
+  --gv-text: 150 35% 12%;
+  --gv-text-muted: 150 12% 36%;
+  --gv-text-subtle: 150 8% 52%;
+  --gv-text-inverse: 0 0% 100%;
 
   /* ---- Brand -----------------------------------------------------------
-   * Deep authority blue with a cyan signal accent. Chosen against the
-   * generic SaaS purple/indigo: this reads as instrumentation and orbital
-   * telemetry rather than as a startup product.
+   * Leaf green with a fresh mint accent.
    */
-  --gv-primary: 202 90% 34%;
-  --gv-primary-hover: 202 90% 28%;
+  --gv-primary: 145 63% 32%;
+  --gv-primary-hover: 145 65% 26%;
   --gv-primary-fg: 0 0% 100%;
-  --gv-accent: 187 85% 43%;
-  --gv-accent-soft: 187 70% 92%;
+  --gv-accent: 158 64% 40%;
+  --gv-accent-soft: 145 55% 92%;
 
   /* ---- Domain hues -----------------------------------------------------
    * The three intelligence domains the platform covers. Used for domain
@@ -58,8 +55,9 @@
    * "no basis to judge", green means "assessed and clear". Conflating them
    * would present an unassessed district as safe.
    */
-  --gv-ok: 152 62% 34%;
-  --gv-ok-soft: 152 55% 94%;
+  /* "Normal" is teal-green so it stays distinct from the green brand. */
+  --gv-ok: 168 70% 30%;
+  --gv-ok-soft: 168 55% 93%;
   --gv-watch: 38 92% 42%;
   --gv-watch-soft: 38 92% 94%;
   --gv-high: 24 90% 46%;
@@ -70,18 +68,17 @@
   --gv-unknown-soft: 215 25% 95%;
 
   /* ---- Elevation ------------------------------------------------------- */
-  --gv-shadow-sm: 0 1px 2px hsl(222 47% 11% / 0.06);
-  --gv-shadow: 0 2px 8px hsl(222 47% 11% / 0.08);
-  --gv-shadow-lg: 0 12px 32px hsl(222 47% 11% / 0.12);
-  --gv-ring: 202 90% 45%;
+  --gv-shadow-sm: 0 1px 3px hsl(150 30% 20% / 0.06), 0 1px 2px hsl(150 30% 20% / 0.04);
+  --gv-shadow: 0 4px 14px hsl(150 30% 20% / 0.08);
+  --gv-shadow-lg: 0 16px 40px hsl(150 30% 20% / 0.14);
+  --gv-ring: 145 63% 40%;
 
   /* ---- Geometry --------------------------------------------------------
-   * Tight radii. Large pill-shaped cards read as consumer software; an
-   * instrument panel wants crisp edges.
+   * Soft, rounded corners.
    */
-  --gv-radius: 6px;
-  --gv-radius-sm: 4px;
-  --gv-radius-lg: 10px;
+  --gv-radius: 10px;
+  --gv-radius-sm: 7px;
+  --gv-radius-lg: 16px;
 
   /* ---- Motion ---------------------------------------------------------- */
   --gv-duration-fast: 120ms;
@@ -101,35 +98,34 @@
 
 :root[data-theme='dark'],
 .dark {
-  --gv-canvas: 222 47% 7%;
-  --gv-surface: 222 40% 11%;
-  --gv-surface-raised: 220 36% 14%;
-  --gv-surface-sunken: 224 48% 5%;
-  --gv-overlay: 222 47% 4%;
+  --gv-canvas: 155 30% 7%;
+  --gv-surface: 155 25% 10%;
+  --gv-surface-raised: 155 22% 13%;
+  --gv-surface-sunken: 155 32% 5%;
+  --gv-overlay: 155 30% 4%;
 
-  --gv-border: 218 26% 21%;
-  --gv-border-strong: 216 22% 31%;
-  --gv-border-subtle: 220 30% 16%;
+  --gv-border: 152 16% 20%;
+  --gv-border-strong: 152 12% 30%;
+  --gv-border-subtle: 152 18% 15%;
 
-  --gv-text: 210 40% 96%;
-  --gv-text-muted: 215 20% 68%;
-  --gv-text-subtle: 215 16% 52%;
-  --gv-text-inverse: 222 47% 11%;
+  --gv-text: 140 20% 95%;
+  --gv-text-muted: 145 10% 68%;
+  --gv-text-subtle: 145 8% 52%;
+  --gv-text-inverse: 150 35% 10%;
 
-  /* Lifted for contrast against a dark canvas — the light-theme primary
-   * would be close to unreadable here. */
-  --gv-primary: 199 89% 52%;
-  --gv-primary-hover: 199 89% 62%;
-  --gv-primary-fg: 222 47% 8%;
-  --gv-accent: 187 92% 55%;
-  --gv-accent-soft: 187 60% 18%;
+  /* Lifted for contrast against a dark canvas. */
+  --gv-primary: 145 58% 50%;
+  --gv-primary-hover: 145 58% 60%;
+  --gv-primary-fg: 150 40% 8%;
+  --gv-accent: 158 60% 52%;
+  --gv-accent-soft: 150 35% 16%;
 
   --gv-domain-disaster: 14 90% 60%;
   --gv-domain-agriculture: 142 60% 52%;
   --gv-domain-water: 199 88% 58%;
 
-  --gv-ok: 152 58% 48%;
-  --gv-ok-soft: 152 45% 14%;
+  --gv-ok: 168 60% 46%;
+  --gv-ok-soft: 168 45% 14%;
   --gv-watch: 38 92% 58%;
   --gv-watch-soft: 38 60% 14%;
   --gv-high: 24 92% 60%;
@@ -142,7 +138,7 @@
   --gv-shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.4);
   --gv-shadow: 0 2px 10px hsl(0 0% 0% / 0.45);
   --gv-shadow-lg: 0 16px 40px hsl(0 0% 0% / 0.55);
-  --gv-ring: 199 89% 58%;
+  --gv-ring: 145 58% 55%;
 
   color-scheme: dark;
 }
@@ -285,7 +281,7 @@
 /* ---------------------------------------------------------------------------
  * Application density
  *
- * The signed-in app (anything inside AppShell, marked .gv-app) renders at 80%
+ * The signed-in app (anything inside AppShell, marked .gv-app) renders at 90%
  * of the browser's root size: the layout the operators chose by zooming to
  * 80%, without asking every user to zoom. Everything sized in rem scales with
  * it; the smallest text sizes carry pixel floors in tailwind.config.js. The
@@ -293,7 +289,7 @@
  * ------------------------------------------------------------------------- */
 
 html:has(.gv-app) {
-  font-size: 80%;
+  font-size: 90%;
 }
 
 /* Leaflet paints popups and tooltips white regardless of theme, while their

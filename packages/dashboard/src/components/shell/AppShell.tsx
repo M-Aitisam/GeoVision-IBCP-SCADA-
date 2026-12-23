@@ -11,7 +11,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
-import { LogOut, Menu, PanelLeftClose, PanelLeft, Satellite, Search, X } from 'lucide-react'
+import { Leaf, LogOut, Menu, PanelLeftClose, PanelLeft, Search, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useMyPages } from '@/hooks/usePagePermissions'
 import { cn } from '@/lib/cn'
@@ -44,7 +44,8 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   // leaves. `hovered` is the transient state. The reserved width in the layout
   // follows `pinnedOpen` alone, so the opened rail floats over the content
   // instead of reflowing the whole page every time the pointer crosses it.
-  const [pinnedOpen, setPinnedOpen] = useState(false)
+  // Open by default: the menu is short, and labels read better than icons.
+  const [pinnedOpen, setPinnedOpen] = useState(true)
   const [hovered, setHovered] = useState(false)
   const expanded = pinnedOpen || hovered
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -82,7 +83,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
               is drawn in both states. */}
           {i > 0 && <div className="gv-rule mx-3 mb-2.5" aria-hidden="true" />}
           {expanded && (
-            <p className="px-3 pb-1.5 text-micro font-semibold uppercase tracking-widest text-content-subtle">
+            <p className="px-4 pb-2 text-micro font-semibold uppercase tracking-wider text-content-subtle">
               {section.label}
             </p>
           )}
@@ -98,9 +99,9 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                     title={expanded ? item.description : item.name + ' - ' + item.description}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'group relative flex items-center gap-2.5 rounded px-2.5 py-1.5 text-label transition-colors duration-gv ease-gv',
+                      'group relative flex items-center gap-3 rounded px-3 py-2 text-sm transition-colors duration-gv ease-gv',
                       active
-                        ? 'bg-brand/10 font-medium text-brand'
+                        ? 'bg-brand/10 font-semibold text-brand'
                         : 'text-content-muted hover:bg-surface-sunken hover:text-content',
                       !expanded && 'justify-center px-0'
                     )}
@@ -112,7 +113,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                         className="absolute inset-y-1 left-0 w-0.5 rounded-full bg-brand"
                       />
                     )}
-                    <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <item.icon className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden="true" />
                     {expanded && <span className="truncate">{item.name}</span>}
                   </Link>
                 </li>
@@ -190,17 +191,17 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
                 landing page uses. */}
             <span
               aria-hidden="true"
-              className="gv-bracket relative flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-gradient-to-br from-brand to-accent ring-1 ring-inset ring-white/15"
+              className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-accent shadow-sm"
             >
-              <Satellite className="h-3.5 w-3.5 text-white" />
+              <Leaf className="h-4 w-4 text-white" />
             </span>
             {expanded && (
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold leading-tight tracking-tight">
                   GeoVision
                 </span>
-                <span className="gv-index block truncate text-micro uppercase text-content-subtle">
-                  Earth intelligence
+                <span className="block truncate text-micro text-content-subtle">
+                  Drought monitoring
                 </span>
               </span>
             )}
@@ -344,7 +345,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
           </div>
         </header>
 
-        <main id="main" className={cn('min-w-0 flex-1', flush ? '' : 'p-4')}>
+        <main id="main" className={cn('min-w-0 flex-1', flush ? '' : 'p-4 lg:p-6')}>
           {children}
         </main>
         {/* Mounted once per page: the drawer any module can open, and Ctrl+K. */}

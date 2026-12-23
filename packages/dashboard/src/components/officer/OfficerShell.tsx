@@ -22,7 +22,7 @@ import {
   Map as MapIcon,
   MapPin,
   Menu,
-  Satellite,
+  Leaf,
   Siren,
   UserRound,
   Waves,
@@ -180,7 +180,7 @@ function Brand() {
           aria-hidden="true"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-gradient-to-br from-brand to-accent ring-1 ring-inset ring-white/15"
         >
-          <Satellite className="h-4 w-4 text-white" />
+          <Leaf className="h-4 w-4 text-white" />
         </span>
         <span className="min-w-0">
           <span className="block text-sm font-semibold leading-tight">GeoVision AI</span>

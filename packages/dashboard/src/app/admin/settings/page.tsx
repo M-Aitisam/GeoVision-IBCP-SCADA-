@@ -30,6 +30,7 @@ import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useRolePages, useSaveRolePages } from '@/hooks/usePagePermissions'
+import { RETIRED_PAGE_KEYS } from '@/lib/pagePermissions'
 import type { PageKeyDef, PageMatrix } from '@/lib/pagePermissions'
 import { apiErrorMessage } from '@/utils/axios'
 import AdminNav from '../components/AdminNav'
@@ -87,7 +88,10 @@ function RolePagesEditor() {
     if (!data) return []
     const order: string[] = []
     const byGroup = new Map<string, PageKeyDef[]>()
+    // Pages retired from the UI are not offered: a toggle for a page nobody
+    // can open would only confuse. Their stored values are left untouched.
     for (const page of data.pages) {
+      if (RETIRED_PAGE_KEYS.has(page.key)) continue
       if (!byGroup.has(page.group)) {
         byGroup.set(page.group, [])
         order.push(page.group)
@@ -165,7 +169,7 @@ function RolePagesEditor() {
       <Panel>
         <PanelHeader
           title="Role page access"
-          subtitle={`${data.pages.length} pages × ${data.roles.length} roles. super_admin always sees everything and cannot be configured.`}
+          subtitle={`${grouped.reduce((n, g) => n + g.pages.length, 0)} pages × ${data.roles.length} roles. super_admin always sees everything and cannot be configured.`}
           actions={
             <>
               <Button

@@ -11,6 +11,8 @@ from .endpoints import (
     geovision,
     ingestion,
     intelligence,
+    landgrid_drought,
+    landgrid_flood,
     ml,
     ml_admin,
     ml_predict,
@@ -57,4 +59,20 @@ api_router.include_router(
 )
 api_router.include_router(
     drought.router, prefix="/features/drought", tags=["Drought Index"]
+)
+# Land-level (1 km) drought: same router for the admin/operator side and the
+# field officer side (officer tokens only reach /officer/*); both are scoped
+# to the caller's districts.
+api_router.include_router(
+    landgrid_drought.router, prefix="/features/landgrid-drought", tags=["Land Drought"]
+)
+api_router.include_router(
+    landgrid_drought.router, prefix="/officer/landgrid-drought", tags=["Land Drought (officer)"]
+)
+# Land-level (1 km) flood nowcast: same pattern as land drought.
+api_router.include_router(
+    landgrid_flood.router, prefix="/features/landgrid-flood", tags=["Land Flood"]
+)
+api_router.include_router(
+    landgrid_flood.router, prefix="/officer/landgrid-flood", tags=["Land Flood (officer)"]
 )

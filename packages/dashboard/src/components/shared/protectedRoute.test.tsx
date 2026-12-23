@@ -95,9 +95,9 @@ describe('ProtectedRoute role gate', () => {
 // principle; this says what this deployment permits. Both must pass.
 describe('ProtectedRoute page policy', () => {
   it('sends an operator to the dashboard when the page is withheld from them', async () => {
-    pathname = '/flood/'
-    // Every key the operator holds except 'flood'.
-    allowedPages = ['dashboard', 'geovision', 'soil']
+    pathname = '/forecast/'
+    // Every key the operator holds except 'predictions' (/forecast).
+    allowedPages = ['dashboard', 'geovision', 'geovision.alerts']
     renderAs('operator')
 
     // A redirect rather than the "Access restricted" panel: the page is not
@@ -108,7 +108,7 @@ describe('ProtectedRoute page policy', () => {
   })
 
   it('still admits a super_admin to a page withheld from everyone', async () => {
-    pathname = '/flood/'
+    pathname = '/forecast/'
     allowedPages = []
     renderAs('super_admin')
 
@@ -117,8 +117,8 @@ describe('ProtectedRoute page policy', () => {
   })
 
   it('admits the role once the page is permitted again', () => {
-    pathname = '/flood/'
-    allowedPages = ['flood']
+    pathname = '/forecast/'
+    allowedPages = ['predictions']
     renderAs('operator')
 
     expect(allowed()).toBe(true)
@@ -128,7 +128,7 @@ describe('ProtectedRoute page policy', () => {
   it('permits everything while the policy is still being fetched', () => {
     // Hiding a page the account is entitled to on every slow load would be a
     // worse failure than showing one for a moment that the API refuses anyway.
-    pathname = '/flood/'
+    pathname = '/forecast/'
     allowedPages = null
     renderAs('operator')
 
@@ -145,12 +145,20 @@ describe('ProtectedRoute page policy', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it('governs all six ML pages through the one shared key', async () => {
-    pathname = '/admin/model-performance/training/'
-    allowedPages = ['dashboard']
-    renderAs('operator', ['admin', 'operator'])
+  // Retired technical pages send everyone away, the super_admin included,
+  // whatever the policy says.
+  it.each([
+    ['/admin/model-performance/training/', '/dashboard'],
+    ['/admin/data-quality/', '/dashboard'],
+    ['/flood/', '/dashboard'],
+    ['/admin/', '/admin/field-reports'],
+  ])('redirects the retired page %s to %s, even for a super_admin', async (path, to) => {
+    pathname = path
+    allowedPages = null
+    renderAs('super_admin', ['admin', 'operator'])
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(to))
+    expect(allowed()).toBe(false)
   })
 
   it('refuses to redirect away from a withheld /dashboard, which would loop', () => {

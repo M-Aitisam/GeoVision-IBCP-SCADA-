@@ -83,9 +83,10 @@ export function useHierarchy() {
   })
 }
 
-export function useRegionGeometry() {
+export function useRegionGeometry(enabled = true) {
   return useQuery({
     queryKey: [ROOT, 'geometry'],
+    enabled,
     queryFn: () => geovisionApi.geometry(),
     // Boundaries are effectively static and the export is expensive; never
     // refetch them on a filter change.

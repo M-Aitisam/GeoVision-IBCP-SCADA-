@@ -11,6 +11,7 @@ import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerS
 import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
 import { NotAssigned, SectionTitle } from '@/components/officer/parts'
 import { ReportForm, ReportList } from '@/components/officer/reports'
+import { useReportPin } from '@/components/officer/useReportPin'
 import Button from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Card'
 import { PanelLoading } from '@/components/ui/States'
@@ -19,6 +20,7 @@ function Reports() {
   const { districts, regionId, select, profile } = useSelectedDistrict()
   const search = useSearchParams()
   const [formOpen, setFormOpen] = useState(search.get('new') === '1')
+  const loc = useReportPin(districts.map((d) => d.region_id), select)
 
   if (profile.isLoading) return <Panel flush><PanelLoading rows={6} /></Panel>
   if (!districts.length) return <NotAssigned />
@@ -27,7 +29,17 @@ function Reports() {
   return (
     <div className="space-y-5">
       {/* The same district map as the officer overview; picking a district on it fills the form. */}
-      <DistrictGlance3D regionId={mapRegion} onSelect={select} mapHref={`/officer/map?region=${encodeURIComponent(mapRegion)}`} />
+      <DistrictGlance3D
+        regionId={mapRegion}
+        onSelect={select}
+        mapHref={`/officer/map?region=${encodeURIComponent(mapRegion)}`}
+        pin={loc.pin}
+        pinLabel={loc.place.status === 'found' ? loc.place.name : undefined}
+        onPick={(lat, lng) => {
+          loc.setPin({ lat, lng, source: 'map' })
+          setFormOpen(true)
+        }}
+      />
       <Panel>
         <SectionTitle
           action={
@@ -46,7 +58,11 @@ function Reports() {
               kind="field_report"
               districts={districts}
               defaultRegion={regionId}
-              onRegionChange={select}
+              onRegionChange={loc.selectRegion}
+              pin={loc.pin}
+              place={loc.place}
+              pinOutside={loc.pinOutside}
+              onPin={loc.setPin}
               onDone={() => setFormOpen(false)}
             />
           </div>

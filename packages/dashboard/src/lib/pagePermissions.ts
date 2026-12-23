@@ -105,6 +105,45 @@ export function pageKeyForPath(pathname: string | null | undefined): string | nu
 }
 
 /**
+ * Technical pages retired from the UI: the model, data-pipeline and
+ * system-health pages, and the placeholder Flood SCADA and Soil modules. They
+ * are not in the menu, and opening one by URL sends every role, super_admin
+ * included, to `to`. The page code is kept: deleting an entry here restores
+ * the route.
+ */
+export const RETIRED_ROUTES: { path: string; prefix?: boolean; to: string }[] = [
+  // The old "System overview" was pipeline and model status.
+  { path: '/admin', to: '/admin/field-reports' },
+  { path: '/admin/model-performance', prefix: true, to: '/dashboard' },
+  { path: '/admin/data-quality', to: '/dashboard' },
+  { path: '/flood', to: '/dashboard' },
+  { path: '/soil', to: '/dashboard' },
+]
+
+/** The page-policy keys of the retired pages, left out of the Page access matrix. */
+export const RETIRED_PAGE_KEYS: ReadonlySet<string> = new Set([
+  'admin.overview',
+  'admin.model_performance',
+  'admin.data_quality',
+  'flood',
+  'soil',
+  'nav.satellite',
+  'nav.pipeline',
+  'nav.status',
+  'nav.district_map',
+])
+
+/** Where a retired page sends the visitor, or null for a page still in use. */
+export function retiredRedirect(pathname: string | null | undefined): string | null {
+  if (!pathname) return null
+  const clean = pathname !== '/' && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+  const hit = RETIRED_ROUTES.find((r) =>
+    r.prefix ? clean === r.path || clean.startsWith(`${r.path}/`) : clean === r.path
+  )
+  return hit?.to ?? null
+}
+
+/**
  * Whether `role` may see `key`.
  *
  * `matrix` is what the server reported for this account. Until it arrives it is

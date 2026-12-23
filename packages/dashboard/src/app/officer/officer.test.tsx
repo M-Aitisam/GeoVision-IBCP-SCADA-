@@ -41,6 +41,11 @@ vi.mock('@/context/AuthContext', () => ({
 }))
 vi.mock('@/components/shared/ProtectedRoute', () => ({ default: ({ children }: { children: ReactNode }) => <>{children}</> }))
 vi.mock('@/components/shared/ThemeToggle', () => ({ default: () => null }))
+// The land-level section has its own tests (lib/landConditions) and its own
+// API; here it is a stub so the overview's tiles are tested alone.
+vi.mock('@/components/land/LandConditionsHero', () => ({
+  default: ({ regionId }: { regionId?: string | null }) => <div data-testid="land-conditions">{regionId}</div>,
+}))
 
 import OverviewPage from './page'
 import AlertsPage from './alerts/page'

@@ -8,7 +8,7 @@
 // afterwards, so a failed photo (storage not configured, a dropped connection)
 // never costs the officer the report itself; the result says which photos did
 // not make it.
-import { Camera, Crosshair, ImageOff, Paperclip, X } from 'lucide-react'
+import { Camera, Crosshair, ImageOff, MapPin, Paperclip, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
@@ -27,6 +27,8 @@ import {
   type ReportDraft,
   type ReportErrors,
 } from '@/lib/officer'
+import { parsePin, type ReportPin } from '@/lib/reportLocation'
+import type { PlaceState } from './useReportPin'
 import officerApi, {
   CATEGORY_LABEL,
   type OfficerDistrict,
@@ -61,6 +63,10 @@ export function ReportForm({
   defaultRegion,
   onDone,
   onRegionChange,
+  pin = null,
+  place,
+  pinOutside = false,
+  onPin,
 }: {
   kind: Kind
   districts: OfficerDistrict[]
@@ -68,6 +74,14 @@ export function ReportForm({
   onDone?: (report: OfficerReport) => void
   /** Called when the officer picks a district in the form, so a map beside it can follow. */
   onRegionChange?: (regionId: string) => void
+  /** Report location shared with the map beside the form (see useReportPin). */
+  pin?: ReportPin | null
+  /** Place name found around the pin. */
+  place?: PlaceState
+  /** The pin is outside every assigned district. */
+  pinOutside?: boolean
+  /** Given when a map shares the location: GPS and typed coordinates move its pin. */
+  onPin?: (pin: ReportPin) => void
 }) {
   const toast = useToast()
   const options = useReportOptions()
@@ -93,6 +107,32 @@ export function ReportForm({
     }
   }, [defaultRegion, assignedKey])
 
+  // A point picked on the map or from GPS fills the coordinates; typed ones stay as typed.
+  useEffect(() => {
+    if (!pin || pin.source === 'typed') return
+    setDraft((d) => ({ ...d, latitude: pin.lat.toFixed(5), longitude: pin.lng.toFixed(5) }))
+  }, [pin])
+
+  // The area name fills Location details, unless the officer wrote their own.
+  const autoPlace = useRef<string | null>(null)
+  const foundPlace = place?.status === 'found' ? place.name : null
+  useEffect(() => {
+    if (!foundPlace) return
+    const previous = autoPlace.current
+    autoPlace.current = foundPlace
+    setDraft((d) => {
+      const current = d.location_description.trim()
+      if (current && current !== previous) return d
+      return { ...d, location_description: foundPlace }
+    })
+  }, [foundPlace])
+
+  const commitTyped = () => {
+    if (!onPin) return
+    const p = parsePin(draft.latitude, draft.longitude)
+    if (p && (!pin || pin.lat !== p.lat || pin.lng !== p.lng)) onPin({ ...p, source: 'typed' })
+  }
+
   const set = (key: keyof ReportDraft) => (e: { target: { value: string } }) =>
     setDraft((d) => ({ ...d, [key]: e.target.value }))
 
@@ -109,6 +149,8 @@ export function ReportForm({
           latitude: pos.coords.latitude.toFixed(5),
           longitude: pos.coords.longitude.toFixed(5),
         }))
+        // Moves the map beside the form to the officer, with a pin.
+        onPin?.({ lat: pos.coords.latitude, lng: pos.coords.longitude, source: 'gps' })
         setLocating(false)
       },
       (err) => {
@@ -127,6 +169,7 @@ export function ReportForm({
     e.preventDefault()
     if (sending.current) return
     const found = validateReport(draft, assigned, photos, limits)
+    if (pinOutside && !found.latitude) found.latitude = 'This point is outside your assigned districts.'
     setErrors(found)
     if (Object.keys(found).length) return
     sending.current = true
@@ -238,18 +281,19 @@ export function ReportForm({
       <div className="grid items-end gap-4 sm:grid-cols-[1fr_1fr_auto]">
         <Field label="Latitude" error={errors.latitude}>
           {({ id, describedBy, invalid }) => (
-            <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={draft.latitude} onChange={set('latitude')} placeholder="e.g. 30.1575" />
+            <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={draft.latitude} onChange={set('latitude')} onBlur={commitTyped} placeholder="e.g. 30.1575" />
           )}
         </Field>
         <Field label="Longitude" error={errors.longitude}>
           {({ id, describedBy, invalid }) => (
-            <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={draft.longitude} onChange={set('longitude')} placeholder="e.g. 71.5249" />
+            <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={draft.longitude} onChange={set('longitude')} onBlur={commitTyped} placeholder="e.g. 71.5249" />
           )}
         </Field>
         <Button type="button" variant="secondary" onClick={locate} loading={locating}>
           <Crosshair className="h-4 w-4" /> Use my location
         </Button>
       </div>
+      {onPin && <LocationNote pin={pin} place={place} outside={pinOutside} />}
 
       {kind === 'field_report' && (
         <Field label="Additional notes">
@@ -457,5 +501,34 @@ export function ReportDetail({
         )}
       </div>
     </Modal>
+  )
+}
+
+/** Under the coordinates: how to set them, and the area name found there. */
+function LocationNote({ pin, place, outside }: { pin: ReportPin | null; place?: PlaceState; outside: boolean }) {
+  let text: ReactNode = 'Click inside your district on the map above, use your location, or type coordinates.'
+  let tone = 'text-content-subtle'
+  if (pin && outside) {
+    text = 'This point is outside your assigned districts. Pick a point inside one of them.'
+    tone = 'text-sev-high'
+  } else if (pin && place?.status === 'loading') {
+    text = 'Finding the area name…'
+  } else if (pin && place?.status === 'found') {
+    text = (
+      <>
+        Area: <span className="font-medium text-content">{place.name}</span>
+      </>
+    )
+    tone = 'text-content-muted'
+  } else if (pin && place?.status === 'none') {
+    text = 'No place name is known here. Describe the spot in Location details.'
+  } else if (pin && place?.status === 'error') {
+    text = 'The area name could not be looked up. Describe the spot in Location details.'
+  }
+  return (
+    <p className={`-mt-2 inline-flex items-start gap-1.5 text-caption ${tone}`} role="status" aria-live="polite">
+      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{text}</span>
+    </p>
   )
 }

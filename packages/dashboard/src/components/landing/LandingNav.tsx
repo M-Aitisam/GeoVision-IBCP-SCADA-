@@ -70,7 +70,7 @@ export default function LandingNav() {
 
         <div className="ml-auto flex items-center gap-2 md:ml-0">
           <Link
-            href={isAuthenticated ? homeFor(user?.role) : '/login'}
+            href={isAuthenticated ? homeFor(user?.role) : '#portals'}
             className="gv-press rounded bg-white px-3.5 py-1.5 text-label font-semibold text-[hsl(var(--gv-overlay))] transition-colors duration-gv hover:bg-white/90"
           >
             {isAuthenticated ? 'Open dashboard' : 'Login'}

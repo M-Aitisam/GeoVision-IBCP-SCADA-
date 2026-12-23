@@ -22,6 +22,7 @@ import apiClient, {
   writeSession,
 } from '@/utils/axios'
 import { homeFor } from '@/lib/roles'
+import { portalByKey, PortalMismatchError, roleFitsPortal } from '@/lib/portals'
 
 export interface User {
   id: string
@@ -56,8 +57,10 @@ interface AuthContextType {
   user: User | null
   /** True until the stored session has been verified against the server. */
   loading: boolean
-  login: (username: string, password: string, captcha: CaptchaAnswer) => Promise<void>
-  loginWithToken: (token: string, user: User, refreshToken?: string) => void
+  /** `portal` (admin | operator | field_officer) refuses an account of another role. */
+  login: (username: string, password: string, captcha: CaptchaAnswer, portal?: string | null) => Promise<void>
+  /** Throws PortalMismatchError, without signing in, when the role does not fit `portal`. */
+  loginWithToken: (token: string, user: User, refreshToken?: string, portal?: string | null) => void
   logout: () => void
   /**
    * Re-read the session from /auth/me.
@@ -127,6 +130,20 @@ function landingPathFor(user: User): string {
   // Otherwise field officers land on their own dashboard, everyone else on the
   // main one.
   return user.must_change_password ? CHANGE_PASSWORD_PATH : homeFor(user.role)
+}
+
+/**
+ * Throws, before any session is stored, when the account's role does not fit
+ * the chosen portal. The just-issued refresh token is revoked so the refused
+ * sign-in leaves nothing usable behind.
+ */
+function refusePortalMismatch(user: User, refreshToken: string | undefined, portal: string | null | undefined) {
+  const chosen = portalByKey(portal)
+  if (!chosen || roleFitsPortal(user.role, chosen.key)) return
+  if (refreshToken) {
+    void apiClient.post('/auth/logout', { refresh_token: refreshToken }).catch(() => undefined)
+  }
+  throw new PortalMismatchError(chosen)
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -207,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const login = useCallback(
-    async (username: string, password: string, captcha: CaptchaAnswer) => {
+    async (username: string, password: string, captcha: CaptchaAnswer, portal?: string | null) => {
       // The token endpoint is OAuth2 password flow: form-encoded, not JSON.
       const form = new URLSearchParams()
       form.append('username', username)
@@ -218,6 +235,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data } = await apiClient.post('/auth/token', form, {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       })
+      refusePortalMismatch(data.user, data.refresh_token, portal)
       writeSession(data.access_token, data.user, data.refresh_token)
       setUser(data.user)
       router.push(landingPathFor(data.user))
@@ -226,7 +244,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const loginWithToken = useCallback(
-    (token: string, userData: User, refreshToken?: string) => {
+    (token: string, userData: User, refreshToken?: string, portal?: string | null) => {
+      refusePortalMismatch(userData, refreshToken, portal)
       writeSession(token, userData, refreshToken)
       setUser(userData)
       router.push(landingPathFor(userData))

@@ -5,6 +5,7 @@
 // driving it, the 7-day AI forecast with its class probabilities, and the
 // vegetation, rainfall and temperature records behind both.
 import { CloudSun } from 'lucide-react'
+import LandDroughtPanel from '@/components/drought/LandDroughtPanel'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import { HazardHistoryChart, MetricChart } from '@/components/officer/charts'
 import { ContributorList, ForecastPanel } from '@/components/officer/insights'
@@ -68,6 +69,8 @@ function Drought() {
         <MetricChart regionId={regionId} metric="rainfall_mm" title="Daily rainfall (CHIRPS)" unit="mm" colour="hsl(var(--gv-domain-water))" />
         <MetricChart regionId={regionId} metric="lst_day_c" title="Daytime land surface temperature" unit="°C" colour="hsl(var(--gv-domain-disaster))" />
       </div>
+
+      <LandDroughtPanel regionId={regionId} base="officer" districtName={districtName(d.region)} />
     </div>
   )
 }

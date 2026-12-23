@@ -119,29 +119,24 @@ describe('TehsilMap legend and 3D view', () => {
 
   it('shows the legend of the active layer in the top-right stack and swaps it on layer change', () => {
     render(<TehsilMap />)
-    expect(legend().getByText('Drought — Module 9.2 score')).toBeInTheDocument()
-    expect(legend().getByText('80–100')).toBeInTheDocument()
+    expect(legend().getByText('Drought')).toBeInTheDocument()
+    expect(legend().getByText('Extreme')).toBeInTheDocument()
+    // Class names only: no score ranges, formula or coverage line.
+    expect(legend().queryByText('80–100')).not.toBeInTheDocument()
+    expect(legend().queryByText(/NDVI|SPI|LST|districts with data/)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('radio', { name: /^NDVI/ }))
-    expect(legend().getByText('NDVI — Vegetation health')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /^Crop health/ }))
+    expect(legend().getByText('Crop health')).toBeInTheDocument()
     expect(legend().getByText('Very low / bare')).toBeInTheDocument()
-    expect(legend().getByText('≥ 0.60')).toBeInTheDocument()
+    expect(legend().queryByText('≥ 0.60')).not.toBeInTheDocument()
     // Never the previous layer's legend.
-    expect(legend().queryByText('Drought — Module 9.2 score')).not.toBeInTheDocument()
+    expect(legend().queryByText('Drought')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('radio', { name: /^Crop stress/ }))
-    expect(legend().getByText('Agricultural stress — crop condition')).toBeInTheDocument()
+    expect(legend().getByText('Crop stress')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('radio', { name: /^Risk/ }))
-    expect(legend().getByText('Combined multi-hazard risk')).toBeInTheDocument()
-  })
-
-  it('says NDWI has no data instead of showing a colour scale', () => {
-    render(<TehsilMap />)
-    fireEvent.click(screen.getByRole('radio', { name: /^NDWI/ }))
-    const card = screen.getByRole('region', { name: 'Legend: NDWI — Water index' })
-    expect(within(card).getByText('No data to show for this layer')).toBeInTheDocument()
-    expect(within(card).queryByText('No data')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /^Overall risk/ }))
+    expect(legend().getByText('Overall risk (all hazards)')).toBeInTheDocument()
   })
 
   it('adds a separate card for the flood extent overlay', () => {
@@ -153,18 +148,18 @@ describe('TehsilMap legend and 3D view', () => {
       },
     ]
     render(<TehsilMap initialLayer="flood" />)
-    expect(legend().getByText('Flood — hazard level')).toBeInTheDocument()
-    expect(legend().getByText('Flood extent — Sentinel-1')).toBeInTheDocument()
-    expect(legend().getByText('VV < -15 dB')).toBeInTheDocument()
+    expect(legend().getByText('Flood risk')).toBeInTheDocument()
+    expect(legend().getByText('Flooded area')).toBeInTheDocument()
+    expect(legend().queryByText(/dB/)).not.toBeInTheDocument()
   })
 
   it('collapses a legend card to its heading', () => {
     render(<TehsilMap />)
-    const toggle = legend().getByRole('button', { name: /Drought — Module 9.2 score/ })
+    const toggle = legend().getByRole('button', { name: /^Drought/ })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(legend().queryByText('80–100')).not.toBeInTheDocument()
+    expect(legend().queryByText('Extreme')).not.toBeInTheDocument()
   })
 
   it('switches to the 3D map, with columns on and terrain off, and explains both', () => {
@@ -175,7 +170,7 @@ describe('TehsilMap legend and 3D view', () => {
     expect(map).toHaveAttribute('data-columns', 'true')
     expect(map).toHaveAttribute('data-terrain', 'false')
     expect(legend().getByText('3D view')).toBeInTheDocument()
-    expect(legend().getByText('Height: 100 − drought score (taller = drier)')).toBeInTheDocument()
+    expect(legend().getByText('Height: taller = drier')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '3D relief' }))
     expect(screen.getByTestId('map-3d')).toHaveAttribute('data-terrain', 'true')
@@ -225,10 +220,10 @@ describe('TehsilMap map controls', () => {
 
   it('keeps the hazard layer and its legend when the basemap changes', () => {
     render(<TehsilMap />)
-    fireEvent.click(screen.getByRole('radio', { name: /^Risk/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /^Overall risk/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Hybrid' }))
-    expect(legend().getByText('Combined multi-hazard risk')).toBeInTheDocument()
-    expect(screen.getByTestId('map-2d')).toHaveAttribute('aria-label', 'District map, Risk layer')
+    expect(legend().getByText('Overall risk (all hazards)')).toBeInTheDocument()
+    expect(screen.getByTestId('map-2d')).toHaveAttribute('aria-label', 'District map, Overall risk layer')
   })
 
   it('filters the map and the search list to one province', () => {

@@ -36,9 +36,18 @@ describe('landing page', () => {
     for (const label of ['Home', 'About', 'Features', 'Technology', 'Contact']) {
       expect(within(nav).getByRole('link', { name: label })).toBeInTheDocument()
     }
-    for (const link of screen.getAllByRole('link', { name: 'Login' })) expect(link).toHaveAttribute('href', '/login')
-    expect(screen.getByRole('link', { name: /Get Started/ })).toHaveAttribute('href', '/login')
+    for (const link of screen.getAllByRole('link', { name: 'Login' })) expect(link).toHaveAttribute('href', '#portals')
+    expect(screen.getByRole('link', { name: /Get Started/ })).toHaveAttribute('href', '#portals')
     expect(screen.getByRole('link', { name: 'Explore Platform' })).toHaveAttribute('href', '#features')
+  })
+
+  it('offers three portals when signed out, and none for viewer accounts', () => {
+    render(<Home />)
+    expect(screen.getByRole('heading', { name: 'Choose your portal' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Admin login' })).toHaveAttribute('href', '/login?portal=admin')
+    expect(screen.getByRole('link', { name: 'Operator login' })).toHaveAttribute('href', '/login?portal=operator')
+    expect(screen.getByRole('link', { name: 'Field Officer login' })).toHaveAttribute('href', '/login?portal=field_officer')
+    expect(screen.getAllByRole('link', { name: / login$/ })).toHaveLength(3)
   })
 
   it('sends a signed-in field officer to the officer dashboard', () => {
@@ -58,9 +67,9 @@ describe('landing page', () => {
       'Combined District Risk', 'Emergency and Risk Alerts']) {
       expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
     }
-    expect(screen.getAllByText('Needs field validation')).toHaveLength(1)
+    expect(screen.getAllByText('Being checked in the field')).toHaveLength(1)
     expect(screen.queryByRole('heading', { name: 'Building Damage Assessment' })).not.toBeInTheDocument()
-    expect(screen.getByText('Delivery needs configuration')).toBeInTheDocument()
+    expect(screen.getByText('Email and SMS alerts are coming next.')).toBeInTheDocument()
   })
 
   it('shows the five-step workflow and the 119 districts from real data', () => {

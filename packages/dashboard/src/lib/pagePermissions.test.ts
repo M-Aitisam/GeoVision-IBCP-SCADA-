@@ -111,21 +111,16 @@ describe('the sidebar under a configured policy', () => {
     visibleSections(role, keys).flatMap((s) => s.items.map((i) => i.name))
 
   it('hides a page withheld from the role', () => {
-    const permitted = ['dashboard', 'geovision', 'soil']
-    expect(names('operator', permitted)).not.toContain('Flood SCADA')
-    expect(names('operator', permitted)).toContain('Soil & Crop')
+    const permitted = ['dashboard', 'geovision']
+    expect(names('operator', permitted)).not.toContain('Forecast')
+    expect(names('operator', permitted)).toContain('Map')
   })
 
   it('shows a super_admin everything regardless of the policy', () => {
     const withNothing = names('super_admin', [])
     expect(withNothing).toEqual(names('super_admin', null))
-    expect(withNothing).toContain('Flood SCADA')
-    expect(withNothing).toContain('Settings')
-  })
-
-  it('keeps Settings visible to a super_admin when every key is withheld', () => {
-    // It carries no key, so the policy cannot reach it.
-    expect(names('super_admin', [])).toContain('Settings')
+    expect(withNothing).toContain('Forecast')
+    expect(withNothing).toContain('Users')
   })
 
   it('never shows Settings to a plain admin, policy or not', () => {
@@ -141,27 +136,8 @@ describe('the sidebar under a configured policy', () => {
     expect(names('viewer', ['admin.users', 'dashboard'])).not.toContain('Users')
   })
 
-  it('hides the four anchors independently of /geovision itself', () => {
-    const permitted = ['geovision', 'dashboard']
-    const visible = names('operator', permitted)
-    expect(visible).toContain('GIS Command')
-    expect(visible).not.toContain('Satellite')
-    expect(visible).not.toContain('Data Pipeline')
-    expect(visible).not.toContain('System Status')
-    expect(visible).not.toContain('District Map')
-  })
-
-  it('hides all six ML entries together, since they share one key', () => {
-    const permitted = ['dashboard', 'admin.overview']
-    const visible = names('admin', permitted)
-    for (const item of ML_ITEMS) {
-      expect(visible).not.toContain(item.name)
-    }
-    // And shows all six when the key is permitted.
-    const withMl = names('admin', [...permitted, 'admin.model_performance'])
-    for (const item of ML_ITEMS) {
-      expect(withMl).toContain(item.name)
-    }
+  it('hides the Map when /geovision is withheld', () => {
+    expect(names('operator', ['dashboard'])).not.toContain('Map')
   })
 
   it('drops a section that the policy empties rather than leaving a heading', () => {

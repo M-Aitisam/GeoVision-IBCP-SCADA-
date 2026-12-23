@@ -16,7 +16,7 @@ export function Panel({ className, flush, ...props }: PanelProps) {
   return (
     <div
       className={cn(
-        'rounded border border-line bg-surface',
+        'rounded-lg border border-line bg-surface shadow-sm',
         flush ? 'overflow-hidden' : 'p-4',
         className
       )}
@@ -43,12 +43,12 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        'flex items-start justify-between gap-3 border-b border-line-subtle px-4 py-2.5',
+        'flex items-start justify-between gap-3 border-b border-line-subtle px-5 py-3.5',
         className
       )}
     >
       <div className="min-w-0">
-        <h2 className="truncate text-label font-semibold uppercase tracking-wider text-content-muted">
+        <h2 className="truncate text-sm font-semibold text-content">
           {title}
         </h2>
         {subtitle && (

@@ -47,7 +47,8 @@ export function crumbsFor(pathname: string | null): Crumb[] {
   // GeoVision AI / Administration / Users rather than hiding the section.
   if (path.startsWith('/admin')) {
     const isRoot = path === '/admin'
-    trail.push({ label: 'Administration', href: isRoot ? undefined : '/admin' })
+    // Not a link: /admin itself is retired and only redirects.
+    trail.push({ label: 'Administration' })
     // ML pages: Administration / ML Intelligence / <page>.
     if (path.startsWith('/admin/model-performance')) {
       const isMlRoot = path === '/admin/model-performance'
