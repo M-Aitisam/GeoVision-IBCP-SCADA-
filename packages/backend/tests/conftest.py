@@ -198,6 +198,14 @@ def base_record() -> ObservationRecord:
 
 
 @pytest.fixture(autouse=True)
+def _no_redis(monkeypatch):
+    """Tests never touch a developer's Redis. Tests of it set their own client."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "REDIS_URL", "")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_response_cache():
     """Endpoint answers are cached in-process (app.core.cache). Each test
     builds its own data, so one test's cached answer must never reach the
