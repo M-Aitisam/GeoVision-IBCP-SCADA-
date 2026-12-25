@@ -100,7 +100,7 @@ def _mean(names):
 
 def _era5(col):
     m = col.mean()
-    s = col.sum()
+    s = col.sum()   
     return ee().Image.cat([
         m.select("temperature_2m_max").subtract(273.15),
         m.select("temperature_2m_min").subtract(273.15),

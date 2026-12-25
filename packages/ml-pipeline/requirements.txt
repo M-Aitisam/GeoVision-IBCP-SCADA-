@@ -7,7 +7,7 @@ earthengine-api==1.4.3
 
 # Geospatial / Remote Sensing
 geopandas==1.0.1
-rasterio==1.4.2
+rasterio==1.5.2
 xarray==2024.10.0
 netcdf4==1.7.2
 
