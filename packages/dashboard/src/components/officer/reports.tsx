@@ -16,7 +16,7 @@ import { Modal } from '@/components/ui/Dialog'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
-import { useMyReports, useReport, useReportOptions, useSubmitReport } from '@/hooks/useOfficer'
+import { useMyReports, useReport, useReportOptions, useSubmitReport, type PhotoResult } from '@/hooks/useOfficer'
 import {
   PHOTO_TYPES,
   districtName,
@@ -27,7 +27,7 @@ import {
   type ReportDraft,
   type ReportErrors,
 } from '@/lib/officer'
-import { parsePin, type ReportPin } from '@/lib/reportLocation'
+import { parsePin, rememberPin, type ReportPin } from '@/lib/reportLocation'
 import type { PlaceState } from './useReportPin'
 import officerApi, {
   CATEGORY_LABEL,
@@ -36,6 +36,7 @@ import officerApi, {
   type ReportPhoto,
 } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
+import PhotoAnalysisBadge from './PhotoAnalysisBadge'
 import PhotoGallery, { usePhotoSrc } from './PhotoGallery'
 import { ReportStatus } from './parts'
 import ReportTimeline from './ReportTimeline'
@@ -71,7 +72,7 @@ export function ReportForm({
   kind: Kind
   districts: OfficerDistrict[]
   defaultRegion: string | null
-  onDone?: (report: OfficerReport) => void
+  onDone?: (report: OfficerReport, photos: PhotoResult[]) => void
   /** Called when the officer picks a district in the form, so a map beside it can follow. */
   onRegionChange?: (regionId: string) => void
   /** Report location shared with the map beside the form (see useReportPin). */
@@ -90,6 +91,8 @@ export function ReportForm({
   const [photos, setPhotos] = useState<File[]>([])
   const [errors, setErrors] = useState<ReportErrors>({})
   const [locating, setLocating] = useState(false)
+  const [results, setResults] = useState<PhotoResult[]>([])
+  const [submitted, setSubmitted] = useState(0)
   const assigned = districts.map((d) => d.region_id)
   const photoCfg = options.data?.photo
   const limits = { maxBytes: photoCfg?.max_bytes ?? 5 * 1024 * 1024, maxCount: photoCfg?.max_per_report ?? 5 }
@@ -107,11 +110,26 @@ export function ReportForm({
     }
   }, [defaultRegion, assignedKey])
 
-  // A point picked on the map or from GPS fills the coordinates; typed ones stay as typed.
+  // A point picked on the map or from GPS fills the coordinates; typed ones stay
+  // as typed. With no point yet, the district's centre stands in, replacing only
+  // coordinates this form filled in itself. `submitted` refills the next report.
+  const centre = districts.find((d) => d.region_id === draft.region_id)
+  const centreLat = centre?.centroid_lat?.toFixed(5) ?? ''
+  const centreLng = centre?.centroid_lon?.toFixed(5) ?? ''
+  const autoCoords = useRef('')
   useEffect(() => {
-    if (!pin || pin.source === 'typed') return
-    setDraft((d) => ({ ...d, latitude: pin.lat.toFixed(5), longitude: pin.lng.toFixed(5) }))
-  }, [pin])
+    if (pin?.source === 'typed') return
+    const latitude = pin ? pin.lat.toFixed(5) : centreLat
+    const longitude = pin ? pin.lng.toFixed(5) : centreLng
+    const previous = autoCoords.current
+    autoCoords.current = `${latitude},${longitude}`
+    setDraft((d) => {
+      const officersOwn = (d.latitude || d.longitude) && `${d.latitude},${d.longitude}` !== previous
+      return !pin && officersOwn ? d : { ...d, latitude, longitude }
+    })
+  }, [pin, centreLat, centreLng, submitted])
+  const atPin = pin?.source === 'map' && draft.latitude === pin.lat.toFixed(5) && draft.longitude === pin.lng.toFixed(5)
+  const atCentre = !pin && centreLat !== '' && draft.latitude === centreLat && draft.longitude === centreLng
 
   // The area name fills Location details, unless the officer wrote their own.
   const autoPlace = useRef<string | null>(null)
@@ -128,7 +146,8 @@ export function ReportForm({
   }, [foundPlace])
 
   const commitTyped = () => {
-    if (!onPin) return
+    // Tabbing through the default centre does not make it the officer's own point.
+    if (!onPin || atCentre) return
     const p = parsePin(draft.latitude, draft.longitude)
     if (p && (!pin || pin.lat !== p.lat || pin.lng !== p.lng)) onPin({ ...p, source: 'typed' })
   }
@@ -203,7 +222,10 @@ export function ReportForm({
       }
       setDraft(emptyDraft(draft.region_id, kind))
       setPhotos([])
-      onDone?.(result.report)
+      setSubmitted((n) => n + 1)
+      rememberPin(null) // used: the next report does not start at this point
+      setResults(result.photoResults)
+      onDone?.(result.report, result.photoResults)
     } catch (err) {
       toast.error('Not submitted', apiErrorMessage(err))
     } finally {
@@ -293,6 +315,13 @@ export function ReportForm({
           <Crosshair className="h-4 w-4" /> Use my location
         </Button>
       </div>
+      {(atPin || atCentre) && (
+        <p className="-mt-2 text-caption text-content-muted" role="status">
+          {atPin
+            ? '📍 Location auto-filled from map'
+            : '📍 District centre filled in by default, not an observed point. Set the exact spot if you can.'}
+        </p>
+      )}
       {onPin && <LocationNote pin={pin} place={place} outside={pinOutside} />}
 
       {kind === 'field_report' && (
@@ -309,6 +338,7 @@ export function ReportForm({
         error={errors.photos}
         maxCount={limits.maxCount}
       />
+      <PhotoResults results={results} />
 
       <div className="flex justify-end gap-2 border-t border-line-subtle pt-4">
         <Button type="submit" loading={submit.isPending}>
@@ -316,6 +346,25 @@ export function ReportForm({
         </Button>
       </div>
     </form>
+  )
+}
+
+/** What the colour analysis found in the photos of the report just submitted. */
+export function PhotoResults({ results }: { results: PhotoResult[] }) {
+  if (!results.length) return null
+  return (
+    <div role="status" className="space-y-1.5 rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">
+      <p className="font-medium">Photo analysis of the report you just sent</p>
+      <ul className="space-y-1">
+        {results.map((r, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-2">
+            <span className="max-w-48 truncate text-content-muted">{r.name}</span>
+            {r.analysis ? <PhotoAnalysisBadge analysis={r.analysis} /> : <span className="text-content-subtle">Saved, could not be analysed</span>}
+          </li>
+        ))}
+      </ul>
+      <p className="text-content-subtle">Estimated from colours only. Muddy water, shadows and bare soil can mislead it.</p>
+    </div>
   )
 }
 
@@ -371,7 +420,7 @@ function PhotoPicker({
           {previews.map((p, i) => (
             <li key={p.url} className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={p.url} alt={p.file.name} className="h-20 w-20 rounded border border-line object-cover" />
+              <img src={p.url} alt={p.file.name} loading="lazy" decoding="async" className="h-20 w-20 rounded border border-line object-cover" />
               <button
                 type="button"
                 aria-label={`Remove ${p.file.name}`}
@@ -434,7 +483,7 @@ export function PhotoThumb({ photo }: { photo: ReportPhoto }) {
   if (failed) return <span className="flex h-24 w-24 items-center justify-center rounded border border-dashed border-line text-micro text-content-subtle">unavailable</span>
   if (!src) return <span className="gv-shimmer block h-24 w-24 rounded bg-surface-sunken" />
   // eslint-disable-next-line @next/next/no-img-element
-  return <a href={src} target="_blank" rel="noreferrer"><img src={src} onError={onError} alt="Field photo" className="h-24 w-24 rounded border border-line object-cover" /></a>
+  return <a href={src} target="_blank" rel="noreferrer"><img src={src} onError={onError} alt="Field photo" loading="lazy" decoding="async" className="h-24 w-24 rounded border border-line object-cover" /></a>
 }
 
 export function ReportDetail({

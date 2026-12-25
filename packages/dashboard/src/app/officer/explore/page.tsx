@@ -12,7 +12,7 @@
 import type { FeatureCollection } from 'geojson'
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
-import { Camera, CheckCircle2, Compass, Layers, Send } from 'lucide-react'
+import { Camera, CheckCircle2, ClipboardList, Compass, Layers, Send } from 'lucide-react'
 import FieldMapLazy from '@/components/fieldops/FieldMapLazy'
 import type { FieldMarker } from '@/components/fieldops/FieldMap'
 import {
@@ -33,6 +33,7 @@ import { useOfficerMap } from '@/hooks/useOfficer'
 import { cn } from '@/lib/cn'
 import { HAZARD_LABEL, formatDistance, markerKind, ringAreaHa } from '@/lib/fieldops'
 import { districtName, levelLabel } from '@/lib/officer'
+import { rememberPin, reportHref } from '@/lib/reportLocation'
 import { severityColour } from '@/lib/severity'
 import { officerOpsApi, type DiscoveryIn, type LocateResult } from '@/services/api/fieldOpsApi'
 import { apiErrorMessage } from '@/utils/axios'
@@ -106,6 +107,13 @@ function Explore() {
       clearTimeout(t)
     }
   }, [draft.pin, regionId])
+
+  // Carried to the report forms however the officer gets there (sidebar, home
+  // buttons); dropped when the pin is cleared or is outside the district.
+  useEffect(() => {
+    const refused = ['other_district', 'outside', 'no_boundary'].includes(where?.containment?.status ?? '')
+    rememberPin(draft.pin && regionId && !refused ? { regionId, lat: draft.pin.lat, lng: draft.pin.lon } : null)
+  }, [draft.pin, regionId, where])
 
   const boundaries = useMemo<FeatureCollection | null>(() => (boundary.data ? { type: 'FeatureCollection', features: [boundary.data as unknown as GeoJSON.Feature] } : null), [boundary.data])
   const flood = useMemo<FeatureCollection | null>(() => {
@@ -224,6 +232,12 @@ function Explore() {
               {containment === 'other_district' && `This point is in ${where.containment.at_district}, not your district. It cannot be submitted.`}
               {containment === 'outside' && 'This point is outside your district. It cannot be submitted.'}
             </p>
+          )}
+          {draft.pin && where && !blocked && (
+            <Link href={reportHref(regionId, draft.pin.lat, draft.pin.lon)}
+              className="mt-2 inline-flex items-center gap-1.5 text-caption font-medium text-brand hover:underline">
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" /> Use this location in a field report
+            </Link>
           )}
         </Panel>
 

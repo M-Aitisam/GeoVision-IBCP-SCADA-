@@ -5,9 +5,10 @@
 // officer report pages: a click on the map, "Use my location" or typed
 // coordinates all set the same pin. The pin selects the assigned district it
 // falls in, and its place name is looked up for the form.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useOfficerMap } from '@/hooks/useOfficer'
-import { placeName, regionAt, type ReportPin } from '@/lib/reportLocation'
+import { initialPin, placeName, regionAt, type ReportPin } from '@/lib/reportLocation'
 
 export type PlaceState =
   | { status: 'idle' }
@@ -31,7 +32,9 @@ export interface ReportPinState {
 export function useReportPin(assigned: string[], select: (regionId: string) => void): ReportPinState {
   const map = useOfficerMap()
   const features = map.data?.boundaries.features
-  const [pin, setPinState] = useState<ReportPin | null>(null)
+  // Starts at the point carried over from Explore My District, when there is one.
+  const search = useSearchParams()
+  const [pin, setPinState] = useState<ReportPin | null>(() => initialPin(search))
   const [place, setPlace] = useState<PlaceState>({ status: 'idle' })
   const assignedKey = assigned.join(',')
 
@@ -40,6 +43,14 @@ export function useReportPin(assigned: string[], select: (regionId: string) => v
     const id = regionAt(features, pin.lat, pin.lng)
     return id && assignedKey.split(',').includes(id) ? id : null
   }, [pin, features, assignedKey])
+
+  // A carried-over pin opens its own district when the URL names none.
+  const carried = useRef(Boolean(pin) && !search.get('region'))
+  useEffect(() => {
+    if (!carried.current || !pinRegion) return
+    carried.current = false
+    select(pinRegion)
+  }, [pinRegion, select])
 
   const setPin = useCallback(
     (next: ReportPin) => {

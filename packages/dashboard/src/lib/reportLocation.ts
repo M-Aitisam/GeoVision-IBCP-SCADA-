@@ -60,6 +60,47 @@ export function regionAt(features: RegionFeature[], lat: number, lng: number): s
   return null
 }
 
+type Search = { get(key: string): string | null }
+
+/** A pin carried in the URL (?lat=&lon= or &lng=), e.g. from Explore My District. */
+export function pinFromSearch(search: Search): ReportPin | null {
+  const p = parsePin(search.get('lat') ?? '', search.get('lon') ?? search.get('lng') ?? '')
+  return p && { ...p, source: 'map' }
+}
+
+const EXPLORE_PIN_KEY = 'gv-explore-pin'
+
+/** Remember the point picked on Explore My District for the next report in this tab; null forgets it. */
+export function rememberPin(pin: { regionId: string; lat: number; lng: number } | null): void {
+  try {
+    if (pin) sessionStorage.setItem(EXPLORE_PIN_KEY, JSON.stringify(pin))
+    else sessionStorage.removeItem(EXPLORE_PIN_KEY)
+  } catch {
+    // Storage blocked: the pin is just not carried over.
+  }
+}
+
+/** Where a report starts: the URL's point, else the remembered one unless another district is open. */
+export function initialPin(search: Search): ReportPin | null {
+  const fromUrl = pinFromSearch(search)
+  if (fromUrl) return fromUrl
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(EXPLORE_PIN_KEY) ?? 'null') as { regionId?: string; lat?: number; lng?: number } | null
+    const region = search.get('region')
+    if (!saved || (region && region !== saved.regionId)) return null
+    const p = parsePin(String(saved.lat ?? ''), String(saved.lng ?? ''))
+    return p && { ...p, source: 'map' }
+  } catch {
+    return null
+  }
+}
+
+/** Report form link carrying a point picked on another map. */
+export function reportHref(regionId: string, lat: number, lng: number): string {
+  const params = new URLSearchParams({ region: regionId, new: '1', lat: lat.toFixed(5), lon: lng.toFixed(5) })
+  return `/officer/reports?${params.toString()}`
+}
+
 /** Both typed coordinates as numbers inside the valid range, else null. */
 export function parsePin(latText: string, lngText: string): { lat: number; lng: number } | null {
   if (!latText.trim() || !lngText.trim()) return null

@@ -10,16 +10,18 @@ import { ClipboardList, FilePlus2 } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
 import { NotAssigned, SectionTitle } from '@/components/officer/parts'
-import { ReportForm, ReportList } from '@/components/officer/reports'
+import { PhotoResults, ReportForm, ReportList } from '@/components/officer/reports'
 import { useReportPin } from '@/components/officer/useReportPin'
 import Button from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Card'
 import { PanelLoading } from '@/components/ui/States'
+import type { PhotoResult } from '@/hooks/useOfficer'
 
 function Reports() {
   const { districts, regionId, select, profile } = useSelectedDistrict()
   const search = useSearchParams()
   const [formOpen, setFormOpen] = useState(search.get('new') === '1')
+  const [photoResults, setPhotoResults] = useState<PhotoResult[]>([])
   const loc = useReportPin(districts.map((d) => d.region_id), select)
 
   if (profile.isLoading) return <Panel flush><PanelLoading rows={6} /></Panel>
@@ -63,13 +65,19 @@ function Reports() {
               place={loc.place}
               pinOutside={loc.pinOutside}
               onPin={loc.setPin}
-              onDone={() => setFormOpen(false)}
+              onDone={(_report, photos) => {
+                setPhotoResults(photos)
+                setFormOpen(false)
+              }}
             />
           </div>
         ) : (
-          <p className="text-caption text-content-subtle">
-            Record conditions you observed on the ground: crops, water, vegetation, damage. Reports go to the review queue and their status is tracked below.
-          </p>
+          <div className="space-y-3">
+            <PhotoResults results={photoResults} />
+            <p className="text-caption text-content-subtle">
+              Record conditions you observed on the ground: crops, water, vegetation, damage. Reports go to the review queue and their status is tracked below.
+            </p>
+          </div>
         )}
       </Panel>
       <Panel>
