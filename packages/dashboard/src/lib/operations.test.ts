@@ -122,7 +122,7 @@ describe('buildLayerView', () => {
     const view = buildLayerView('risk', { risk: rows })
     expect(view.available).toBe(false)
     expect(view.unavailableReason).toMatch(/not enough information/)
-    expect(view.valueText('1')).toBe('Insufficient data')
+    expect(view.valueText('1')).toBe('—')
   })
 
   it('labels the temperature layer as plain daytime temperature', () => {
@@ -295,7 +295,7 @@ describe('report model', () => {
     // is the single definition, and the report cites it rather than the
     // proposal section it originally came from.
     expect(report.recommendations.source).toMatch(/hazards\.py/)
-    expect(report.notes.join(' ')).toMatch(/1 district\(s\) in scope had insufficient data/)
+    expect(report.notes.join(' ')).toMatch(/1 district\(s\) in scope had no risk score/)
   })
 
   it('scopes rows and alerts to the chosen province and period', () => {

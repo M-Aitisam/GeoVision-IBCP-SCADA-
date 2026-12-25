@@ -149,9 +149,7 @@ describe('ProtectedRoute page policy', () => {
   // whatever the policy says.
   it.each([
     ['/admin/model-performance/training/', '/dashboard'],
-    ['/admin/data-quality/', '/dashboard'],
     ['/flood/', '/dashboard'],
-    ['/admin/', '/admin/field-reports'],
   ])('redirects the retired page %s to %s, even for a super_admin', async (path, to) => {
     pathname = path
     allowedPages = null

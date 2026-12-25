@@ -6,11 +6,10 @@
 // trouble, where they are, and what needs a decision. Every figure is counted
 // from rows the API returned (drought levels, active alerts, field reports);
 // nothing is shown that the backend did not send.
-import type { FeatureCollection } from 'geojson'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -22,29 +21,28 @@ import {
   Map as MapIcon,
 } from 'lucide-react'
 
-import LandConditionsHero from '@/components/land/LandConditionsHero'
-import ChoroplethMapLazy from '@/components/map/ChoroplethMapLazy'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import OperatorScopeBanner from '@/components/shared/OperatorScopeBanner'
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
 import Button from '@/components/ui/Button'
-import SeverityBadge, { SeverityLegend } from '@/components/ui/SeverityBadge'
+import StatCard from '@/components/ui/StatCard'
+import SeverityBadge from '@/components/ui/SeverityBadge'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useAuth } from '@/context/AuthContext'
-import { useHazards, useRegionGeometry } from '@/hooks/useGeovision'
+import { useHazards } from '@/hooks/useGeovision'
 import { useAlertList } from '@/hooks/useOperations'
+import { useMyPages } from '@/hooks/usePagePermissions'
 import { cn } from '@/lib/cn'
 import { formatDay } from '@/lib/dateRange'
 import { formatDate } from '@/lib/officer'
+import { pageAllowed } from '@/lib/pagePermissions'
+import { canOperate } from '@/lib/roles'
 import { hasReportQueue, incidentReviewHref, queuesFor } from '@/lib/reportWorkflow'
 import {
   ALERT_SEVERITIES,
-  HAZARD_LEVELS,
   hazardLabel,
   severityColour,
-  severityLabel,
-  STEP_COLOURS,
 } from '@/lib/severity'
 import { fieldApi, type HazardRegion } from '@/services/api/geovisionApi'
 import type { OfficerReport } from '@/services/api/officerApi'
@@ -55,13 +53,6 @@ const WATCH = new Set(['WATCH', 'MODERATE'])
 const SEVERITY_RANK: Record<string, number> = Object.fromEntries(
   ALERT_SEVERITIES.map((s, i) => [s, ALERT_SEVERITIES.length - i])
 )
-
-function greeting(now = new Date()): string {
-  const h = now.getHours()
-  if (h < 12) return 'Good morning'
-  if (h < 17) return 'Good afternoon'
-  return 'Good evening'
-}
 
 function districtName(r: HazardRegion): string {
   return r.name || r.district || r.region_id
@@ -104,50 +95,9 @@ function ViewAll({ href, children = 'View all' }: { href: string; children?: Rea
   )
 }
 
-/** One big summary figure. */
-function StatCard({
-  icon: Icon,
-  value,
-  label,
-  hint,
-  tone,
-  href,
-}: {
-  icon: typeof Bell
-  value: string
-  label: string
-  hint?: string
-  tone: 'critical' | 'watch' | 'ok' | 'brand'
-  href: string
-}) {
-  const tones = {
-    critical: 'bg-sev-critical-soft text-sev-critical',
-    watch: 'bg-sev-watch-soft text-sev-watch',
-    ok: 'bg-sev-ok-soft text-sev-ok',
-    brand: 'bg-accent-soft text-brand',
-  } as const
-  return (
-    <Link
-      href={href}
-      className="group flex items-center gap-4 rounded-lg border border-line bg-surface p-5 shadow-sm transition-all duration-gv ease-gv hover:-translate-y-0.5 hover:shadow"
-    >
-      <span className={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-full', tones[tone])}>
-        <Icon className="h-6 w-6" aria-hidden="true" />
-      </span>
-      <span className="min-w-0">
-        <span className="gv-numeric block text-3xl font-bold leading-none text-content">{value}</span>
-        <span className="mt-1.5 block text-sm font-medium text-content-muted">{label}</span>
-        {hint && <span className="block text-caption text-content-subtle">{hint}</span>}
-      </span>
-    </Link>
-  )
-}
-
 function HomeContent() {
   const { user } = useAuth()
-  const router = useRouter()
   const drought = useHazards('drought')
-  const geometry = useRegionGeometry()
   const alerts = useAlertList({ status: 'active', limit: 500 })
 
   const showReports = hasReportQueue(user?.role)
@@ -160,7 +110,6 @@ function HomeContent() {
   })
 
   const rows = useMemo(() => drought.data?.regions ?? [], [drought.data])
-  const byId = useMemo(() => new Map(rows.map((r) => [r.region_id, r])), [rows])
   const scored = rows.filter((r) => r.score !== null)
   const urgent = scored.filter((r) => URGENT.has(String(r.level)))
   const watch = scored.filter((r) => WATCH.has(String(r.level)))
@@ -181,25 +130,15 @@ function HomeContent() {
 
   const loadingCounts = drought.isLoading
   const n = (list: unknown[]) => (loadingCounts ? '…' : list.length.toLocaleString('en-US'))
-  const name = user?.full_name || user?.username || ''
 
   return (
     <AppShell title="Home">
       <PageBody className="space-y-6">
         <OperatorScopeBanner what="drought levels and alerts" />
 
-        {/* Greeting */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-display-sm font-bold tracking-tight text-content">
-              {greeting()}
-              {name ? `, ${name}` : ''}
-            </h2>
-            <p className="mt-1.5 text-base text-content-muted">
-              {user?.role === 'operator'
-                ? 'Here is how your districts are doing.'
-                : 'Here is how Pakistan’s districts are doing.'}
-            </p>
+            <h2 className="text-display-sm font-bold tracking-tight text-content">Home</h2>
             {drought.data?.reference_date && (
               <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-caption font-medium text-brand">
                 <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
@@ -214,7 +153,7 @@ function HomeContent() {
                 Open map
               </Button>
             </Link>
-            <Link href="/geovision/alerts">
+            <Link href="/admin/alerts">
               <Button variant="secondary">
                 <Bell className="h-4 w-4" aria-hidden="true" />
                 Alerts
@@ -222,12 +161,6 @@ function HomeContent() {
             </Link>
           </div>
         </div>
-
-        {/* Land-level drought and flood: which land, in which district */}
-        <LandConditionsHero
-          base="features"
-          detailsHref={(id, h) => `/geovision/risk-index?hazard=${h}&region=${encodeURIComponent(id)}`}
-        />
 
         {/* Summary */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -237,7 +170,7 @@ function HomeContent() {
             value={n(urgent)}
             label="Need urgent attention"
             hint="Severe or extreme drought"
-            href="/geovision/risk-index"
+            href="/admin/districts"
           />
           <StatCard
             icon={Eye}
@@ -245,7 +178,7 @@ function HomeContent() {
             value={n(watch)}
             label="Keep an eye on"
             hint="Early signs or moderate drought"
-            href="/geovision/risk-index"
+            href="/admin/districts"
           />
           <StatCard
             icon={CheckCircle2}
@@ -261,57 +194,15 @@ function HomeContent() {
             value={alerts.isLoading ? '…' : activeAlerts.length.toLocaleString('en-US')}
             label="Open alerts"
             hint="Waiting for action"
-            href="/geovision/alerts"
+            href="/admin/alerts"
           />
         </div>
 
-        {/* Map and the districts needing attention */}
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
-          <Card
-            title="Drought across districts"
-            action={<ViewAll href="/geovision">Open full map</ViewAll>}
-            className="xl:col-span-3"
-          >
-            <div className="relative mx-5 mb-5 h-[26rem] overflow-hidden rounded border border-line-subtle">
-              {geometry.isError ? (
-                <ErrorState message={apiErrorMessage(geometry.error)} onRetry={() => geometry.refetch()} />
-              ) : geometry.data ? (
-                <ChoroplethMapLazy
-                  geojson={geometry.data as unknown as FeatureCollection}
-                  colourFor={(id) => {
-                    const r = byId.get(id)
-                    return r && r.score !== null ? severityColour(String(r.level)) : null
-                  }}
-                  labelFor={(p) => {
-                    const r = byId.get(p.region_id)
-                    const label = p.name ?? p.region_id
-                    return r && r.score !== null ? `${label}: ${severityLabel(String(r.level))}` : `${label}: no data`
-                  }}
-                  selectedId={null}
-                  onSelect={(id) => {
-                    if (id) router.push(`/geovision?region=${encodeURIComponent(id)}`)
-                  }}
-                  styleKey={`home:${rows.length}`}
-                  ariaLabel="Drought level by district"
-                />
-              ) : (
-                <PanelLoading rows={6} />
-              )}
-              <div className="absolute bottom-3 left-3 z-[400] rounded border border-line bg-surface/95 p-2.5 shadow-sm">
-                <SeverityLegend
-                  items={[
-                    ...HAZARD_LEVELS.map((l) => ({ label: severityLabel(l), colour: severityColour(l) })),
-                    { label: 'No data', colour: STEP_COLOURS.unknown },
-                  ]}
-                />
-              </div>
-            </div>
-          </Card>
-
+        {/* The districts needing attention */}
+        <div>
           <Card
             title="Needs attention"
-            action={<ViewAll href="/geovision/risk-index">All districts</ViewAll>}
-            className="xl:col-span-2"
+            action={<ViewAll href="/admin/districts">All districts</ViewAll>}
           >
             {drought.isLoading ? (
               <PanelLoading rows={6} />
@@ -347,7 +238,7 @@ function HomeContent() {
 
         {/* Alerts and field reports */}
         <div className={cn('grid grid-cols-1 gap-6', showReports && 'lg:grid-cols-2')}>
-          <Card title="Latest alerts" action={<ViewAll href="/geovision/alerts" />}>
+          <Card title="Latest alerts" action={<ViewAll href="/admin/alerts" />}>
             {alerts.isLoading ? (
               <PanelLoading rows={4} />
             ) : alerts.isError ? (
@@ -413,10 +304,22 @@ function HomeContent() {
   )
 }
 
+/** Administrators and operators have one dashboard, /admin; this one is for read-only roles. */
+function HomeOrAdmin() {
+  const { user } = useAuth()
+  const { keys } = useMyPages()
+  const router = useRouter()
+  const toAdmin = canOperate(user?.role) && pageAllowed(user?.role, 'admin.overview', keys)
+  useEffect(() => {
+    if (toAdmin) router.replace('/admin')
+  }, [toAdmin, router])
+  return toAdmin ? null : <HomeContent />
+}
+
 export default function DashboardPage() {
   return (
     <ProtectedRoute>
-      <HomeContent />
+      <HomeOrAdmin />
     </ProtectedRoute>
   )
 }

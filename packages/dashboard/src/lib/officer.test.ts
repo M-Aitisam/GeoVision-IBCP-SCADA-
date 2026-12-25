@@ -41,8 +41,8 @@ describe('hazard levels', () => {
   })
 
   it('never calls a missing level normal', () => {
-    expect(levelLabel(null)).toBe('Not assessed')
-    expect(levelLabel('INSUFFICIENT_DATA')).toBe('Insufficient data')
+    expect(levelLabel(null)).toBe('—')
+    expect(levelLabel('INSUFFICIENT_DATA')).toBe('—')
     expect(levelLabel('MODERATE')).toBe('Moderate')
   })
 })
@@ -91,9 +91,11 @@ describe('validateReport', () => {
 })
 
 describe('roles', () => {
-  it('sends field officers to their own dashboard and everyone else to the main one', () => {
+  it('sends field officers and administrators to their own dashboards, everyone else to Home', () => {
     expect(homeFor(FIELD_OFFICER)).toBe('/officer')
-    expect(homeFor('admin')).toBe('/dashboard')
+    expect(homeFor('admin')).toBe('/admin')
+    expect(homeFor('operator')).toBe('/admin')
+    expect(homeFor('viewer')).toBe('/dashboard')
     expect(homeFor(null)).toBe('/dashboard')
     expect(isFieldOfficer('field_officer')).toBe(true)
   })

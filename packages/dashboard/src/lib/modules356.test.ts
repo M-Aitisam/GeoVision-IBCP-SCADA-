@@ -112,7 +112,7 @@ describe('map layers', () => {
     const view = buildLayerView('flood', data)
     expect(view.available).toBe(false)
     expect(view.colourFor('1')).toBeNull()
-    expect(view.valueText('9')).toBe('Not assessed')
+    expect(view.valueText('9')).toBe('—')
     expect(view.unavailableReason).toMatch(/not enough information/)
   })
 })

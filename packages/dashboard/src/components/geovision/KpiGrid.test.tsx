@@ -90,7 +90,7 @@ describe('KpiGrid', () => {
         isLoading={false}
       />
     )
-    expect(screen.getByText(/insufficient data/i)).toBeInTheDocument()
+    expect(screen.getAllByText('—')[0]).toBeInTheDocument()
   })
 
   it('shows no satellite numbers at all when the overview is missing', () => {

@@ -4,7 +4,7 @@
 // Data hooks for the field officer dashboard. One query key root ('officer'),
 // so a submitted report or a read alert invalidates exactly the officer views.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import officerApi, { type NewOfficerReport, type PhotoAnalysis } from '@/services/api/officerApi'
+import officerApi, { type NewOfficerReport, type OfficerReport, type PhotoAnalysis } from '@/services/api/officerApi'
 
 const ROOT = 'officer'
 const MINUTE = 60_000
@@ -96,12 +96,30 @@ export interface PhotoResult {
   analysis: PhotoAnalysis | null
 }
 
-/** Submit a report, then upload its photos one by one. A photo failure never loses the report. */
-export function useSubmitReport() {
+const errorDetail = (err: unknown): string =>
+  (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? (err as Error).message
+
+function useRefreshReports(keys = ['reports', 'report', 'overview', 'documents']) {
   const client = useQueryClient()
+  return () => {
+    for (const key of keys) void client.invalidateQueries({ queryKey: [ROOT, key] })
+  }
+}
+
+/**
+ * Save a report (new, or a correction of `reportId`), then upload its photos and
+ * documents one by one. A file that fails never loses the report.
+ */
+export function useSubmitReport() {
+  const refresh = useRefreshReports()
   return useMutation({
-    mutationFn: async ({ report, photos }: { report: NewOfficerReport; photos: File[] }) => {
-      const { report: saved } = await officerApi.submit(report)
+    mutationFn: async ({ report, photos, documents = [], reportId }: {
+      report: NewOfficerReport
+      photos: File[]
+      documents?: File[]
+      reportId?: string
+    }) => {
+      const { report: saved } = await (reportId ? officerApi.update(reportId, report) : officerApi.submit(report))
       const photoErrors: string[] = []
       const photoResults: PhotoResult[] = []
       for (const file of photos) {
@@ -109,17 +127,49 @@ export function useSubmitReport() {
           const { photo } = await officerApi.analyzePhoto(saved.report_id, file)
           photoResults.push({ name: file.name, analysis: photo.analysis ?? null })
         } catch (err) {
-          const detail =
-            (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-            (err as Error).message
-          photoErrors.push(`${file.name}: ${detail}`)
+          photoErrors.push(`${file.name}: ${errorDetail(err)}`)
         }
       }
-      return { report: saved, photoErrors, photoResults }
+      const documentErrors: string[] = []
+      for (const file of documents) {
+        try {
+          await officerApi.uploadDocument(saved.report_id, file)
+        } catch (err) {
+          documentErrors.push(`${file.name}: ${errorDetail(err)}`)
+        }
+      }
+      return { report: saved, photoErrors, documentErrors, photoResults }
     },
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: [ROOT, 'reports'] })
-      void client.invalidateQueries({ queryKey: [ROOT, 'overview'] })
-    },
+    onSuccess: refresh,
   })
 }
+
+/** Withdraw a report nobody has reviewed. */
+export function useDeleteReport() {
+  // Not 'report': the deleted one is still open and would be asked for again.
+  const refresh = useRefreshReports(['reports', 'overview', 'documents'])
+  return useMutation({ mutationFn: (reportId: string) => officerApi.remove(reportId), onSuccess: refresh })
+}
+
+export function useMyDocuments() {
+  return useQuery({ queryKey: [ROOT, 'documents'], queryFn: officerApi.documents, staleTime: MINUTE })
+}
+
+/** Reviewers' decisions on this officer's reports, polled for the bell. */
+export function useOfficerReportNews() {
+  return useQuery({ queryKey: [ROOT, 'notifications'], queryFn: officerApi.notifications, refetchInterval: MINUTE / 2, staleTime: 10_000 })
+}
+
+export function useMarkReportNewsRead() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (reportId: string): Promise<void> => {
+      if (reportId === 'all') await officerApi.markAllReportsRead()
+      else await officerApi.markReportRead(reportId)
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'notifications'] }),
+  })
+}
+
+/** While this is true the officer may still correct or withdraw the report. */
+export const isEditable = (r: OfficerReport) => r.verification_status === 'pending_operator'

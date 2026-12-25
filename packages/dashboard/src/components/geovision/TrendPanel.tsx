@@ -208,7 +208,7 @@ function TrendChart({
                       className="text-content-subtle"
                       title={data.trend.reason}
                     >
-                      Insufficient data
+                      —
                     </span>
                   ) : (
                     <span className="font-medium tabular-nums text-content">

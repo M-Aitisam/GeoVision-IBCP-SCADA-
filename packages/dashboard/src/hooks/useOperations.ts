@@ -134,6 +134,9 @@ export function useMetricSeriesMany(metric: MetricKey, regionIds: string[], wind
 
 // --- alerts -------------------------------------------------------------------
 
+/** Every alert, newest first, up to the API's limit. One key, so pages share the request. */
+export const ALERT_FEED: AlertQuery = { status: 'all', limit: 500 }
+
 export function useAlertList(query: AlertQuery) {
   return useQuery({
     queryKey: [ROOT, 'alerts', query.status, query.hazard, query.severity, query.limit],
@@ -171,7 +174,11 @@ export function useTransitionAlert() {
   return useMutation({
     mutationFn: ({ alertId, toStatus, note }: { alertId: string; toStatus: string; note?: string }) =>
       alertOpsApi.transition(alertId, toStatus, note),
-    onSuccess: () => client.invalidateQueries({ queryKey: [ROOT, 'alerts'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: [ROOT, 'alerts'] })
+      void client.invalidateQueries({ queryKey: ['field', 'notifications'] })
+      void client.invalidateQueries({ queryKey: ['admin', 'overview'] })
+    },
   })
 }
 

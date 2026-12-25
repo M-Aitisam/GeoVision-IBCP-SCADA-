@@ -89,9 +89,16 @@ export function isFieldOfficer(role: string | null | undefined): boolean {
 }
 
 /**
- * Where a role lands after signing in. Field officers have their own
- * dashboard; everyone else keeps the existing one.
+ * Where a role lands after signing in: field officers, and the operators and
+ * administrators, on their own dashboard; everyone else on Home.
  */
 export function homeFor(role: string | null | undefined): string {
-  return isFieldOfficer(role) ? '/officer' : '/dashboard'
+  if (isFieldOfficer(role)) return '/officer'
+  return canOperate(role) ? '/admin' : '/dashboard'
+}
+
+/** "super_admin" -> "Super admin". */
+export function roleLabel(role: string): string {
+  const text = role.replace(/_/g, ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }

@@ -16,7 +16,7 @@ import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useRegionHazardHistory, useRegionHazards } from '@/hooks/useGeovision'
 import { formatDay } from '@/lib/dateRange'
 import { contributionShare, hasMeasurement, levelDirection, rankContributors, type Direction } from '@/lib/intelligence'
-import { hazardLabel, riskAction } from '@/lib/severity'
+import { hazardLabel } from '@/lib/severity'
 import type { HazardContributor, HazardKey, RegionHazardDetail } from '@/services/api/geovisionApi'
 import { apiErrorMessage } from '@/utils/axios'
 import { Row, Section, Unavailable } from './Sheet'
@@ -110,7 +110,6 @@ export default function RiskExplain({ regionId }: { regionId: string }) {
   const contributors = rankContributors(lead?.contributors)
   const strongest = contributors.filter(hasMeasurement).slice(0, 3)
   const missing = contributors.filter((c) => !hasMeasurement(c))
-  const action = multiScored ? riskAction(multi!.level) : null
   const points = history.data?.points ?? []
   const scoredPoints = points.filter((p) => p.score !== null)
   const previous = scoredPoints.length >= 2 ? scoredPoints[scoredPoints.length - 2] : null
@@ -140,10 +139,6 @@ export default function RiskExplain({ regionId }: { regionId: string }) {
               }
             />
             <Row label="Risk level" value={multiScored ? <SeverityBadge level={multi!.level} /> : <Unavailable />} />
-            <Row
-              label="Recommended action"
-              value={action ?? <Unavailable>None without a risk level</Unavailable>}
-            />
           </dl>
         )}
       </Section>

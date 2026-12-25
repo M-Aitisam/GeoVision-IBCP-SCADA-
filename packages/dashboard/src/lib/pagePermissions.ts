@@ -9,7 +9,7 @@
 // governs it, and `pageAllowed` answers whether a role may see a key. Both are
 // pure so the rules can be tested without mounting a sidebar.
 
-import { roleSatisfies } from '@/lib/roles'
+import { FIELD_OFFICER, roleSatisfies } from '@/lib/roles'
 
 /** Sidebar entries that open a view inside another route carry no guard. */
 export type PageKind = 'route' | 'sidebar'
@@ -23,7 +23,7 @@ export interface PageKeyDef {
   default_min_role: string
 }
 
-/** {role: {page_key: allowed}} for the four configurable roles. */
+/** {role: {page_key: allowed}} for every configurable role. */
 export type PageMatrix = Record<string, Record<string, boolean>>
 
 /**
@@ -79,11 +79,32 @@ const ROUTE_KEYS: Record<string, string> = {
   '/forecast': 'predictions',
   '/admin': 'admin.overview',
   '/admin/users': 'admin.users',
-  '/admin/alerts': 'admin.alerts',
+  '/admin/alerts': 'geovision.alerts',
+  '/admin/alerts/settings': 'admin.alerts',
+  '/admin/districts': 'geovision.risk_index',
   '/admin/data-quality': 'admin.data_quality',
   '/admin/audit-logs': 'admin.audit_logs',
   '/admin/field-reports': 'admin.field_reports',
   '/admin/field-operations': 'admin.field_operations',
+  // The field officer dashboard. /officer and /officer/profile have no key: a
+  // withheld page redirects to /officer, so it must always be there.
+  '/officer/district': 'officer.district',
+  '/officer/map': 'officer.map',
+  '/officer/explore': 'officer.explore',
+  '/officer/inspections': 'officer.inspections',
+  '/officer/drought': 'officer.drought',
+  '/officer/flood': 'officer.flood',
+  '/officer/agriculture': 'officer.agriculture',
+  '/officer/reports': 'officer.reports',
+  // Documents belong to reports, so they are shown and hidden together.
+  '/officer/documents': 'officer.reports',
+  '/officer/incidents': 'officer.incidents',
+  '/officer/alerts': 'officer.alerts',
+}
+
+/** Officer pages exist for field officers only, and nothing else does (admin_settings.applies). */
+export function pageExistsFor(role: string, page: Pick<PageKeyDef, 'default_min_role'>): boolean {
+  return (role === FIELD_OFFICER) === (page.default_min_role === FIELD_OFFICER)
 }
 
 /**
@@ -105,26 +126,21 @@ export function pageKeyForPath(pathname: string | null | undefined): string | nu
 }
 
 /**
- * Technical pages retired from the UI: the model, data-pipeline and
- * system-health pages, and the placeholder Flood SCADA and Soil modules. They
+ * Pages retired from the UI: the model pages, and the placeholder Flood SCADA
+ * and Soil modules, which hold no real data. They
  * are not in the menu, and opening one by URL sends every role, super_admin
  * included, to `to`. The page code is kept: deleting an entry here restores
  * the route.
  */
 export const RETIRED_ROUTES: { path: string; prefix?: boolean; to: string }[] = [
-  // The old "System overview" was pipeline and model status.
-  { path: '/admin', to: '/admin/field-reports' },
   { path: '/admin/model-performance', prefix: true, to: '/dashboard' },
-  { path: '/admin/data-quality', to: '/dashboard' },
   { path: '/flood', to: '/dashboard' },
   { path: '/soil', to: '/dashboard' },
 ]
 
 /** The page-policy keys of the retired pages, left out of the Page access matrix. */
 export const RETIRED_PAGE_KEYS: ReadonlySet<string> = new Set([
-  'admin.overview',
   'admin.model_performance',
-  'admin.data_quality',
   'flood',
   'soil',
   'nav.satellite',

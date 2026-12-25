@@ -318,6 +318,12 @@ export const notificationsApi = {
 // Admin
 // ---------------------------------------------------------------------------
 
+export interface AssignedDistrict {
+  region_id: string
+  district: string | null
+  province: string | null
+}
+
 export interface AdminUser {
   id: string
   username: string
@@ -340,6 +346,8 @@ export interface AdminUser {
   deleted_at: string | null
   /** True while the account holds an administrator-issued temporary password. */
   must_change_password: boolean
+  /** Assigned districts; empty for roles that cover the whole country. */
+  districts?: AssignedDistrict[]
 }
 
 /** Fields an administrator may edit. Omitted keys are left unchanged. */

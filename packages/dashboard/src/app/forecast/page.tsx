@@ -3,36 +3,40 @@
 
 // Drought forecast by district (CatBoost model, ml-pipeline).
 //
-// Map and table read the stored daily forecasts (/ml/predict-all). Picking a
+// The table reads the stored daily forecasts (/ml/predict-all). Picking a
 // district asks the API to re-run the model for that district
 // (/ml/predict/{id}) and shows its recent forecasts next to what actually
 // happened. The model card reports the model's tested accuracy and how it
 // compares with simply assuming today's class persists. That comparison is
 // shown, not hidden, because operators should know how far to trust the
 // forecast.
-import type { FeatureCollection } from 'geojson'
+import { AlertTriangle } from 'lucide-react'
 import { Suspense, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
-import DistrictPredictionsMap from '@/components/forecast/DistrictPredictionsMap'
 import DroughtPrediction from '@/components/forecast/DroughtPrediction'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import AppShell from '@/components/shell/AppShell'
-import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
+import PageBody from '@/components/shell/PageBody'
+import Button from '@/components/ui/Button'
+import { Panel, PanelHeader } from '@/components/ui/Card'
+import { Modal } from '@/components/ui/Dialog'
+import { Field, Input, Select } from '@/components/ui/Field'
 import SeverityBadge from '@/components/ui/SeverityBadge'
+import SortableTable, { type Column } from '@/components/ui/SortableTable'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
-import { useRegionGeometry } from '@/hooks/useGeovision'
 import { useForecast, useForecastHistory, useForecastModels, useForecasts } from '@/hooks/useForecasts'
+import { useDebounce } from '@/hooks/useDebounce'
 import { cn } from '@/lib/cn'
 import { formatDay } from '@/lib/dateRange'
-import { districtName, horizonText, OUTLOOK_LABEL, outlook, pct, priorityOrder, splitRows } from '@/lib/forecast'
-import { DROUGHT_CLASSES } from '@/services/api/forecastApi'
+import { classIndex, districtName, filterForecasts, horizonText, pct, priorityOrder, splitRows } from '@/lib/forecast'
+import { DROUGHT_CLASSES, type ForecastSummary } from '@/services/api/forecastApi'
 import { apiErrorMessage } from '@/utils/axios'
 
 function Detail({ regionId }: { regionId: string | null }) {
   const detail = useForecast(regionId)
   if (!regionId) {
-    return <EmptyState title="Select a district" description="Click the map, the table or pick one from the list." />
+    return <EmptyState title="Select a district" description="Click a row in the table." />
   }
   if (detail.isLoading) return <PanelLoading rows={6} />
   if (detail.isError) {
@@ -145,22 +149,51 @@ function ModelCardPanel() {
   )
 }
 
+const score = (v: number | null | undefined) => (v === null || v === undefined ? '–' : Math.round(v))
+
+function columnsFor(horizon: string | null): Column<ForecastSummary>[] {
+  return [
+    {
+      key: 'district',
+      header: 'District',
+      render: (r) => (
+        <>
+          <span className="block font-medium">{districtName(r)}</span>
+          <span className="text-caption text-content-subtle">{r.province}</span>
+        </>
+      ),
+      sortValue: districtName,
+    },
+    { key: 'now', header: 'Current class', render: (r) => <SeverityBadge level={r.current_class_name} />, sortValue: (r) => classIndex(r.current_class_name) },
+    { key: 'forecast', header: horizon ? `Forecast class (${horizon})` : 'Forecast class', render: (r) => <SeverityBadge level={r.class_name} />, sortValue: (r) => classIndex(r.class_name) },
+    { key: 'confidence', header: 'Confidence', align: 'right', render: (r) => pct(r.confidence), sortValue: (r) => r.confidence },
+    { key: 'score', header: 'Drought score', align: 'right', render: (r) => score(r.current_score), sortValue: (r) => r.current_score },
+  ]
+}
+
 function Predictions() {
   const forecasts = useForecasts()
   const models = useForecastModels()
-  const geometry = useRegionGeometry()
   const params = useSearchParams()
   const [selectedId, setSelectedId] = useState<string | null>(() => params.get('region') || null)
+  const [query, setQuery] = useState('')
+  const [level, setLevel] = useState('')
+  const [province, setProvince] = useState('')
+  const [showModel, setShowModel] = useState(false)
+  const search = useDebounce(query)
 
   const rows = useMemo(() => priorityOrder(forecasts.data?.predictions ?? []), [forecasts.data])
-  const byId = useMemo(() => new Map(rows.map((r) => [r.region_id, r])), [rows])
-  const byName = useMemo(() => [...rows].sort((a, b) => districtName(a).localeCompare(districtName(b))), [rows])
+  const provinces = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.province ?? []))).sort(), [rows])
+  const shown = useMemo(() => filterForecasts(rows, { search, level, province }), [rows, search, level, province])
   const data = forecasts.data
   // The deployed model's horizon; the stored rows carry it too, for when the
   // model card has not loaded.
   const horizon = horizonText(models.data?.active.horizon_days ?? rows[0]?.horizon_days)
+  const columns = useMemo(() => columnsFor(horizon), [horizon])
+  const latest = rows.reduce((max, r) => (r.prediction_date > max ? r.prediction_date : max), '')
+  const outdated = latest !== '' && latest < new Date().toISOString().slice(0, 10)
 
-  const select = (id: string | null) => setSelectedId(id)
+  const testF1 = models.data?.active.card.metrics.test_served?.f1_macro
 
   let body: React.ReactNode
   if (forecasts.isLoading) {
@@ -187,132 +220,106 @@ function Predictions() {
   } else {
     body = (
       <>
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
-          <Panel flush>
-            <PanelHeader title="Forecast map" subtitle={`Drought class expected ${horizon ? `in ${horizon}` : 'at the forecast date'} · click a district`} />
-            <PanelBody>
-              {geometry.isError ? (
-                <ErrorState title="Unable to load district boundaries." message={apiErrorMessage(geometry.error)} onRetry={() => geometry.refetch()} />
-              ) : geometry.isLoading ? (
-                <PanelLoading rows={6} />
-              ) : (
-                <DistrictPredictionsMap
-                  geojson={geometry.data as unknown as FeatureCollection}
-                  forecasts={byId}
-                  selectedId={selectedId}
-                  onSelect={select}
-                />
+        {outdated && (
+          <div role="note" className="flex gap-2 rounded border border-sev-watch/30 bg-sev-watch-soft px-3 py-2 text-sm text-content">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-sev-watch" aria-hidden="true" />
+            <span>
+              Out of date: the newest forecast is for {formatDay(latest)}.
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-label="Districts by forecast class">
+          {DROUGHT_CLASSES.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-pressed={level === c}
+              onClick={() => setLevel(level === c ? '' : c)}
+              className={cn(
+                'rounded-lg border bg-surface p-4 text-left shadow-sm transition-colors duration-gv hover:border-line-strong',
+                level === c ? 'border-brand ring-1 ring-brand' : 'border-line'
               )}
-            </PanelBody>
-          </Panel>
-          <Panel flush>
-            <PanelHeader
-              title="District forecast"
-              actions={
-                <label className="flex items-center gap-1.5 text-caption text-content-muted">
-                  <span className="sr-only">District</span>
-                  <select
-                    className="max-w-[11rem] rounded border border-line bg-surface px-2 py-1 text-caption text-content"
-                    value={selectedId ?? ''}
-                    onChange={(e) => select(e.target.value || null)}
-                  >
-                    <option value="">Choose a district…</option>
-                    {byName.map((r) => (
-                      <option key={r.region_id} value={r.region_id}>
-                        {districtName(r)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              }
-            />
-            <PanelBody>
-              <Detail regionId={selectedId} />
-            </PanelBody>
-          </Panel>
+            >
+              <span className="gv-numeric block text-[36px] font-bold leading-none text-content">{data.by_class[c] ?? 0}</span>
+              <SeverityBadge level={c} className="mt-3" />
+            </button>
+          ))}
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <Panel flush>
-            <PanelHeader title="All districts" subtitle="Driest forecast first; least confident first within a class" />
-            <div className="max-h-[32rem] overflow-auto">
-              <table className="w-full text-caption">
-                <thead className="sticky top-0 bg-surface">
-                  <tr className="text-left text-micro uppercase tracking-wider text-content-subtle">
-                    <th className="px-4 py-2 font-semibold">District</th>
-                    <th className="px-2 py-2 font-semibold">Now</th>
-                    <th className="px-2 py-2 font-semibold">{horizon ? `In ${horizon}` : 'Forecast'}</th>
-                    <th className="px-2 py-2 font-semibold">Outlook</th>
-                    <th className="px-2 py-2 text-right font-semibold">Confidence</th>
-                    <th className="px-4 py-2 text-right font-semibold">Data as of</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr
-                      key={r.region_id}
-                      onClick={() => select(r.region_id)}
-                      className={cn(
-                        'cursor-pointer border-t border-line-subtle hover:bg-surface-sunken',
-                        selectedId === r.region_id && 'bg-surface-sunken'
-                      )}
-                    >
-                      <td className="px-4 py-1.5">
-                        <span className="text-content">{districtName(r)}</span>
-                        <span className="ml-1 text-content-subtle">{r.province}</span>
-                      </td>
-                      <td className="px-2 py-1.5"><SeverityBadge level={r.current_class_name} /></td>
-                      <td className="px-2 py-1.5"><SeverityBadge level={r.class_name} /></td>
-                      <td className="px-2 py-1.5 text-content-muted">{OUTLOOK_LABEL[outlook(r)]}</td>
-                      <td className="gv-numeric px-2 py-1.5 text-right">{pct(r.confidence)}</td>
-                      <td className="gv-numeric px-4 py-1.5 text-right text-content-muted">{formatDay(r.data_as_of)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <PanelHeader
+              title="All districts"
+              subtitle={`${shown.length} of ${rows.length} shown · score 0 driest, 100 healthiest`}
+            />
+            <div className="grid gap-3 border-b border-line-subtle p-4 sm:grid-cols-3">
+              <Field label="District">
+                {({ id }) => <Input id={id} type="search" value={query} placeholder="Search by name" onChange={(e) => setQuery(e.target.value)} />}
+              </Field>
+              <Field label="Forecast class">
+                {({ id }) => (
+                  <Select id={id} value={level} onChange={(e) => setLevel(e.target.value)}>
+                    <option value="">Any class</option>
+                    {DROUGHT_CLASSES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </Select>
+                )}
+              </Field>
+              <Field label="Province">
+                {({ id }) => (
+                  <Select id={id} value={province} onChange={(e) => setProvince(e.target.value)}>
+                    <option value="">Any province</option>
+                    {provinces.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </Select>
+                )}
+              </Field>
             </div>
+            <SortableTable
+              rows={shown}
+              columns={columns}
+              rowKey={(r) => r.region_id}
+              onRowClick={(r) => setSelectedId(r.region_id)}
+              caption="Drought forecast by district"
+              empty={<EmptyState title="No district matches" description="Change or clear the filters above." />}
+            />
           </Panel>
-          <div className="space-y-4">
-            <Panel flush>
-              <PanelHeader title="Recent forecasts" subtitle="Forecast → observed, for the selected district" />
-              <PanelBody>
-                <History regionId={selectedId} />
-              </PanelBody>
-            </Panel>
-            <Panel flush>
-              <PanelHeader title="Model" subtitle="CatBoost · chosen on validation, no overfitting" />
-              <PanelBody>
-                <ModelCardPanel />
-              </PanelBody>
-            </Panel>
+
+        <Modal
+          open={selectedId !== null}
+          onOpenChange={(open) => !open && setSelectedId(null)}
+          title="District forecast"
+        >
+          <div className="space-y-5">
+            <Detail regionId={selectedId} />
+            <section>
+              <h3 className="mb-2 text-sm font-semibold text-content">Past forecasts</h3>
+              <History regionId={selectedId} />
+            </section>
           </div>
-        </div>
+        </Modal>
+        <Modal open={showModel} onOpenChange={setShowModel} title="Forecast model">
+          <ModelCardPanel />
+        </Modal>
       </>
     )
   }
 
   return (
-    <AppShell title="Drought forecast">
-      <div className="mx-auto max-w-shell space-y-4 px-4 py-4">
-        {data && data.count > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <ul className="flex flex-wrap gap-2" aria-label="Districts by forecast class">
-              {DROUGHT_CLASSES.map((c) => (
-                <li key={c}>
-                  <SeverityBadge level={c} label={`${c} · ${data.by_class[c] ?? 0}`} />
-                </li>
-              ))}
-            </ul>
-            <p className="text-caption text-content-subtle">
-              {data.count} districts · data as of {formatDay(data.data_as_of?.min)}
-              {data.data_as_of && data.data_as_of.min !== data.data_as_of.max ? ` – ${formatDay(data.data_as_of.max)}` : ''} ·{' '}
-              {data.model_version}
+    <AppShell>
+      <PageBody>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-section text-content">Drought forecast</h1>
+            <p className="mt-0.5 text-sm text-content-muted">
+              {horizon ? `${horizon} ahead` : 'By district'}
+              {data?.data_as_of && ` · data up to ${formatDay(data.data_as_of.max)}`}
+              {testF1 != null && ` · model test F1 ${testF1.toFixed(3)} out of 1`}
             </p>
           </div>
-        )}
+          <Button variant="secondary" onClick={() => setShowModel(true)}>Model details</Button>
+        </div>
         {body}
-        {data?.disclaimer && <p className="text-micro text-content-subtle">{data.disclaimer}</p>}
-      </div>
+        {data?.disclaimer && <p className="text-caption text-content-subtle">{data.disclaimer}</p>}
+      </PageBody>
     </AppShell>
   )
 }

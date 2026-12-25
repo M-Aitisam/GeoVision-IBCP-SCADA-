@@ -14,7 +14,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
 
-import { ADMIN_ITEMS, ML_ITEMS, NAV_SECTIONS, navPath } from './navigation'
+import { ADMIN_ITEMS, ADMIN_PAGES, ML_ITEMS, navPath } from './navigation'
 
 export const ROOT_LABEL = 'GeoVision AI'
 
@@ -47,8 +47,7 @@ export function crumbsFor(pathname: string | null): Crumb[] {
   // GeoVision AI / Administration / Users rather than hiding the section.
   if (path.startsWith('/admin')) {
     const isRoot = path === '/admin'
-    // Not a link: /admin itself is retired and only redirects.
-    trail.push({ label: 'Administration' })
+    trail.push({ label: 'Administration', href: isRoot ? undefined : '/admin' })
     // ML pages: Administration / ML Intelligence / <page>.
     if (path.startsWith('/admin/model-performance')) {
       const isMlRoot = path === '/admin/model-performance'
@@ -60,7 +59,7 @@ export function crumbsFor(pathname: string | null): Crumb[] {
       return trail
     }
     if (!isRoot) {
-      const item = ADMIN_ITEMS.find((i) => normalise(i.href) === path)
+      const item = [...ADMIN_PAGES, ...ADMIN_ITEMS].find((i) => normalise(i.href) === path)
       trail.push({ label: item?.name ?? titleise(path) })
     }
     return trail
@@ -70,7 +69,7 @@ export function crumbsFor(pathname: string | null): Crumb[] {
   // is the same words as the link that got the user here.
   // Plain entries first: several entries open one page with a ?view= or #hash,
   // and the trail should name the page, not whichever variant is listed first.
-  const items = NAV_SECTIONS.flatMap((s) => s.items)
+  const items = ADMIN_ITEMS
   const match =
     items.find((i) => !/[?#]/.test(i.href) && navPath(i.href) === path) ??
     items.find((i) => navPath(i.href) === path)

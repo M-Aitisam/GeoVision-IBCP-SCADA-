@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { pageAllowed, pageKeyForHref, pageKeyForPath } from './pagePermissions'
-import { ADMIN_ITEMS, ML_ITEMS, NAV_SECTIONS, visibleSections } from '@/components/shell/navigation'
+import { ADMIN_ITEMS, ADMIN_PAGES, ML_ITEMS, OPERATOR_ITEMS, READER_ITEMS, visibleSections } from '@/components/shell/navigation'
 
 describe('pageKeyForPath', () => {
   it.each([
@@ -18,6 +18,9 @@ describe('pageKeyForPath', () => {
     ['/dashboard/', 'dashboard'],
     ['/geovision', 'geovision'],
     ['/geovision/alerts/', 'geovision.alerts'],
+    ['/admin/alerts/', 'geovision.alerts'],
+    ['/admin/alerts/settings/', 'admin.alerts'],
+    ['/admin/districts/', 'geovision.risk_index'],
     ['/geovision/risk-index', 'geovision.risk_index'],
     ['/flood/', 'flood'],
     ['/forecast/', 'predictions'],
@@ -70,7 +73,7 @@ describe('pageKeyForHref', () => {
 
   it('resolves a key for every sidebar entry that is not Settings', () => {
     // An entry with no key can never be hidden, whatever the matrix says.
-    const unresolved = NAV_SECTIONS.flatMap((s) => s.items)
+    const unresolved = [...ADMIN_ITEMS, ...OPERATOR_ITEMS, ...READER_ITEMS]
       .filter((i) => i.href !== '/admin/settings')
       .filter((i) => pageKeyForHref(i.href) === null)
       .map((i) => i.name)
@@ -78,7 +81,7 @@ describe('pageKeyForHref', () => {
   })
 
   it('resolves a key for every admin tab-strip entry but Settings', () => {
-    const unresolved = ADMIN_ITEMS.filter((i) => i.href !== '/admin/settings').filter(
+    const unresolved = ADMIN_PAGES.filter((i) => i.href !== '/admin/settings').filter(
       (i) => pageKeyForHref(i.href) === null
     )
     expect(unresolved).toEqual([])
@@ -112,8 +115,8 @@ describe('the sidebar under a configured policy', () => {
 
   it('hides a page withheld from the role', () => {
     const permitted = ['dashboard', 'geovision']
-    expect(names('operator', permitted)).not.toContain('Forecast')
-    expect(names('operator', permitted)).toContain('Map')
+    expect(names('viewer', permitted)).not.toContain('Forecast')
+    expect(names('viewer', permitted)).toContain('Map')
   })
 
   it('shows a super_admin everything regardless of the policy', () => {
@@ -137,7 +140,7 @@ describe('the sidebar under a configured policy', () => {
   })
 
   it('hides the Map when /geovision is withheld', () => {
-    expect(names('operator', ['dashboard'])).not.toContain('Map')
+    expect(names('viewer', ['dashboard'])).not.toContain('Map')
   })
 
   it('drops a section that the policy empties rather than leaving a heading', () => {

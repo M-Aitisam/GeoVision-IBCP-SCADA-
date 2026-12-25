@@ -60,9 +60,10 @@ export function severityColour(label: string | null | undefined): string {
   return step === null ? STEP_COLOURS.unknown : STEP_COLOURS[step]
 }
 
-/** "INSUFFICIENT_DATA" → "Insufficient data", "SEVERE" → "Severe". */
+/** "SEVERE" → "Severe"; "INSUFFICIENT_DATA" → a dash. */
 export function severityLabel(label: string | null | undefined): string {
   if (!label) return 'No data'
+  if (label.toUpperCase() === 'INSUFFICIENT_DATA') return '—'
   const text = label.replace(/_/g, ' ').toLowerCase()
   return text.charAt(0).toUpperCase() + text.slice(1)
 }

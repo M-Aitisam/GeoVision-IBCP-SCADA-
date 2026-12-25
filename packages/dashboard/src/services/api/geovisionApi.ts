@@ -1265,11 +1265,41 @@ export interface ReportNotification {
   read: boolean
 }
 
+export interface AlertNotification {
+  alert_id: string
+  hazard: string
+  severity: string
+  district: string
+  created_at: string | null
+  read: boolean
+}
+
 export interface ReportNotifications {
   role: string
   unread: number
   count: number
   items: ReportNotification[]
+  /** Reports in this reviewer's queue, read or not. */
+  pending: number
+  /** Live alerts, newest first. */
+  alerts: AlertNotification[]
+  unread_alerts: number
+}
+
+export interface OperatorPerformance {
+  username: string
+  full_name: string | null
+  /** Reports escalated or resolved, each counted once. */
+  reviewed: number
+  reviewed_7d: number
+  escalated: number
+  resolved: number
+  /** What administrators decided on the escalated ones. */
+  confirmed: number
+  rejected: number
+  /** Hours from submission to the first decision, median. */
+  median_hours: number | null
+  assigned_open: number
 }
 
 /** A ground observation submitted against a region, event or alert (§20). */
@@ -1295,6 +1325,9 @@ export interface FieldReport {
   triage_notes?: string | null
   escalated_at?: string | null
   last_action?: string | null
+  /** The operator it was given to (migration 0031). */
+  assigned_to?: string | null
+  assigned_at?: string | null
   reviewed_by: string | null
   reviewed_at: string | null
   review_notes: string | null
@@ -1520,5 +1553,34 @@ export const fieldApi = {
     const { data } = await apiClient.post<{ marked: number }>('/field/notifications/read-all')
     return data
   },
+
+  markAlertRead: async (alertId: string) => {
+    const { data } = await apiClient.post(`/field/notifications/alerts/${encodeURIComponent(alertId)}/read`)
+    return data
+  },
+
+  /** Operator: escalate or close. Administrator: confirm or reject. */
+  bulkDecision: async (reportIds: string[], decision: 'approve' | 'reject', note?: string) => {
+    const { data } = await apiClient.post<{
+      updated: { report_id: string; status: ReportState }[]
+      failed: { report_id: string; detail: string }[]
+    }>('/field/bulk-decision', { report_ids: reportIds, decision, note: note || null }, { timeout: 120_000 })
+    return data
+  },
+
+  /** The operators covering a report's district. */
+  operators: async (reportId: string) => {
+    const { data } = await apiClient.get<{ operators: { username: string; full_name: string | null }[] }>(
+      `/field/${encodeURIComponent(reportId)}/operators`
+    )
+    return data.operators
+  },
+
+  assign: async (reportId: string, username: string | null) => {
+    const { data } = await apiClient.post<{ report: FieldReport }>(`/field/${encodeURIComponent(reportId)}/assign`, { username })
+    return data
+  },
+
+  performance: async () => (await apiClient.get<{ operators: OperatorPerformance[] }>('/field/performance')).data.operators,
 
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ForecastSummary, ModelCard } from '@/services/api/forecastApi'
-import { classIndex, districtName, forecastStyleKey, horizonText, outlook, pct, priorityOrder, probabilityRows, splitRows } from './forecast'
+import { classIndex, districtName, horizonText, outlook, pct, priorityOrder, probabilityRows, splitRows } from './forecast'
 
 const row = (over: Partial<ForecastSummary>): ForecastSummary => ({
   region_id: '1',
@@ -53,15 +53,6 @@ describe('forecast helpers', () => {
     const rows = probabilityRows({ Moderate: 0.6, Watch: 0.4 })
     expect(rows.map((r) => r.label)).toEqual(['Normal', 'Watch', 'Moderate', 'Severe', 'Extreme'])
     expect(rows.find((r) => r.label === 'Severe')?.value).toBe(0)
-  })
-
-  it('changes the map style key when a class changes even if the district count does not', () => {
-    const before = new Map([['1', row({})], ['2', row({ region_id: '2' })]])
-    const after = new Map([['1', row({ class_name: 'Severe' })], ['2', row({ region_id: '2' })]])
-    const nextDay = new Map([['1', row({ prediction_date: '2026-09-03' })], ['2', row({ region_id: '2' })]])
-    expect(forecastStyleKey(before)).not.toBe(forecastStyleKey(after))
-    expect(forecastStyleKey(before)).not.toBe(forecastStyleKey(nextDay))
-    expect(forecastStyleKey(before)).toBe(forecastStyleKey(new Map(Array.from(before).reverse())))
   })
 
   it('formats names and percentages', () => {

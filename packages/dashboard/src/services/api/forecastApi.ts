@@ -23,6 +23,8 @@ export interface ForecastSummary {
   current_class: number | null
   current_class_name: DroughtClass | null
   current_score: number | null
+  /** The drought score the model expects, 0 (driest) to 100. */
+  forecast_score?: number | null
   predicted_class: number | null
   class_name: DroughtClass
   probabilities: Record<DroughtClass, number> | null

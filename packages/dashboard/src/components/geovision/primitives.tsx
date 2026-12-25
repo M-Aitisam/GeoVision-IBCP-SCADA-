@@ -382,7 +382,7 @@ export function TrendIndicator({
     return (
       <span className="inline-flex items-center gap-1 text-[11px] text-content-subtle">
         <Minus className="w-3 h-3" aria-hidden="true" />
-        Insufficient data
+        —
       </span>
     )
   }

@@ -5,6 +5,7 @@ import '../styles/tokens.css'
 import './globals.css'
 import '../styles/theme.css'
 import '../styles/motion.css'
+import SmoothScroll from '@/components/SmoothScroll'
 import RouteProgress from '@/components/motion/RouteProgress'
 import { AuthProvider } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
@@ -41,6 +42,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${jakarta.variable} ${jakarta.className}`}>
+        <SmoothScroll>
         <ThemeProvider>
           <QueryProvider>
             <AuthProvider>
@@ -55,6 +57,7 @@ export default function RootLayout({
             </AuthProvider>
           </QueryProvider>
         </ThemeProvider>
+        </SmoothScroll>
       </body>
     </html>
   )

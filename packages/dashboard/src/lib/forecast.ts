@@ -39,17 +39,23 @@ export function priorityOrder(rows: ForecastSummary[]): ForecastSummary[] {
   })
 }
 
+/** Rows matching every filter; '' means any. `level` is the forecast class. */
+export function filterForecasts(
+  rows: ForecastSummary[],
+  f: { search: string; level: string; province: string }
+): ForecastSummary[] {
+  const needle = f.search.trim().toLowerCase()
+  return rows.filter(
+    (r) =>
+      (!f.level || r.class_name === f.level) &&
+      (!f.province || r.province === f.province) &&
+      (!needle || districtName(r).toLowerCase().includes(needle))
+  )
+}
+
 /** Probabilities in scale order, with a label; missing classes count as 0. */
 export function probabilityRows(p: Partial<Record<DroughtClass, number>> | null | undefined) {
   return DROUGHT_CLASSES.map((c) => ({ label: c, value: p?.[c] ?? 0 }))
-}
-
-/** Changes whenever any district's forecast class or date changes (map restyle key). */
-export function forecastStyleKey(forecasts: Map<string, Pick<ForecastSummary, 'class_name' | 'prediction_date'>>): string {
-  const parts = Array.from(forecasts.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([id, f]) => `${id}:${f.class_name}:${f.prediction_date}`)
-  return `forecast:${parts.join('|')}`
 }
 
 export function districtName(f: Pick<ForecastSummary, 'district' | 'region_id'>): string {

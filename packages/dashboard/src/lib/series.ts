@@ -58,3 +58,14 @@ export function seriesStats(points: Point[]): SeriesStats {
 /** Distinct line colours for comparison charts. Deliberately NOT the severity
  *  ramp: a district's identity colour must never read as a severity. */
 export const COMPARISON_COLOURS = ['#2563eb', '#7c3aed', '#0d9488', '#db2777', '#475569', '#ca8a04']
+
+/** 30 consecutive days ending on the newest dated value; a day without a value is null. */
+export function last30Days(points: Point[]): Point[] {
+  const values = new Map(points.filter((p) => p.value !== null).map((p) => [p.date.slice(0, 10), p.value]))
+  const newest = Array.from(values.keys()).sort().pop()
+  if (!newest) return []
+  return Array.from({ length: 30 }, (_, i) => {
+    const date = new Date(Date.parse(`${newest}T00:00:00Z`) - (29 - i) * 86_400_000).toISOString().slice(0, 10)
+    return { date, value: values.get(date) ?? null }
+  })
+}

@@ -107,7 +107,7 @@ describe('the change-password page', () => {
     // Refreshed before navigating: the gate reads must_change_password from the
     // context, so a stale `true` would bounce the account straight back here.
     await waitFor(() => expect(refreshUser).toHaveBeenCalled())
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/admin'))
     expect(success).toHaveBeenCalled()
   })
 

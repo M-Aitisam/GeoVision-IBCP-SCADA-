@@ -9,8 +9,7 @@
 // inputs — while only one hazard has data, the single-hazard tab is where the
 // real numbers are. Score, level, reason and cycle date are the backend's.
 // The page computes only counts and orderings.
-import type { FeatureCollection } from 'geojson'
-import { AlertTriangle, Info, PanelRightOpen } from 'lucide-react'
+import { AlertTriangle, Info } from 'lucide-react'
 import { Suspense, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
@@ -18,13 +17,12 @@ import dynamic from 'next/dynamic'
 import LandDroughtSection from '@/components/drought/LandDroughtSection'
 import LandFloodSection from '@/components/flood/LandFloodSection'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import Button from '@/components/ui/Button'
 import { openRegion } from '@/store/intelligenceDrawer'
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { EmptyState, ErrorState, PanelLoading, Skeleton } from '@/components/ui/States'
-import { useHazards, useRegionGeometry } from '@/hooks/useGeovision'
+import { useHazards } from '@/hooks/useGeovision'
 import { cn } from '@/lib/cn'
 import { formatDay } from '@/lib/dateRange'
 import {
@@ -32,7 +30,6 @@ import {
   defaultHazard,
   driverSummary,
   levelsFor,
-  priorityList,
   riskDistribution,
   RISK_HAZARDS,
   scoredCount,
@@ -40,8 +37,6 @@ import {
 } from '@/lib/riskIndex'
 import { hazardLabel } from '@/lib/severity'
 import { apiErrorMessage } from '@/utils/axios'
-import HighRiskTehsilList from './components/HighRiskTehsilList'
-import RiskActions from './components/RiskActions'
 // Recharts is the heaviest dependency on this page and the distribution
 // chart sits below the table, so it is split into its own chunk rather
 // than delaying the risk figures above it.
@@ -50,7 +45,6 @@ const RiskDistributionChart = dynamic(
   { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> }
 )
 import RiskDrivers from './components/RiskDrivers'
-import RiskMap from './components/RiskMap'
 import RiskTable from './components/RiskTable'
 
 const DIRECTION = 'Scores run 0–100, where higher means more severe.'
@@ -63,7 +57,6 @@ function RiskIndex() {
     heat_stress: useHazards('heat_stress'),
     crop_stress: useHazards('crop_stress'),
   } satisfies Record<RiskHazard, ReturnType<typeof useHazards>>
-  const geometry = useRegionGeometry()
   const params = useSearchParams()
   // ?hazard= opens a specific tab and ?region= opens a district's drill-down, so
   // the map and the alert feed can link straight to what the operator was
@@ -105,17 +98,10 @@ function RiskIndex() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [active.data, queries.drought.data, queries.flood.data, bands]
   )
-  const byId = useMemo(() => new Map(rows.map((r) => [r.regionId, r])), [rows])
   const buckets = useMemo(() => riskDistribution(rows, levels), [rows, levels])
-  const priority = useMemo(() => priorityList(rows, 10), [rows])
   const drivers = useMemo(() => driverSummary(rows), [rows])
   const scored = counts[hazard]
   const name = hazardLabel(hazard)
-
-  const select = (id: string | null) => {
-    setSelectedId(id)
-    if (id) window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
 
   const fellBack = !chosen && hazard !== 'multi_hazard' && counts.multi_hazard === 0
 
@@ -165,45 +151,7 @@ function RiskIndex() {
           </div>
         )}
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <Panel flush>
-            <PanelHeader
-              title={`${name} map`}
-              subtitle={
-                selectedId
-                  ? `Selected: ${byId.get(selectedId)?.name ?? selectedId}`
-                  : 'Click a district for its reason'
-              }
-              actions={
-                selectedId ? (
-                  // Alerts, events, explanation and field reports for
-                  // the selected district, without leaving the risk view.
-                  <Button size="sm" variant="secondary" onClick={() => openRegion(selectedId)}>
-                    <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                    District intelligence
-                  </Button>
-                ) : undefined
-              }
-            />
-            <PanelBody>
-              {geometry.isError ? (
-                <ErrorState title="Unable to load district boundaries." message={apiErrorMessage(geometry.error)} onRetry={() => geometry.refetch()} />
-              ) : geometry.isLoading ? (
-                <PanelLoading rows={6} />
-              ) : (
-                <RiskMap
-                  geojson={geometry.data as unknown as FeatureCollection}
-                  rows={byId}
-                  levels={levels}
-                  hazardName={name}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                />
-              )}
-            </PanelBody>
-          </Panel>
-
-          <div className="space-y-4">
+        <div className="grid gap-4 lg:grid-cols-2">
             <Panel flush>
               <PanelHeader title="Distribution" subtitle={`${scored} of ${rows.length} districts scored`} />
               <PanelBody>
@@ -211,41 +159,23 @@ function RiskIndex() {
               </PanelBody>
             </Panel>
             <Panel flush>
-              {isMulti ? (
-                <>
-                  <PanelHeader title="Recommended actions" />
-                  <PanelBody>
-                    <RiskActions buckets={buckets} />
-                  </PanelBody>
-                </>
-              ) : (
-                <>
-                  <PanelHeader title="Main drivers" subtitle="Primary driver the backend named, per scored district" />
-                  <PanelBody>
-                    <RiskDrivers drivers={drivers} scored={scored} />
-                  </PanelBody>
-                </>
-              )}
+              <PanelHeader title="Main drivers" subtitle="Per scored district" />
+              <PanelBody>
+                <RiskDrivers drivers={drivers} scored={scored} />
+              </PanelBody>
             </Panel>
-          </div>
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="space-y-4">
           <Panel flush>
-            <PanelHeader title="All districts" subtitle="Sort by any column; click a row to locate it on the map" />
-            <RiskTable key={hazard} rows={rows} hazard={hazard} levels={levels} onSelect={select} />
+            <PanelHeader title="All districts" subtitle="Click a row for its details" />
+            <RiskTable key={hazard} rows={rows} hazard={hazard} levels={levels} onSelect={openRegion} />
             {isMulti && (queries.drought.isError || queries.flood.isError) && (
               <p role="alert" className="px-4 pb-3 text-caption text-sev-critical">
                 {queries.drought.isError && `Drought scores failed to load: ${apiErrorMessage(queries.drought.error)}. `}
                 {queries.flood.isError && `Flood scores failed to load: ${apiErrorMessage(queries.flood.error)}.`}
               </p>
             )}
-          </Panel>
-          <Panel flush>
-            <PanelHeader title="Priority districts" subtitle={`Highest ${name.toLowerCase()} score first`} />
-            <PanelBody>
-              <HighRiskTehsilList rows={priority} hazard={hazard} onSelect={select} />
-            </PanelBody>
           </Panel>
         </div>
       </>

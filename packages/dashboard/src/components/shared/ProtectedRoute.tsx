@@ -92,9 +92,9 @@ export default function ProtectedRoute({
     // all, so explaining which roles may see it would disclose the policy to
     // the one account it was applied to.
     if (!pagePermitted) {
-      router.replace('/dashboard')
+      router.replace(isFieldOfficer(user?.role) ? '/officer' : '/dashboard')
     }
-  }, [loading, isAuthenticated, officerElsewhere, retiredTo, pagePermitted, router])
+  }, [loading, isAuthenticated, officerElsewhere, retiredTo, pagePermitted, user?.role, router])
 
   if (loading) {
     return (

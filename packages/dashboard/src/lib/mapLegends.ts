@@ -82,7 +82,7 @@ export function floodExtentLegend({
       // The radar threshold (thresholdDb) is not shown: it explains how the
       // area was detected, not what the reader should know about it.
       { label: 'Newly flooded land', colour },
-      { label: 'Not drawn: no new water detected, or not assessed', colour: 'transparent' },
+      { label: 'Not drawn: no new water detected, or no data', colour: 'transparent' },
     ],
     // The extent is a single class; there is no depth or intensity to grade.
     note: 'Land that is newly under water. Rivers and lakes are not drawn. Shows where water is, not how deep.',

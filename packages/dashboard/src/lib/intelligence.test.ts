@@ -31,7 +31,7 @@ describe('links', () => {
     expect(links.map('PK-1', 'flood')).toBe('/geovision/?view=map&region=PK-1&layer=flood')
     expect(links.risk('PK-1', 'heat_stress')).toBe('/geovision/risk-index/?region=PK-1&hazard=heat_stress')
     expect(links.report('PK-1')).toBe('/geovision/reports/?region=PK-1&type=district')
-    expect(links.alerts({ alert: 'AL-1' })).toBe('/geovision/alerts/?alert=AL-1')
+    expect(links.alerts({ alert: 'AL-1' })).toBe('/admin/alerts/?alert=AL-1')
   })
 
   it('omits empty parameters rather than sending them blank', () => {

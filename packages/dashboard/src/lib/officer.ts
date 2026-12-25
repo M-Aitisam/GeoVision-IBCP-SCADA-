@@ -58,10 +58,9 @@ export function levelTone(level: string | null | undefined): BadgeTone {
   }
 }
 
-/** A level as words. Missing is "Not assessed", never "Normal". */
+/** A level as words. Missing is a dash, never "Normal". */
 export function levelLabel(level: string | null | undefined): string {
-  if (!level) return 'Not assessed'
-  if (level.toUpperCase() === 'INSUFFICIENT_DATA') return 'Insufficient data'
+  if (!level || level.toUpperCase() === 'INSUFFICIENT_DATA') return '—'
   return level.charAt(0).toUpperCase() + level.slice(1).toLowerCase()
 }
 
@@ -165,7 +164,7 @@ export function localNow(now: Date = new Date()): string {
 /**
  * How one stored flood-extent check reads. A check that ran and found no new
  * water is a real result ("No new water detected"), not a missing one; only a
- * row with neither a severity nor a completed status is "Not assessed".
+ * row with neither a severity nor a completed status is a dash.
  */
 export function floodCheckResult(f: {
   status?: string | null
@@ -177,5 +176,5 @@ export function floodCheckResult(f: {
     return { label: 'No new water detected', tone: 'ok' }
   }
   if (f.status && f.status.toLowerCase() !== 'ok') return { label: f.status.replace(/_/g, ' '), tone: 'unknown' }
-  return { label: 'Not assessed', tone: 'unknown' }
+  return { label: '—', tone: 'unknown' }
 }

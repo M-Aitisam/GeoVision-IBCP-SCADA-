@@ -18,12 +18,14 @@ import { Field, Input } from '@/components/ui/Field'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
+import { useAuth } from '@/context/AuthContext'
 import { useRegionHazards } from '@/hooks/useGeovision'
 import { useAlertHistory, useTransitionAlert } from '@/hooks/useOperations'
 import { formatDateTime, formatDay } from '@/lib/dateRange'
 import { layerForHazard, links, reportTypeForHazard } from '@/lib/intelligence'
 import { openEvent, openRegion } from '@/store/intelligenceDrawer'
 import { hazardLabel, severityLabel } from '@/lib/severity'
+import { isSuperAdmin } from '@/lib/roles'
 import { ALERT_TRANSITIONS, type AlertRecord } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 import { alertTitle } from './AlertCard'
@@ -57,10 +59,12 @@ export default function AlertDetails({
   const hazards = useRegionHazards(alert?.region_id ?? null)
   const transition = useTransitionAlert()
   const toast = useToast()
+  const { user } = useAuth()
   const [note, setNote] = useState('')
 
   if (!alert) return null
-  const nextStates = ALERT_TRANSITIONS[alert.status] ?? []
+  // Resolving is a super admin's decision; the server refuses anyone else.
+  const nextStates = (ALERT_TRANSITIONS[alert.status] ?? []).filter((s) => s !== 'RESOLVED' || isSuperAdmin(user?.role))
   const evidence = Object.entries(alert.evidence ?? {})
 
   async function move(toStatus: string) {

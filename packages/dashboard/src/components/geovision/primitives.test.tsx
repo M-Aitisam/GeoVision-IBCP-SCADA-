@@ -73,11 +73,11 @@ describe('dataset state badges', () => {
 })
 
 describe('trend indicator', () => {
-  it('says "insufficient data" instead of showing a misleading comparison', () => {
+  it('shows a dash instead of showing a misleading comparison', () => {
     render(
       <TrendIndicator changePct={null} direction={null} status="insufficient_data" />
     )
-    expect(screen.getByText(/insufficient data/i)).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
   })
 
   it('signs the percentage', () => {

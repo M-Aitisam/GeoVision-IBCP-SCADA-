@@ -33,7 +33,7 @@ export const links = {
   report: (regionId?: string | null, type?: string | null) =>
     `/geovision/reports/${query({ region: regionId, type: type ?? (regionId ? 'district' : null) })}`,
   alerts: (opts: { alert?: string | null; hazard?: string | null; severity?: string | null } = {}) =>
-    `/geovision/alerts/${query(opts)}`,
+    `/admin/alerts/${query(opts)}`,
   forecast: (regionId?: string | null) => `/forecast/${query({ region: regionId })}`,
 }
 

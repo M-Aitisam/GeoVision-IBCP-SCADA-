@@ -101,11 +101,11 @@ module.exports = {
         // every rem-based size shrinks with it. The small sizes carry a pixel
         // floor so dense labels stay legible instead of dropping to 8px. On
         // the landing page (16px root) the floors never bind.
-        micro: ['max(0.625rem, 10px)', { lineHeight: '0.875rem', letterSpacing: '0.06em' }],
-        caption: ['max(0.6875rem, 10.5px)', { lineHeight: '1rem' }],
-        label: ['max(0.75rem, 11.5px)', { lineHeight: '1.125rem' }],
-        xs: ['max(0.75rem, 11px)', { lineHeight: '1rem' }],
-        sm: ['max(0.875rem, 12.5px)', { lineHeight: '1.25rem' }],
+        micro: ['max(0.625rem, 11px)', { lineHeight: '0.875rem', letterSpacing: '0.06em' }],
+        caption: ['max(0.6875rem, 12px)', { lineHeight: '1rem' }],
+        label: ['max(0.75rem, 12.5px)', { lineHeight: '1.125rem' }],
+        xs: ['max(0.75rem, 12px)', { lineHeight: '1rem' }],
+        sm: ['max(0.875rem, 13px)', { lineHeight: '1.25rem' }],
         // Named steps for the product type scale. Sizes are expressed in rem
         // against the app's 80% root (see tokens.css), so the rendered pixel
         // value is the blueprint's figure: page-title at 2rem x 0.8 x 16px =

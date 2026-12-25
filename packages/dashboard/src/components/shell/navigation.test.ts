@@ -1,7 +1,9 @@
 // packages/dashboard/src/components/shell/navigation.test.ts
 import { describe, expect, it } from 'vitest'
-import { ADMIN_ITEMS, NAV_SECTIONS, isNavItemActive, navPath, visibleSections } from './navigation'
-import { RETIRED_ROUTES, retiredRedirect } from '@/lib/pagePermissions'
+import {
+  ADMIN_ITEMS, ADMIN_PAGES, OFFICER_ITEMS, OPERATOR_ITEMS, READER_ITEMS, isNavItemActive, navPath, searchablePages, visibleSections,
+} from './navigation'
+import { RETIRED_ROUTES, pageKeyForHref, retiredRedirect } from '@/lib/pagePermissions'
 
 const names = (role: string | null | undefined) =>
   visibleSections(role).flatMap((s) => s.items.map((i) => i.name))
@@ -9,21 +11,45 @@ const names = (role: string | null | undefined) =>
 const hrefs = (role: string | null | undefined) =>
   visibleSections(role).flatMap((s) => s.items.map((i) => i.href))
 
-describe('the simplified menu', () => {
-  it('is seven plain destinations for an administrator, in this order', () => {
+describe('the menu', () => {
+  it('is one flat list, in this order', () => {
     expect(names('admin')).toEqual([
       'Home',
       'Map',
       'Forecast',
       'Alerts',
-      'Field Reports',
       'Districts',
       'Users',
+      'Field Reports',
+      'Activity Log',
+      'Data Quality',
     ])
   })
 
-  it('shows a super_admin the same seven, with no technical pages', () => {
-    expect(names('super_admin')).toEqual(names('admin'))
+  it('adds only Settings for a super_admin', () => {
+    expect(names('super_admin').filter((n) => !names('admin').includes(n))).toEqual(['Settings'])
+    expect(names('super_admin')).toHaveLength(10)
+    expect(hrefs('admin')[0]).toBe('/admin')
+    expect(hrefs('operator')[0]).toBe('/admin')
+    expect(hrefs('viewer')[0]).toBe('/dashboard')
+  })
+
+  it('gives an operator five entries', () => {
+    expect(names('operator')).toEqual(['Home', 'Field Reports', 'Alerts', 'Alert settings', 'Data Quality'])
+  })
+
+  it('gives a field officer ten of their own and nothing of anyone else', () => {
+    expect(names('field_officer')).toEqual([
+      'Overview', 'Drought', 'Flood', 'Agriculture', 'Map', 'Explore', 'Inspections', 'Reports', 'Alerts', 'Profile',
+    ])
+    expect(hrefs('field_officer').every((h) => h === '/officer' || h.startsWith('/officer/'))).toBe(true)
+    for (const role of ['viewer', 'operator', 'admin', 'super_admin', null]) {
+      expect(hrefs(role).some((h) => h.startsWith('/officer'))).toBe(false)
+    }
+  })
+
+  it('drops an officer page the policy withholds, but never Overview or Profile', () => {
+    expect(visibleSections('field_officer', []).flatMap((s) => s.items.map((i) => i.name))).toEqual(['Overview', 'Profile'])
   })
 
   it.each(['viewer', 'user', 'operator', 'admin', 'super_admin', null])(
@@ -40,12 +66,13 @@ describe('the simplified menu', () => {
   )
 
   it('lists every href once, so no route appears twice', () => {
-    const all = NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.href))
-    expect(new Set(all).size).toBe(all.length)
+    for (const list of [ADMIN_ITEMS, OPERATOR_ITEMS, OFFICER_ITEMS, READER_ITEMS]) {
+      expect(new Set(list.map((i) => i.href)).size).toBe(list.length)
+    }
   })
 
   it('gives every entry a description, used as the sidebar tooltip', () => {
-    const all = NAV_SECTIONS.flatMap((s) => s.items)
+    const all = [...ADMIN_ITEMS, ...OPERATOR_ITEMS, ...OFFICER_ITEMS, ...READER_ITEMS]
     expect(all.every((i) => i.description.length > 0)).toBe(true)
   })
 })
@@ -77,33 +104,47 @@ describe('visibleSections', () => {
   })
 })
 
+describe('search', () => {
+  it('still finds the pages an operator menu leaves out, and only those they may open', () => {
+    const found = searchablePages('operator').map((i) => i.name)
+    expect(found).toEqual(expect.arrayContaining(['Map', 'Forecast', 'Districts']))
+    for (const name of ['Users', 'Inspections', 'Activity Log', 'Settings']) expect(found).not.toContain(name)
+    expect(new Set(found).size).toBe(found.length)
+  })
+
+  it('offers a field officer their own pages only', () => {
+    expect(searchablePages('field_officer')).toEqual(OFFICER_ITEMS)
+    expect(OFFICER_ITEMS.filter((i) => pageKeyForHref(i.href) === null).map((i) => i.name)).toEqual(['Overview', 'Profile'])
+  })
+})
+
 describe('the admin tab strip', () => {
   it('keeps the account and review pages, and no technical page', () => {
-    expect(ADMIN_ITEMS.map((i) => i.href)).toEqual([
+    expect(ADMIN_PAGES.map((i) => i.href)).toEqual([
+      '/admin',
       '/admin/users',
       '/admin/field-reports',
       '/admin/field-operations',
-      '/admin/alerts',
+      '/admin/alerts/settings',
       '/admin/audit-logs',
+      '/admin/data-quality',
       '/admin/settings',
     ])
-    for (const item of ADMIN_ITEMS) expect(retiredRedirect(item.href)).toBeNull()
+    for (const item of ADMIN_PAGES) expect(retiredRedirect(item.href)).toBeNull()
   })
 })
 
 describe('retired routes', () => {
   it.each([
-    ['/admin/', '/admin/field-reports'],
     ['/admin/model-performance/', '/dashboard'],
     ['/admin/model-performance/training/', '/dashboard'],
-    ['/admin/data-quality/', '/dashboard'],
     ['/flood/', '/dashboard'],
     ['/soil/', '/dashboard'],
   ])('sends %s to %s', (path, to) => {
     expect(retiredRedirect(path)).toBe(to)
   })
 
-  it.each(['/admin/users/', '/admin/field-reports/', '/dashboard/', '/geovision/', '/forecast/', null])(
+  it.each(['/admin/', '/admin/data-quality/', '/admin/users/', '/admin/field-reports/', '/dashboard/', '/geovision/', '/forecast/', null])(
     'leaves %p alone',
     (path) => {
       expect(retiredRedirect(path)).toBeNull()

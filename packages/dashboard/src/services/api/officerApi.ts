@@ -52,6 +52,8 @@ export interface HazardLevel {
 export interface HazardSummary {
   /** The analytics cycle the levels are from; null when never scored. */
   reference_date: string | null
+  /** Points each hazard adds to the combined score. */
+  breakdown?: Record<string, number>
   by_hazard: Partial<Record<'drought' | 'flood' | 'crop_stress' | 'heat_stress' | 'multi_hazard' | string, HazardLevel>>
 }
 
@@ -72,6 +74,7 @@ export interface DistrictCard extends OfficerDistrict {
   hazards: HazardSummary
   forecast: ForecastDetail | null
   forecast_note: string | null
+  forecast_days?: ForecastDay[]
   drought_score: DroughtScoreLatest | null
   drought_score_note: string | null
   datasets: DatasetLatest[]
@@ -79,8 +82,12 @@ export interface DistrictCard extends OfficerDistrict {
 }
 
 export interface OfficerReport extends FieldReport {
+  district?: string | null
+  province?: string | null
   photo_count?: number
+  document_count?: number
   photos?: ReportPhoto[]
+  documents?: ReportDocument[]
 }
 
 /** Pixel-colour hint (backend services/photo_analysis.py), not a verdict. Shares are 0 to 1. */
@@ -102,6 +109,40 @@ export interface ReportPhoto {
   signed_url?: string | null
   /** Null when the photo was not analysed. */
   analysis?: PhotoAnalysis | null
+}
+
+/** A PDF, Word file or image attached to a report. */
+export interface ReportDocument {
+  id: number
+  report_id: string
+  filename: string
+  content_type: string
+  size_bytes: number
+  uploaded_by: string
+  uploaded_at: string | null
+  /** API path, as for photos. */
+  url: string
+  signed_url?: string | null
+}
+
+/** One of the 7 days after the newest satellite data; nulls when no forecast was made for it. */
+export interface ForecastDay {
+  day: number
+  date: string
+  class_name: string | null
+  confidence: number | null
+  score: number | null
+}
+
+/** What a reviewer did with one of the officer's reports. */
+export interface OfficerNotification {
+  report_id: string
+  title: string
+  message: string
+  note: string | null
+  status: string
+  updated_at: string | null
+  read: boolean
 }
 
 export interface Overview {
@@ -222,6 +263,8 @@ export interface ReportOptions {
   categories: { value: string; label: string }[]
   severities: string[]
   photo: { enabled: boolean; max_bytes: number; max_per_report: number; types: string[] }
+  /** Absent from servers older than migration 0031. */
+  document?: { enabled: boolean; max_bytes: number; max_per_report: number }
 }
 
 export interface NewOfficerReport {
@@ -287,7 +330,8 @@ export const officerApi = {
   reports: async (kind?: 'field_report' | 'incident') =>
     (
       await apiClient.get<{ count: number; reports: OfficerReport[] }>('/officer/reports', {
-        params: kind ? { kind } : {},
+        // The server's most, so counts made from this list are complete.
+        params: { limit: 500, ...(kind ? { kind } : {}) },
       })
     ).data,
   report: async (reportId: string) =>
@@ -310,6 +354,36 @@ export const officerApi = {
     const { data } = await apiClient.get<Blob>(photo.url, { responseType: 'blob' })
     return URL.createObjectURL(data)
   },
+  update: async (reportId: string, report: NewOfficerReport) =>
+    (await apiClient.put<{ report: OfficerReport }>(`/officer/reports/${enc(reportId)}`, report)).data,
+  remove: async (reportId: string) =>
+    (await apiClient.delete<{ report_id: string; deleted: boolean }>(`/officer/reports/${enc(reportId)}`)).data,
+  uploadDocument: async (reportId: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return (
+      await apiClient.post<{ document: ReportDocument }>(`/officer/reports/${enc(reportId)}/documents`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 120_000,
+      })
+    ).data
+  },
+  documents: async () =>
+    (await apiClient.get<{ count: number; documents: (ReportDocument & { report_title: string | null })[] }>('/officer/documents')).data,
+  /** The file as an object URL the caller must revoke: straight from Storage, else through the API. */
+  documentUrl: async (doc: ReportDocument) => {
+    if (doc.signed_url) {
+      const direct = await fetch(doc.signed_url).catch(() => null)
+      if (direct?.ok) return URL.createObjectURL(await direct.blob())
+    }
+    const { data } = await apiClient.get<Blob>(doc.url, { responseType: 'blob', timeout: 120_000 })
+    return URL.createObjectURL(data)
+  },
+  notifications: async () =>
+    (await apiClient.get<{ count: number; unread: number; items: OfficerNotification[] }>('/officer/notifications')).data,
+  markReportRead: async (reportId: string) =>
+    (await apiClient.post(`/officer/notifications/${enc(reportId)}/read`)).data,
+  markAllReportsRead: async () => (await apiClient.post<{ marked: number }>('/officer/notifications/read-all')).data,
   // Administration (admin / super_admin).
   officers: async () => (await apiClient.get<{ officers: OfficerAccount[] }>('/officer/admin/officers')).data,
   allDistricts: async () =>

@@ -33,7 +33,7 @@ export function LegendCard({
     <section
       aria-label={`Legend: ${heading}`}
       data-testid={testId}
-      className="pointer-events-auto rounded border border-line bg-surface/95 shadow-sm backdrop-blur"
+      className="pointer-events-auto rounded border border-line bg-surface/95 shadow-sm"
     >
       <button
         type="button"

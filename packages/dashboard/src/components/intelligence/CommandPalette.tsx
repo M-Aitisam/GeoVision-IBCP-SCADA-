@@ -13,7 +13,9 @@ import { AlertTriangle, ArrowRight, CornerDownLeft, MapPin, Search, Siren } from
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { visibleSections } from '@/components/shell/navigation'
+import { pageAllowed, pageKeyForHref } from '@/lib/pagePermissions'
+import { roleSatisfies } from '@/lib/roles'
+import { searchablePages } from '@/components/shell/navigation'
 import { useAuth } from '@/context/AuthContext'
 import { useMyPages } from '@/hooks/usePagePermissions'
 import { useHazardEvents, useHierarchy } from '@/hooks/useGeovision'
@@ -165,7 +167,7 @@ function PaletteContent({ setOpen }: { setOpen: (open: boolean) => void }) {
     // Quick actions, then every page the role can see.
     const quick: Array<[string, string, string]> = [
       ['Open GIS Command', '/geovision/', 'command centre'],
-      ['Open Alerts', '/geovision/alerts/', 'alert center'],
+      ['Open Alerts', '/admin/alerts/', 'alert center'],
       ['Open Risk Index', '/geovision/risk-index/', 'multi-hazard risk'],
       ['Open Situation Center', links.situation(), 'events, hotspots, ranking'],
       ['Generate Report', '/geovision/reports/', 'report builder'],
@@ -175,22 +177,20 @@ function PaletteContent({ setOpen }: { setOpen: (open: boolean) => void }) {
         out.push({ id: `q:${label}`, group: 'Go to', label, hint, icon: <ArrowRight className="h-4 w-4" />, run: go(href) })
       }
     }
-    for (const section of visibleSections(user?.role, allowedPages)) {
-      for (const item of section.items) {
-        if (!matches(q, item.name, item.description, section.label)) continue
-        out.push({
-          id: `n:${item.href}`,
-          group: 'Go to',
-          label: item.name,
-          hint: section.label,
-          icon: <item.icon className="h-4 w-4" />,
-          run: go(item.href),
-        })
-      }
+    for (const item of searchablePages(user?.role, allowedPages)) {
+      if (!matches(q, item.name, item.description)) continue
+      out.push({
+        id: `n:${item.href}`,
+        group: 'Go to',
+        label: item.name,
+        hint: item.description,
+        icon: <item.icon className="h-4 w-4" />,
+        run: go(item.href),
+      })
     }
     // Group order, capped so a one-letter query stays readable.
     return GROUP_ORDER.flatMap((g) => out.filter((i) => i.group === g).slice(0, g === 'Go to' ? 12 : 8))
-  }, [query, hierarchy.data, events.data, alerts.data, user?.role, router, setProvince, setOpen])
+  }, [query, hierarchy.data, events.data, alerts.data, user?.role, allowedPages, router, setProvince, setOpen])
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' })

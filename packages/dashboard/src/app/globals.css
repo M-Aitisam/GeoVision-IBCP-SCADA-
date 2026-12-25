@@ -24,6 +24,12 @@ body {
   }
 }
 
+/* While Lenis (components/SmoothScroll.tsx) moves the page, the browser must not
+ * animate each step as well. The rule above still applies whenever it is idle. */
+html.lenis-smooth {
+  scroll-behavior: auto;
+}
+
 html {
   overflow-anchor: none;
 }

@@ -11,9 +11,10 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Leaf, LogOut, Menu, PanelLeftClose, PanelLeft, Search, X } from 'lucide-react'
+import { Leaf, LogOut, Menu, Search, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useMyPages } from '@/hooks/usePagePermissions'
+import { useReportNotifications } from '@/hooks/useReportWorkflow'
 import { cn } from '@/lib/cn'
 import ThemeToggle from '@/components/shared/ThemeToggle'
 import Badge from '@/components/ui/Badge'
@@ -37,17 +38,6 @@ export interface AppShellProps {
 export default function AppShell({ children, title, actions, flush }: AppShellProps) {
   const { user, logout } = useAuth()
   const pathname = usePathname()
-  // The rail rests as an icon strip and opens when the pointer is over it.
-  //
-  // `pinnedOpen` is the explicit choice made with the button at its foot, and it
-  // wins: someone who pinned it open does not want it closing when the pointer
-  // leaves. `hovered` is the transient state. The reserved width in the layout
-  // follows `pinnedOpen` alone, so the opened rail floats over the content
-  // instead of reflowing the whole page every time the pointer crosses it.
-  // Open by default: the menu is short, and labels read better than icons.
-  const [pinnedOpen, setPinnedOpen] = useState(true)
-  const [hovered, setHovered] = useState(false)
-  const expanded = pinnedOpen || hovered
   const [mobileOpen, setMobileOpen] = useState(false)
 
   // The sidebar is the first place a configured restriction shows: a page
@@ -55,6 +45,8 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   // handles someone typing the URL anyway.
   const { keys: allowedPages } = useMyPages()
   const sections = visibleSections(user?.role, allowedPages)
+  // Reports waiting for this reviewer; the same polled answer the bell shows.
+  const pending = useReportNotifications(Boolean(user)).data?.pending ?? 0
 
   // Close the mobile drawer on navigation; leaving it open over the destination
   // is the classic mobile-nav bug.
@@ -75,53 +67,36 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
   const isActive = (href: string) => isNavItemActive(href, pathname)
 
   const rail = (
-    <nav aria-label="Primary" className="flex h-full flex-col gap-3 overflow-y-auto py-3">
-      {sections.map((section, i) => (
-        <div key={section.label}>
-          {/* A fading hairline between groups. Collapsed, the labels are gone
-              and the rule is the only thing still separating the groups, so it
-              is drawn in both states. */}
-          {i > 0 && <div className="gv-rule mx-3 mb-2.5" aria-hidden="true" />}
-          {expanded && (
-            <p className="px-4 pb-2 text-micro font-semibold uppercase tracking-wider text-content-subtle">
-              {section.label}
-            </p>
-          )}
-          <ul className="space-y-0.5 px-2">
-            {section.items.map((item) => {
-              const active = isActive(item.href)
-              return (
-                <li key={item.name}>
-                  <Link
-                    href={item.href}
-                    // The description doubles as the tooltip while the rail is an icon strip, so
-                    // an icon-only rail is still identifiable.
-                    title={expanded ? item.description : item.name + ' - ' + item.description}
-                    aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'group relative flex items-center gap-3 rounded px-3 py-2 text-sm transition-colors duration-gv ease-gv',
-                      active
-                        ? 'bg-brand/10 font-semibold text-brand'
-                        : 'text-content-muted hover:bg-surface-sunken hover:text-content',
-                      !expanded && 'justify-center px-0'
-                    )}
-                  >
-                    {/* Active marker on the rail edge, legible even collapsed. */}
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-y-1 left-0 w-0.5 rounded-full bg-brand"
-                      />
-                    )}
-                    <item.icon className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden="true" />
-                    {expanded && <span className="truncate">{item.name}</span>}
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ))}
+    <nav aria-label="Primary" className="h-full overflow-y-auto px-3 py-4">
+      <ul className="space-y-1">
+        {sections.flatMap((section) => section.items).map((item) => {
+          const active = isActive(item.href)
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                title={item.description}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex items-center gap-3 rounded-r border-l-[3px] px-3 py-2.5 text-sm transition-colors duration-gv ease-gv',
+                  active
+                    ? 'border-brand bg-brand/10 font-semibold text-brand'
+                    : 'border-transparent text-content-muted hover:bg-surface-sunken hover:text-content'
+                )}
+              >
+                <item.icon className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden="true" />
+                <span className="flex-1 truncate">{item.name}</span>
+                {item.href === '/admin/field-reports' && pending > 0 && (
+                  <span className="gv-numeric rounded-full bg-sev-critical px-1.5 text-micro font-semibold leading-5 text-white">
+                    {pending}
+                    <span className="sr-only"> waiting for you</span>
+                  </span>
+                )}
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
     </nav>
   )
 
@@ -146,98 +121,18 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
         Skip to content
       </a>
 
-      {/* Desktop rail.
-          The <aside> reserves the resting width; the panel inside it is the
-          thing that grows. Separating the two is what lets the opened rail
-          float over the content rather than pushing every page sideways each
-          time the pointer crosses it.
-          Focus opens it too: a rail that only responds to hover is unusable
-          with a keyboard, where the labels would never appear at all. */}
-      <aside
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        onFocusCapture={() => setHovered(true)}
-        onBlurCapture={(e) => {
-          // Only close once focus has actually left the rail, not while it is
-          // moving between two links inside it.
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHovered(false)
-        }}
-        className={cn(
-          // Above the header (z-header) so the opened panel is not clipped by it.
-          'sticky top-0 z-drawer hidden h-screen shrink-0 lg:block',
-          pinnedOpen ? 'w-sidebar' : 'w-sidebar-collapsed'
-        )}
-      >
-        <div
-          className={cn(
-            'absolute inset-y-0 left-0 flex flex-col overflow-hidden border-r border-line bg-surface',
-            'transition-[width] duration-gv ease-gv',
-            expanded ? 'w-sidebar' : 'w-sidebar-collapsed',
-            // The shadow appears only while it is genuinely overhanging the
-            // content, so a pinned-open rail stays flat against the page.
-            !pinnedOpen && hovered && 'shadow-lg'
-          )}
-        >
-        <div
-          className={cn(
-            'flex h-header shrink-0 items-center gap-2 border-b border-line px-3',
-            !expanded && 'justify-center px-0'
-          )}
-        >
-          <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-            {/* The mark reads as an instrument badge rather than a flat initial
-                tile: a hairline ring and the accent-to-brand sweep tie it to the
-                hero, and the brackets are the same registration motif the
-                landing page uses. */}
-            <span
-              aria-hidden="true"
-              className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-accent shadow-sm"
-            >
-              <Leaf className="h-4 w-4 text-white" />
-            </span>
-            {expanded && (
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold leading-tight tracking-tight">
-                  GeoVision
-                </span>
-                <span className="block truncate text-micro text-content-subtle">
-                  Drought monitoring
-                </span>
-              </span>
-            )}
-          </Link>
-        </div>
-
-        <div className="min-h-0 flex-1">{rail}</div>
-
-        <div className="shrink-0 border-t border-line p-2">
-          {/* Pins the rail open so it stops closing when the pointer leaves.
-              Kept because hover is not available on a touch screen, where this
-              button is the only way to read the labels. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setPinnedOpen((p) => !p)}
-            aria-pressed={pinnedOpen}
-            aria-label={pinnedOpen ? 'Unpin sidebar' : 'Keep sidebar open'}
-            className="w-full justify-center"
+      {/* Desktop rail */}
+      <aside className="sticky top-0 z-drawer hidden h-screen w-sidebar shrink-0 flex-col border-r border-line bg-surface lg:flex">
+        <Link href="/" className="flex h-header shrink-0 items-center gap-2.5 border-b border-line px-4">
+          <span
+            aria-hidden="true"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-accent shadow-sm"
           >
-            {pinnedOpen ? (
-              <>
-                <PanelLeftClose className="h-4 w-4" />
-                <span>Unpin</span>
-              </>
-            ) : expanded ? (
-              <>
-                <PanelLeft className="h-4 w-4" />
-                <span>Keep open</span>
-              </>
-            ) : (
-              <PanelLeft className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
-        </div>
+            <Leaf className="h-4 w-4 text-white" />
+          </span>
+          <span className="text-base font-bold tracking-tight">GeoVision</span>
+        </Link>
+        <div className="min-h-0 flex-1">{rail}</div>
       </aside>
 
       {/* Mobile drawer */}
@@ -273,7 +168,7 @@ export default function AppShell({ children, title, actions, flush }: AppShellPr
 
       {/* Content column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-header flex h-header shrink-0 items-center gap-3 border-b border-line bg-surface/90 px-3 backdrop-blur">
+        <header className="sticky top-0 z-header flex h-header shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
           <Button
             variant="ghost"
             size="icon"

@@ -52,6 +52,7 @@ export default function SortableTable<T>({
   caption,
   empty,
   onRowClick,
+  selectedKey,
 }: {
   rows: T[]
   columns: Column<T>[]
@@ -61,6 +62,8 @@ export default function SortableTable<T>({
   caption: string
   empty?: ReactNode
   onRowClick?: (row: T) => void
+  /** Highlights the row whose details are shown elsewhere. */
+  selectedKey?: string
 }) {
   const [sort, setSort] = useState(initialSort ?? null)
   const [page, setPage] = useState(0)
@@ -87,7 +90,7 @@ export default function SortableTable<T>({
 
   return (
     <div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto [contain:layout_style]">
         <table className="w-full min-w-[40rem] text-left text-sm">
           <caption className="sr-only">{caption}</caption>
           <thead>
@@ -100,7 +103,7 @@ export default function SortableTable<T>({
                     key={c.key}
                     scope="col"
                     aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
-                    className={cn('px-3 py-2 font-semibold', c.align === 'right' && 'text-right', c.className)}
+                    className={cn('px-4 py-3 font-semibold', c.align === 'right' && 'text-right', c.className)}
                   >
                     {c.sortValue ? (
                       <button
@@ -126,16 +129,24 @@ export default function SortableTable<T>({
             {visible.map((row) => (
               <tr
                 key={rowKey(row)}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                onClick={
+                  onRowClick
+                    ? (e) => {
+                        // Buttons and links inside a row act for themselves.
+                        if (!(e.target as HTMLElement).closest('button, a, input, select')) onRowClick(row)
+                      }
+                    : undefined
+                }
                 className={cn(
                   'border-b border-line-subtle last:border-0',
-                  onRowClick && 'cursor-pointer hover:bg-surface-sunken'
+                  onRowClick && 'cursor-pointer hover:bg-surface-sunken',
+                  selectedKey === rowKey(row) && 'bg-brand/10'
                 )}
               >
                 {columns.map((c) => (
                   <td
                     key={c.key}
-                    className={cn('px-3 py-2 align-top text-content', c.align === 'right' && 'gv-numeric text-right', c.className)}
+                    className={cn('px-4 py-3 align-middle text-content', c.align === 'right' && 'gv-numeric text-right', c.className)}
                   >
                     {c.render(row)}
                   </td>

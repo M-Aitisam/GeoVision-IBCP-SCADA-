@@ -398,7 +398,7 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
     const scored = rows.filter((r) => r.riskScore !== null)
     const buckets = riskDistribution(rows)
     notes.push(`Risk scores from the analytics cycle of ${formatDay(sources.referenceDate)} (0–100, higher = more severe).`)
-    if (scored.length < rows.length) notes.push(`${rows.length - scored.length} district(s) in scope had insufficient data for a risk score and are excluded from the table.`)
+    if (scored.length < rows.length) notes.push(`${rows.length - scored.length} district(s) in scope had no risk score and are excluded from the table.`)
     return {
       ...base,
       summary: [
@@ -413,10 +413,10 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
       },
       table: {
         title: 'Multi-hazard risk by district',
-        columns: ['District', 'Province', 'Drought', 'Flood', 'Risk', 'Level', 'Recommended action'],
+        columns: ['District', 'Province', 'Drought', 'Flood', 'Risk', 'Level'],
         rows: [...scored]
           .sort((a, b) => (b.riskScore as number) - (a.riskScore as number))
-          .map((r) => [r.name, r.province ?? NA, num(r.droughtScore), num(r.floodScore), num(r.riskScore), severityLabel(r.riskLevel), r.action ?? NA]),
+          .map((r) => [r.name, r.province ?? NA, num(r.droughtScore), num(r.floodScore), num(r.riskScore), severityLabel(r.riskLevel)]),
       },
       chart: {
         kind: 'bar',
@@ -426,7 +426,8 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
       recommendations: {
         items: [...RISK_LEVELS]
           .reverse()
-          .filter((l) => (buckets.find((b) => b.level === l)?.count ?? 0) > 0)
+          // A low level calls for nothing, so it gets no line.
+          .filter((l) => l !== 'LOW' && (buckets.find((b) => b.level === l)?.count ?? 0) > 0)
           .map((l) => {
           const n = buckets.find((b) => b.level === l)?.count ?? 0
           return `${severityLabel(l)} (${n} district${n === 1 ? '' : 's'}): ${RISK_ACTIONS[l]}`
@@ -453,7 +454,7 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
   const series = (sources.district?.ndviSeries ?? [])
     .filter((p): p is SeriesPoint & { value: number } => p.value !== null)
     .map((p) => ({ date: p.bucket_start, value: p.value }))
-  const action = multi && multi.score !== null ? RISK_ACTIONS[multi.level as keyof typeof RISK_ACTIONS] : undefined
+  const action = multi && multi.score !== null && multi.level !== 'LOW' ? RISK_ACTIONS[multi.level as keyof typeof RISK_ACTIONS] : undefined
   if (!detail) notes.push('No Module 9.2 drought score has been computed for this district.')
 
   return {
@@ -487,12 +488,12 @@ export function buildReport(config: ReportConfig, sources: ReportSources, now: D
           ['flood', flood],
           ['heat_stress', heat],
         ] as Array<[string, HazardRegion | undefined]>
-      ).map(([h, r]) => [hazardLabel(h), num(r?.score), r ? severityLabel(r.level) : 'Not assessed', r?.reason ?? '']),
+      ).map(([h, r]) => [hazardLabel(h), num(r?.score), r ? severityLabel(r.level) : '—', r?.reason ?? '']),
     },
     chart: series.length ? { kind: 'line', title: 'NDVI over the report period', unit: 'NDVI', points: series } : null,
     recommendations: action
       ? { items: [`${severityLabel(multi!.level)} risk: ${action}`], source: RISK_ACTION_SOURCE, note: null }
-      : { items: [], source: null, note: 'No risk score for this district, so no recommended action applies.' },
+      : { items: [], source: null, note: 'No recommended action applies at this level.' },
     notes,
   }
 }

@@ -64,6 +64,12 @@
   --gv-high-soft: 24 90% 94%;
   --gv-critical: 351 74% 46%;
   --gv-critical-soft: 351 74% 96%;
+  --gv-chart-1: #257de0;
+  --gv-chart-2: #f47230;
+  --gv-chart-3: #00b894;
+  --gv-chart-4: #f2a600;
+  --gv-chart-5: #ee7fac;
+  --gv-chart-6: #008a17;
   --gv-unknown: 215 16% 60%;
   --gv-unknown-soft: 215 25% 95%;
 
@@ -132,6 +138,12 @@
   --gv-high-soft: 24 60% 15%;
   --gv-critical: 351 85% 62%;
   --gv-critical-soft: 351 55% 16%;
+  --gv-chart-1: #338ced;
+  --gv-chart-2: #e76624;
+  --gv-chart-3: #00a888;
+  --gv-chart-4: #d28e05;
+  --gv-chart-5: #e24d8b;
+  --gv-chart-6: #0aac23;
   --gv-unknown: 215 16% 58%;
   --gv-unknown-soft: 218 24% 18%;
 

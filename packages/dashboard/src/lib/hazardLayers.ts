@@ -227,8 +227,7 @@ function hazardView(
     },
     valueText: (id) => {
       const row = rows?.get(id)
-      if (!row) return 'Not assessed'
-      return severityLabel(row.level)
+      return row && row.score !== null ? severityLabel(row.level) : '—'
     },
     legend: {
       title: HAZARD_LEGEND_TITLES[key],

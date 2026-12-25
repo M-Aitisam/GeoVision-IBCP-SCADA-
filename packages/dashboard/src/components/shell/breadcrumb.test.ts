@@ -24,7 +24,7 @@ describe('crumbsFor', () => {
 
   it('keeps the Administration section in the trail', () => {
     expect(labels('/admin/users')).toEqual([ROOT_LABEL, 'Administration', 'Users'])
-    expect(labels('/admin/audit-logs')).toEqual([ROOT_LABEL, 'Administration', 'Activity log'])
+    expect(labels('/admin/audit-logs')).toEqual([ROOT_LABEL, 'Administration', 'Activity Log'])
   })
 
   it('does not repeat Administration on the admin root', () => {
@@ -57,7 +57,7 @@ describe('crumbsFor', () => {
 describe('crumbsFor with query-variant entries', () => {
   it('names a shared page after its plain entry, not a ?view= variant', () => {
     expect(labels('/geovision/')).toEqual([ROOT_LABEL, 'Map'])
-    expect(labels('/geovision/risk-index/')).toEqual([ROOT_LABEL, 'Districts'])
+    expect(labels('/geovision/risk-index/')).toEqual([ROOT_LABEL, 'Risk index'])
   })
 })
 

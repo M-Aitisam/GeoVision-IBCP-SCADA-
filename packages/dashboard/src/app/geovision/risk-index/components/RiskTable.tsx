@@ -15,7 +15,7 @@ import { hazardLabel, RISK_LEVELS, severityLabel } from '@/lib/severity'
 
 function score(value: number | null, level: string | null) {
   if (value === null) {
-    return <span className="text-caption text-content-subtle">{level ? severityLabel(level) : 'Not assessed'}</span>
+    return <span className="text-content-subtle">—</span>
   }
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -88,11 +88,6 @@ export default function RiskTable({
           render: (r) => score(r.riskScore, r.riskLevel),
           sortValue: (r) => r.riskScore,
         },
-        {
-          key: 'action',
-          header: 'Recommended action',
-          render: (r) => r.action ?? <span className="text-content-subtle">None (not scored)</span>,
-        },
       ]
     : [
         ...place,
@@ -114,11 +109,6 @@ export default function RiskTable({
           render: (r) =>
             r.confidence !== null ? <span className="gv-numeric">{Math.round(r.confidence * 100)}%</span> : <span className="text-content-subtle">—</span>,
           sortValue: (r) => r.confidence,
-        },
-        {
-          key: 'reason',
-          header: 'Reason',
-          render: (r) => <span className="text-caption text-content-muted">{r.riskReason ?? '—'}</span>,
         },
       ]
 
@@ -149,7 +139,7 @@ export default function RiskTable({
                   {severityLabel(l)}
                 </option>
               ))}
-              <option value={NOT_SCORED}>Not scored (insufficient data)</option>
+              <option value={NOT_SCORED}>No score</option>
             </Select>
           )}
         </Field>
@@ -164,6 +154,7 @@ export default function RiskTable({
         initialSort={{ key: 'risk', direction: 'desc' }}
         caption={`${name} by district`}
         onRowClick={(r) => onSelect(r.regionId)}
+        pageSize={5}
         empty={<p className="px-4 pb-4 text-caption text-content-subtle">No districts match these filters.</p>}
       />
     </div>
