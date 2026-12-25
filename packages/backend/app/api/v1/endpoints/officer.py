@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Iterable, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -38,13 +39,15 @@ from app.core.cache import OFFICER_PREFIX, cached_value, invalidate
 from app.core.config import settings
 from app.core.deps import FIELD_OFFICER, get_current_user, require_admin, require_field_officer
 from app.databases.timestampdb.events import FieldReport, RegionGeometryStats
-from app.databases.timestampdb.field import AlertRead, FieldReportPhoto, OfficerDistrict
+from app.databases.timestampdb.field import (
+    AlertRead, FieldReportDocument, FieldReportPhoto, FieldReportRead, OfficerDistrict,
+)
 from app.databases.timestampdb.intelligence import Alert, AuditLog
 from app.databases.timestampdb.models import HistoryObservation, SatelliteObservation, utcnow
 from app.db.database import get_db
 from app.db.models import User
 from app.services import report_workflow
-from app.services import district_scope, field_photos, photo_analysis
+from app.services import district_scope, field_documents, field_photos, photo_analysis
 from app.services import region_geometry as region_geometry_service
 
 router = APIRouter()
@@ -154,6 +157,11 @@ async def report_options(_user: User = Depends(require_field_officer)):
             "max_per_report": field_photos.MAX_PHOTOS_PER_REPORT,
             "types": ["image/jpeg", "image/png", "image/webp"],
         },
+        "document": {
+            "enabled": field_photos.settings.photo_storage_configured,
+            "max_bytes": field_documents.MAX_DOCUMENT_BYTES,
+            "max_per_report": field_documents.MAX_DOCUMENTS_PER_REPORT,
+        },
     }
 
 
@@ -233,9 +241,13 @@ async def _latest_by_dataset(db: AsyncSession, region_id: str) -> list[dict[str,
 
 def _hazard_summary(hazards: Optional[dict]) -> dict[str, Any]:
     if not hazards or not hazards.get("hazards"):
-        return {"reference_date": None, "by_hazard": {}}
+        return {"reference_date": None, "breakdown": {}, "by_hazard": {}}
+    combined = next((h for h in hazards["hazards"] if h["hazard"] == "multi_hazard"), {})
     return {
         "reference_date": hazards.get("reference_date"),
+        # Points each hazard adds to the combined score; they sum to it.
+        "breakdown": {c["component"]: c["contribution"] for c in combined.get("contributors") or []
+                      if c.get("component") and c.get("contribution") is not None},
         "by_hazard": {
             h["hazard"]: {k: h.get(k) for k in ("reference_date", "score", "level", "confidence", "primary_driver", "reason", "status")}
             for h in hazards["hazards"]
@@ -258,6 +270,26 @@ async def _alert_counts(db: AsyncSession, user: User, region_ids: list[str]) -> 
     return out
 
 
+def forecast_days(history: list[dict[str, Any]], horizon: int = 7) -> list[dict[str, Any]]:
+    """The next `horizon` days after the newest inputs, one row per day.
+
+    The model forecasts a single day, `horizon` days past its inputs, so a day
+    is filled only when a stored forecast was made for exactly that date. The
+    others keep null: a class is never interpolated between two forecasts.
+    """
+    if not history:
+        return []
+    by_date = {f["prediction_date"]: f for f in history}
+    start = max(date.fromisoformat(f["data_as_of"]) for f in history)
+    rows = []
+    for day in range(1, horizon + 1):
+        when = (start + timedelta(days=day)).isoformat()
+        f = by_date.get(when, {})
+        rows.append({"day": day, "date": when, "class_name": f.get("class_name"),
+                     "confidence": f.get("confidence"), "score": f.get("forecast_score")})
+    return rows
+
+
 @router.get("/overview")
 async def overview(db: AsyncSession = Depends(get_db), user: User = Depends(require_field_officer)):
     """One card per assigned district: current risk, forecast, latest data, alerts, reports."""
@@ -273,11 +305,13 @@ async def _overview(db: AsyncSession, user: User, region_ids: list[str]) -> dict
     for region_id in region_ids:
         hazards, _ = await _optional(intelligence_api.region_hazards(region_id, None, db, user))
         forecast, forecast_note = await _optional(ml_api.predict_region(region_id, False, db, user))
+        history, _ = await _optional(ml_api.predict_history(region_id, 30, db, user))
         drought, drought_note = await _drought_score(db, user, region_id)
         districts.append({
             **geography.get(region_id, {"region_id": region_id}),
             "hazards": _hazard_summary(hazards),
             "forecast": forecast, "forecast_note": forecast_note,
+            "forecast_days": forecast_days((history or {}).get("history", [])),
             "drought_score": drought, "drought_score_note": drought_note,
             "datasets": await _latest_by_dataset(db, region_id),
             "alerts": alerts.get(region_id, {"open": 0, "unread": 0}),
@@ -530,19 +564,93 @@ async def my_reports(kind: Optional[str] = Query(None, pattern="^(field_report|i
     if kind:
         stmt = stmt.where(FieldReport.report_kind == kind)
     rows = (await db.execute(stmt.order_by(desc(FieldReport.reported_at)).limit(limit))).scalars().all()
-    counts = await _photo_counts(db, [r.report_id for r in rows])
+    ids = [r.report_id for r in rows]
+    photos = await attachment_counts(db, FieldReportPhoto, ids)
+    documents = await attachment_counts(db, FieldReportDocument, ids)
     return {"count": len(rows),
-            "reports": [{**_report_json(r), "photo_count": counts.get(r.report_id, 0)} for r in rows]}
+            "reports": [{**_report_json(r), "photo_count": photos.get(r.report_id, 0),
+                         "document_count": documents.get(r.report_id, 0)} for r in rows]}
 
 
-async def _photo_counts(db: AsyncSession, report_ids: list[str]) -> dict[str, int]:
+async def attachment_counts(db: AsyncSession, model: Any, report_ids: list[str]) -> dict[str, int]:
+    """Photos or documents per report."""
     if not report_ids:
         return {}
     rows = (await db.execute(
-        select(FieldReportPhoto.report_id, func.count()).where(FieldReportPhoto.report_id.in_(report_ids))
-        .group_by(FieldReportPhoto.report_id)
+        select(model.report_id, func.count()).where(model.report_id.in_(report_ids)).group_by(model.report_id)
     )).all()
-    return dict(rows)
+    return {report_id: n for report_id, n in rows}
+
+
+async def _own_pending_report(db: AsyncSession, user: User, report_id: str) -> FieldReport:
+    """The officer's own report, locked, while no operator has picked it up.
+
+    The lock makes this and an operator's "start review" take turns, so a
+    report under review can never change beneath the reviewer.
+    """
+    report = await db.scalar(select(FieldReport).where(FieldReport.report_id == report_id).with_for_update())
+    if report is None or report.reporter_user_id != user.id:
+        raise HTTPException(status_code=404, detail="no such report")
+    if report_workflow.normalise(report.verification_status) != report_workflow.PENDING_OPERATOR:
+        raise HTTPException(status_code=409, detail="a report can only be changed while it is pending review")
+    return report
+
+
+@router.put("/reports/{report_id}")
+async def edit_report(report_id: str, payload: OfficerReportRequest, db: AsyncSession = Depends(get_db),
+                      user: User = Depends(require_field_officer)):
+    """Correct a report that is still pending. Its kind and linked alert stay as submitted."""
+    await _require_district(db, user, payload.region_id)
+    report = await _own_pending_report(db, user, report_id)
+    new = {
+        "region_id": payload.region_id, "category": payload.category, "title": payload.title,
+        "hazard_type": CATEGORY_HAZARD[payload.category], "observation": payload.description,
+        "severity": payload.severity, "notes": payload.notes, "observed_at": payload.observed_at,
+        "latitude": payload.latitude, "longitude": payload.longitude,
+        "location_description": payload.location_description,
+    }
+    changed = sorted(k for k, v in new.items() if getattr(report, k) != v)
+    if changed:
+        if "region_id" in changed:
+            # An operator of the old district cannot see it any more.
+            report.assigned_to = report.assigned_at = None
+        for key in changed:
+            setattr(report, key, new[key])
+        report.last_action = "edit"
+        report.updated_at = utcnow()
+        db.add(AuditLog(actor=user.username, actor_role=user.role, action="field_report.edit",
+                        entity_type="field_report", entity_id=report_id, detail={"changed": changed}))
+        await db.commit()
+        await invalidate(f"{OFFICER_PREFIX}{user.id}:")
+    return {"report": _report_json(report)}
+
+
+@router.delete("/reports/{report_id}")
+async def delete_report(report_id: str, db: AsyncSession = Depends(get_db),
+                        user: User = Depends(require_field_officer)):
+    """Withdraw a report nobody has reviewed, with its photos and documents. Audited."""
+    report = await _own_pending_report(db, user, report_id)
+    if report.triaged_at is not None:
+        raise HTTPException(status_code=409, detail="this report was already reviewed and returned; correct it instead")
+    photos = (await db.execute(
+        select(FieldReportPhoto.storage_path).where(FieldReportPhoto.report_id == report_id))).scalars().all()
+    documents = (await db.execute(
+        select(FieldReportDocument.storage_path).where(FieldReportDocument.report_id == report_id))).scalars().all()
+    # The attachment and read-state rows go with it (ON DELETE CASCADE).
+    await db.execute(delete(FieldReport).where(FieldReport.report_id == report_id))
+    db.add(AuditLog(actor=user.username, actor_role=user.role, action="field_report.delete",
+                    entity_type="field_report", entity_id=report_id,
+                    detail={"region_id": report.region_id, "title": report.title}))
+    await db.commit()
+    await invalidate(f"{OFFICER_PREFIX}{user.id}:")
+    for bucket, paths in ((None, photos), (settings.FIELD_DOCUMENT_BUCKET, documents)):
+        for path in paths:
+            try:
+                await field_photos.delete(path, bucket=bucket)
+            except field_photos.PhotoStorageUnavailable as exc:
+                # The report is gone either way; the file left behind is unreachable.
+                logger.warning("file %s of deleted report %s not removed: %s", path, report_id, exc)
+    return {"report_id": report_id, "deleted": True}
 
 
 async def _readable_report(db: AsyncSession, user: User, report_id: str) -> FieldReport:
@@ -579,8 +687,153 @@ async def report_detail(report_id: str, db: AsyncSession = Depends(get_db),
     )).scalars().all()
     # Signed only now, after _readable_report has allowed this caller.
     signed = await field_photos.signed_urls([p.storage_path for p in photos])
+    documents = (await db.execute(
+        select(FieldReportDocument).where(FieldReportDocument.report_id == report_id).order_by(FieldReportDocument.id)
+    )).scalars().all()
     return {"report": {**_report_json(report),
-                       "photos": [_photo_json(p, signed.get(p.storage_path)) for p in photos]}}
+                       "photos": [_photo_json(p, signed.get(p.storage_path)) for p in photos],
+                       "documents": await _documents_json(documents)}}
+
+
+async def _documents_json(documents: Iterable[FieldReportDocument]) -> list[dict[str, Any]]:
+    documents = list(documents)
+    signed = await field_photos.signed_urls([d.storage_path for d in documents], bucket=settings.FIELD_DOCUMENT_BUCKET)
+    return [{"id": d.id, "report_id": d.report_id, "filename": d.filename, "content_type": d.content_type,
+             "size_bytes": d.size_bytes, "uploaded_by": d.uploaded_by, "uploaded_at": _iso(d.uploaded_at),
+             "url": f"/officer/reports/{d.report_id}/documents/{d.id}",
+             "signed_url": signed.get(d.storage_path)} for d in documents]
+
+
+@router.get("/documents")
+async def my_documents(db: AsyncSession = Depends(get_db), user: User = Depends(require_field_officer)):
+    """Every document on the officer's own reports, newest first."""
+    rows = (await db.execute(
+        select(FieldReportDocument, FieldReport.title)
+        .join(FieldReport, FieldReport.report_id == FieldReportDocument.report_id)
+        .where(FieldReport.reporter_user_id == user.id)
+        .order_by(desc(FieldReportDocument.id)).limit(500)
+    )).all()
+    items = await _documents_json(d for d, _ in rows)
+    return {"count": len(items), "documents": [{**item, "report_title": title} for item, (_, title) in zip(items, rows)]}
+
+
+@router.post("/reports/{report_id}/documents", status_code=201)
+async def upload_document(report_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
+                          user: User = Depends(require_field_officer)):
+    report = await _readable_report(db, user, report_id)
+    if report_workflow.normalise(report.verification_status) != report_workflow.PENDING_OPERATOR:
+        raise HTTPException(status_code=409, detail="documents can only be added while the report is pending review")
+    existing = await db.scalar(select(func.count()).select_from(FieldReportDocument)
+                               .where(FieldReportDocument.report_id == report_id)) or 0
+    if existing >= field_documents.MAX_DOCUMENTS_PER_REPORT:
+        raise HTTPException(status_code=409, detail=f"a report can carry at most "
+                                                    f"{field_documents.MAX_DOCUMENTS_PER_REPORT} documents")
+    data = await file.read(field_documents.MAX_DOCUMENT_BYTES + 1)
+    try:
+        stored = await field_documents.upload(report_id, data)
+    except field_documents.InvalidDocument as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except field_photos.PhotoStorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    document = FieldReportDocument(
+        report_id=report_id, storage_path=stored.storage_path, content_type=stored.content_type,
+        size_bytes=stored.size_bytes, uploaded_by=user.username, uploaded_at=utcnow(),
+        filename=field_documents.clean_filename(file.filename, stored.content_type))
+    db.add(document)
+    await db.commit()
+    return {"document": (await _documents_json([document]))[0]}
+
+
+@router.get("/reports/{report_id}/documents/{doc_id}")
+async def get_document(report_id: str, doc_id: int, db: AsyncSession = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    """The file itself: for its author, the district's operator and administrators."""
+    await _readable_report(db, user, report_id)
+    document = await db.scalar(select(FieldReportDocument).where(FieldReportDocument.id == doc_id,
+                                                                FieldReportDocument.report_id == report_id))
+    if document is None:
+        raise HTTPException(status_code=404, detail="no such document")
+    try:
+        data = await field_photos.download(document.storage_path, bucket=settings.FIELD_DOCUMENT_BUCKET)
+    except field_photos.PhotoStorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return Response(content=data, media_type=document.content_type,
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.filename)}",
+                             "Cache-Control": "private, max-age=3600",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+# ---------------------------------------------------------------- notifications
+#: What each reviewer action means to the officer who filed the report.
+STATUS_MESSAGE = {
+    "start_review": "is being reviewed by an operator",
+    "escalate": "was sent to an administrator",
+    "resolve": "was closed by the operator",
+    "confirm": "was confirmed",
+    "reject": "was rejected",
+    "return": "was returned for more information",
+}
+
+
+def _own_moved_reports(user: User) -> Any:
+    return ((FieldReport.reporter_user_id == user.id) & FieldReport.last_action.in_(STATUS_MESSAGE))
+
+
+async def mark_reports_read(db: AsyncSession, user: User, report_ids: list[str]) -> int:
+    """This user has seen these reports as they are now; a later move makes them unread again."""
+    if not report_ids:
+        return 0
+    existing = {
+        r.report_id: r for r in (await db.execute(
+            select(FieldReportRead).where(
+                FieldReportRead.user_id == user.id, FieldReportRead.report_id.in_(report_ids)
+            )
+        )).scalars().all()
+    }
+    now = utcnow()
+    for report_id in report_ids:
+        row = existing.get(report_id)
+        if row is None:
+            db.add(FieldReportRead(user_id=user.id, report_id=report_id, read_at=now))
+        else:
+            row.read_at = now
+    await db.commit()
+    return len(report_ids)
+
+
+@router.get("/notifications")
+async def officer_notifications(db: AsyncSession = Depends(get_db), user: User = Depends(require_field_officer)):
+    """What reviewers did with the officer's reports, newest first. Alerts have their own /alerts."""
+    rows = (await db.execute(
+        select(FieldReport, FieldReportRead.read_at)
+        .outerjoin(FieldReportRead, (FieldReportRead.report_id == FieldReport.report_id)
+                   & (FieldReportRead.user_id == user.id))
+        .where(_own_moved_reports(user)).order_by(desc(FieldReport.updated_at)).limit(50)
+    )).all()
+    items = [{
+        "report_id": r.report_id, "title": r.title or r.observation[:80],
+        "message": f"{r.title or r.report_id} {STATUS_MESSAGE[r.last_action]}",
+        "note": r.review_notes if r.last_action in ("confirm", "reject", "return") else r.triage_notes,
+        "status": report_workflow.normalise(r.verification_status),
+        "updated_at": _iso(r.updated_at),
+        "read": read_at is not None and (r.updated_at is None or read_at >= r.updated_at),
+    } for r, read_at in rows]
+    return {"count": len(items), "unread": sum(not i["read"] for i in items), "items": items}
+
+
+@router.post("/notifications/read-all")
+async def officer_notifications_read_all(db: AsyncSession = Depends(get_db),
+                                         user: User = Depends(require_field_officer)):
+    ids = list((await db.execute(select(FieldReport.report_id).where(_own_moved_reports(user)))).scalars().all())
+    return {"marked": await mark_reports_read(db, user, ids)}
+
+
+@router.post("/notifications/{report_id}/read")
+async def officer_notification_read(report_id: str, db: AsyncSession = Depends(get_db),
+                                    user: User = Depends(require_field_officer)):
+    await _readable_report(db, user, report_id)
+    await mark_reports_read(db, user, [report_id])
+    return {"report_id": report_id, "read": True}
 
 
 async def _attach_photo(db: AsyncSession, user: User, report_id: str, file: UploadFile,
