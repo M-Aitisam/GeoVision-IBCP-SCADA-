@@ -398,7 +398,7 @@ export function EnvironmentList({ env, loading }: { env: EnvironmentSnapshot | n
         <ul className="flex flex-wrap gap-1.5">
           {env.hazards.filter((h) => ['drought', 'flood', 'crop_stress', 'multi_hazard'].includes(h.hazard)).map((h) => (
             <li key={h.hazard}><Badge tone={h.level && /SEVERE|EXTREME|HIGH|CRITICAL/i.test(h.level) ? 'high' : h.level && /MODERATE|WATCH|WARNING/i.test(h.level) ? 'watch' : h.level ? 'ok' : 'unknown'}>
-              {(HAZARD_LABEL[h.hazard] ?? (h.hazard === 'multi_hazard' ? 'Combined' : h.hazard))}: {h.level ?? 'not assessed'}
+              {(HAZARD_LABEL[h.hazard] ?? (h.hazard === 'multi_hazard' ? 'Combined' : h.hazard))}: {h.level ?? '—'}
             </Badge></li>
           ))}
         </ul>

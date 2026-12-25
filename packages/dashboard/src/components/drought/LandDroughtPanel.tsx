@@ -146,7 +146,7 @@ export default function LandDroughtPanel({
         <Panel flush>
           <PanelHeader title="Past seasons: warning vs. what happened"
             subtitle="Each warning is from a model trained without that year" />
-          <div className="max-h-[24rem] overflow-auto">
+          <div className="max-h-[24rem] overflow-auto [contain:layout_style]">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-surface text-left text-caption text-content-subtle">
                 <tr>

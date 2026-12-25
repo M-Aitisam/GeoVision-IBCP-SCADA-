@@ -1,0 +1,8 @@
+
+# Local development services. Start: docker compose up -d   Stop: docker compose stop
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: geovision-redis
+    ports: ["6379:6379"]
+    restart: unless-stopped

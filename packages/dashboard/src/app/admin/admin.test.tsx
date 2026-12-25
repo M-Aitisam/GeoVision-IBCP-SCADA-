@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThemeProvider } from '@/context/ThemeContext'
 import { ToastProvider } from '@/components/ui/Toast'
-import { ADMIN_ITEMS, visibleSections } from '@/components/shell/navigation'
+import { ADMIN_PAGES, visibleSections } from '@/components/shell/navigation'
 import { adminApi, type AuditLogResponse } from '@/services/api/operationsApi'
 import { mlAdminApi, type MlOverview } from '@/services/api/mlAdminApi'
 import { fieldApi, intelligenceApi } from '@/services/api/geovisionApi'
@@ -46,7 +46,7 @@ vi.mock('next/navigation', () => ({
 // test: the bell is shell furniture, not the subject of any of them.
 beforeEach(() => {
   // The bell's field report section, for operators and administrators.
-  vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ role: 'admin', unread: 0, count: 0, items: [] })
+  vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ role: 'admin', unread: 0, count: 0, items: [], pending: 0, alerts: [], unread_alerts: 0 })
   vi.spyOn(intelligenceApi, 'alerts').mockResolvedValue({
     status: 'success',
     count: 0,
@@ -98,13 +98,13 @@ describe('admin navigation visibility', () => {
 
   it.each([null, undefined, 'user', 'viewer'])('hides every admin entry from %p', (role) => {
     const visible = names(role as string | null | undefined)
-    for (const item of ADMIN_ITEMS) {
+    for (const item of ADMIN_PAGES.filter((i) => i.name !== 'Home')) {
       expect(visible).not.toContain(item.name)
     }
   })
 
   it('gives every admin entry a route under /admin', () => {
-    expect(ADMIN_ITEMS.every((i) => i.href.startsWith('/admin'))).toBe(true)
+    expect(ADMIN_PAGES.every((i) => i.href.startsWith('/admin'))).toBe(true)
   })
 })
 
@@ -625,7 +625,7 @@ describe('users page', () => {
     wrap(<UsersPage />)
     await screen.findByRole('table')
 
-    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }))
     // Scoped to the dialog: the filter bar behind it also has a Role select,
     // and typing into the wrong one would make this pass for the wrong reason.
     const dialog = within(await screen.findByRole('dialog'))
@@ -661,7 +661,7 @@ describe('users page', () => {
     wrap(<UsersPage />)
     await screen.findByRole('table')
 
-    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }))
     const dialog = within(await screen.findByRole('dialog'))
     // Google is the default, so no password field is even offered.
     expect(dialog.queryByLabelText(/Temporary password/)).not.toBeInTheDocument()
@@ -706,7 +706,7 @@ describe('users page', () => {
       })
       wrap(<UsersPage />)
       await screen.findByRole('table')
-      await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Create user' }))
       const dialog = within(await screen.findByRole('dialog'))
       await userEvent.type(dialog.getByLabelText(/Username/), 'officer1')
       await userEvent.type(dialog.getByLabelText(/Email/), 'officer1@example.org')
@@ -807,7 +807,7 @@ describe('users page', () => {
     wrap(<UsersPage />)
     await screen.findByRole('table')
 
-    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.type(dialog.getByLabelText(/Username/), 'ab')
     await userEvent.click(dialog.getByRole('button', { name: 'Create account' }))
@@ -880,16 +880,15 @@ describe('the admin panel under the role ladder', () => {
     expect(screen.queryByText('Access restricted')).not.toBeInTheDocument()
   })
 
-  it('shows a super_admin the whole admin sub-navigation', async () => {
+  it('lists every admin page in one sidebar for a super_admin', async () => {
     asRole('super_admin')
     vi.spyOn(adminApi, 'users').mockResolvedValue(usersResponse())
     wrap(<UsersPage />)
     await screen.findByRole('table')
-
-    const nav = within(screen.getByRole('navigation', { name: /administration sections/i }))
-    for (const item of ADMIN_ITEMS) {
-      expect(nav.getByRole('link', { name: new RegExp(item.name, 'i') })).toBeInTheDocument()
-    }
+    const nav = within(screen.getByRole('navigation', { name: 'Primary' }))
+    expect(nav.getAllByRole('link').map((l) => l.textContent)).toEqual([
+      'Home', 'Map', 'Forecast', 'Alerts', 'Districts', 'Users', 'Field Reports', 'Settings', 'Activity Log', 'Data Quality',
+    ])
   })
 
   it('lets a super_admin edit an administrator', async () => {
@@ -924,7 +923,7 @@ describe('the admin panel under the role ladder', () => {
     wrap(<UsersPage />)
     await screen.findByRole('table')
 
-    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }))
     const dialog = within(await screen.findByRole('dialog'))
     const options = within(dialog.getByLabelText(/Role/)).getAllByRole('option')
     expect(options.map((o) => o.textContent)).toEqual(['field officer', 'operator', 'user'])
@@ -944,7 +943,7 @@ describe('the admin panel under the role ladder', () => {
     wrap(<UsersPage />)
     await screen.findByRole('table')
 
-    await userEvent.click(screen.getByRole('button', { name: 'New account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }))
     const dialog = within(await screen.findByRole('dialog'))
     const select = dialog.getByLabelText(/Role/) as HTMLSelectElement
     expect(within(select).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual([
@@ -973,9 +972,9 @@ describe('the admin panel under the role ladder', () => {
     const filter = screen.getAllByLabelText(/Role/)[0]
     expect(within(filter).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Any role',
-      'admin',
-      'operator',
-      'user',
+      'Admin',
+      'Operator',
+      'User',
     ])
   })
 })
