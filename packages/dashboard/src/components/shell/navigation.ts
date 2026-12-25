@@ -1,22 +1,29 @@
 // packages/dashboard/src/components/shell/navigation.ts
 //
-// One navigation definition, consumed by both the sidebar and the mobile drawer.
-// Duplicating the list in two components is how a route ends up reachable on
-// desktop and invisible on a phone.
+// One navigation definition, consumed by both sidebars (AppShell and the field
+// officer's OfficerShell), the search and the breadcrumb.
 //
-// The menu is written for the people who run the programme, not the people who
-// built it: seven plain destinations, with no model, satellite or pipeline
-// pages. Those technical pages are retired from the UI (see RETIRED_ROUTES in
+// Each role has a list of its own: OFFICER_ITEMS, OPERATOR_ITEMS, ADMIN_ITEMS,
+// and READER_ITEMS for the read-only roles. visibleSections() picks one, so no
+// role is ever shown another's menu with entries taken out. A page left out of
+// a menu stays reachable through search (searchablePages) if the role may open
+// it. The model pages are retired from the UI (see RETIRED_ROUTES in
 // lib/pagePermissions.ts); their code stays in the repository.
 import {
   AlertTriangle,
+  Bell,
   BrainCircuit,
   ClipboardCheck,
+  ClipboardList,
+  CloudSun,
+  Compass,
   Cpu,
+  DatabaseZap,
   Gauge,
   GitBranch,
   Target,
   BarChartHorizontal,
+  Home,
   LayoutDashboard,
   ListOrdered,
   MapPinned,
@@ -24,11 +31,14 @@ import {
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
+  Sprout,
   TrendingUp,
+  UserRound,
   Users,
+  Waves,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { roleSatisfies } from '@/lib/roles'
+import { FIELD_OFFICER, isAdmin, isFieldOfficer, roleSatisfies } from '@/lib/roles'
 import { pageAllowed, pageKeyForHref } from '@/lib/pagePermissions'
 
 export interface NavItem {
@@ -50,15 +60,20 @@ export interface NavSection {
 }
 
 /**
- * The tab strip shown on every /admin page. Exported because both the sidebar
- * and the admin pages' own tab strip need it, and a second copy is how a route
- * ends up in one and not the other.
+ * Every admin page.
  *
  * Anything that exposes other people's accounts or actions is admin-only,
  * matching the backend (`require_admin` on /auth/users and
  * /intelligence/audit-logs, `require_operator` elsewhere).
  */
-export const ADMIN_ITEMS: NavItem[] = [
+export const ADMIN_PAGES: NavItem[] = [
+  {
+    name: 'Home',
+    href: '/admin',
+    icon: LayoutDashboard,
+    roles: ['admin', 'operator'],
+    description: 'Users, reports, alerts, activity and data freshness',
+  },
   {
     name: 'Users',
     href: '/admin/users',
@@ -69,7 +84,7 @@ export const ADMIN_ITEMS: NavItem[] = [
   {
     // Ground reports from field officers, reviewed by operators and admins
     // (POST /field/{id}/review is require_operator).
-    name: 'Field reports',
+    name: 'Field Reports',
     href: '/admin/field-reports',
     icon: ClipboardCheck,
     roles: ['admin', 'operator'],
@@ -86,23 +101,30 @@ export const ADMIN_ITEMS: NavItem[] = [
   },
   {
     name: 'Alert settings',
-    href: '/admin/alerts',
+    href: '/admin/alerts/settings',
     icon: ShieldCheck,
     roles: ['admin', 'operator'],
     description: 'Who is notified, and when',
   },
   {
-    name: 'Activity log',
+    name: 'Activity Log',
     href: '/admin/audit-logs',
     icon: ScrollText,
     roles: ['admin'],
     description: 'Who did what, and when',
   },
   {
+    name: 'Data Quality',
+    href: '/admin/data-quality',
+    icon: DatabaseZap,
+    roles: ['admin', 'operator'],
+    description: 'Whether each satellite dataset is arriving and up to date',
+  },
+  {
     // super_admin only, and deliberately not governed by the page policy it
     // edits: a key for this page would let one save remove the only route
     // back. See pageKeyForPath.
-    name: 'Page access',
+    name: 'Settings',
     href: '/admin/settings',
     icon: SlidersHorizontal,
     roles: ['super_admin'],
@@ -125,48 +147,56 @@ export const ML_ITEMS: NavItem[] = [
   { name: 'Model Versions', href: '/admin/model-performance/versions', icon: GitBranch, roles: ML_ROLES, description: 'Model versions' },
 ]
 
-/** The admin entries that appear in the sidebar itself. */
-const USERS = ADMIN_ITEMS.find((i) => i.href === '/admin/users')!
-const FIELD_REPORTS = ADMIN_ITEMS.find((i) => i.href === '/admin/field-reports')!
+const page = (href: string) => ADMIN_PAGES.find((i) => i.href === href)!
 
-export const NAV_SECTIONS: NavSection[] = [
-  {
-    label: 'Menu',
-    items: [
-      {
-        name: 'Home',
-        href: '/dashboard',
-        icon: LayoutDashboard,
-        description: 'Districts at risk, active alerts and new field reports',
-      },
-      {
-        name: 'Map',
-        href: '/geovision',
-        icon: MapIcon,
-        description: 'Every district coloured by its current risk',
-      },
-      {
-        name: 'Forecast',
-        href: '/forecast',
-        icon: TrendingUp,
-        description: 'Which districts may get worse',
-      },
-      {
-        name: 'Alerts',
-        href: '/geovision/alerts',
-        icon: AlertTriangle,
-        description: 'Active and past alerts by district',
-      },
-      { ...FIELD_REPORTS, name: 'Field Reports' },
-      {
-        name: 'Districts',
-        href: '/geovision/risk-index',
-        icon: ListOrdered,
-        description: 'All districts ranked by risk, with what is driving it',
-      },
-      USERS,
-    ],
-  },
+const HOME: NavItem = { name: 'Home', href: '/dashboard', icon: Home, description: 'Districts at risk, active alerts and new field reports' }
+const MAP: NavItem = { name: 'Map', href: '/geovision', icon: MapIcon, description: 'Every district coloured by its current risk' }
+const FORECAST: NavItem = { name: 'Forecast', href: '/forecast', icon: TrendingUp, description: 'Which districts may get worse' }
+const ALERTS: NavItem = { name: 'Alerts', href: '/admin/alerts', icon: AlertTriangle, description: 'Active and past alerts by district' }
+const DISTRICTS: NavItem = { name: 'Districts', href: '/admin/districts', icon: ListOrdered, description: 'All districts ranked by risk, with what is driving it' }
+
+/** Administrators: at most ten entries (Settings is for super_admin only). */
+export const ADMIN_ITEMS: NavItem[] = [
+  page('/admin'),
+  MAP,
+  FORECAST,
+  ALERTS,
+  DISTRICTS,
+  page('/admin/users'),
+  page('/admin/field-reports'),
+  page('/admin/settings'),
+  page('/admin/audit-logs'),
+  page('/admin/data-quality'),
+]
+
+/** Operators: reviewing one district's reports and alerts. */
+export const OPERATOR_ITEMS: NavItem[] = [
+  page('/admin'),
+  page('/admin/field-reports'),
+  ALERTS,
+  page('/admin/alerts/settings'),
+  page('/admin/data-quality'),
+]
+
+/** Read-only roles, and an account whose role is not known yet. */
+export const READER_ITEMS: NavItem[] = [HOME, MAP, FORECAST, ALERTS, DISTRICTS]
+
+const officer = (name: string, path: string, icon: LucideIcon, description: string): NavItem => ({
+  name, href: `/officer${path}`, icon, roles: [FIELD_OFFICER], description,
+})
+
+/** Field officers. Their API access ends at /officer, and so does this list. */
+export const OFFICER_ITEMS: NavItem[] = [
+  officer('Overview', '', LayoutDashboard, 'Your districts, reports and alerts at a glance'),
+  officer('Drought', '/drought', CloudSun, 'Drought level, forecast and what is driving it'),
+  officer('Flood', '/flood', Waves, 'Flood risk and radar checks'),
+  officer('Agriculture', '/agriculture', Sprout, 'Crop stress and vegetation'),
+  officer('Map', '/map', MapIcon, 'Your districts coloured by risk'),
+  officer('Explore', '/explore', Compass, 'Find affected land and propose an inspection'),
+  officer('Inspections', '/inspections', ClipboardCheck, 'Inspection tasks and proposals'),
+  officer('Reports', '/reports', ClipboardList, 'File field reports and follow their review'),
+  officer('Alerts', '/alerts', Bell, 'Alerts in your districts'),
+  officer('Profile', '/profile', UserRound, 'Your account and districts'),
 ]
 
 /** The path part of a nav href, without query, hash or trailing slash. */
@@ -185,38 +215,47 @@ export function isNavItemActive(href: string, pathname: string | null): boolean 
   return navPath(href) === navPath(pathname)
 }
 
+type AllowedKeys = readonly string[] | null | undefined
+
 /**
- * Filter the navigation for a role.
- *
- * A null/unknown role sees only the unrestricted entries — the safe direction
- * to fail, and consistent with the backend's require_operator check.
- *
- * Membership is decided by roleSatisfies, not by `Array.includes`. The literal
- * check this replaced meant a super_admin matched none of the `['admin']` and
- * `['admin', 'operator']` entries above, so the entire Administration section
- * vanished from the sidebar for the one account that outranks everyone.
+ * Two independent gates, both of which must pass. The role ladder is the
+ * built-in rule; the page policy is what a super_admin configured on
+ * /admin/settings. Neither can widen the other: a page a role cannot reach does
+ * not become reachable by being permitted in the matrix, because the API still
+ * applies require_admin and friends.
  */
-export function visibleSections(
-  role: string | null | undefined,
-  /**
-   * The page keys this account may see, from /admin/settings/my-pages, or
-   * null/undefined while they are not yet known. Not-yet-known permits
-   * everything the role gate allows, so the sidebar keeps its default shape
-   * rather than flashing empty on each load; see pageAllowed.
-   */
-  allowedKeys?: readonly string[] | null
-): NavSection[] {
-  return NAV_SECTIONS.map((section) => ({
-    ...section,
-    items: section.items.filter(
-      (item) =>
-        // Two independent gates, both of which must pass. The role ladder is
-        // the built-in rule; the page policy is what a super_admin configured
-        // on /admin/settings. Neither can widen the other: a page a role
-        // cannot reach does not become reachable by being permitted in the
-        // matrix, because the API still applies require_admin and friends.
-        roleSatisfies(role, item.roles) &&
-        pageAllowed(role, pageKeyForHref(item.href), allowedKeys)
-    ),
-  })).filter((section) => section.items.length > 0)
+const permitted = (role: string | null | undefined, allowedKeys: AllowedKeys) => (item: NavItem) =>
+  roleSatisfies(role, item.roles) && pageAllowed(role, pageKeyForHref(item.href), allowedKeys)
+
+function itemsFor(role: string | null | undefined): NavItem[] {
+  if (isFieldOfficer(role)) return OFFICER_ITEMS
+  if (isAdmin(role)) return ADMIN_ITEMS
+  return (role ?? '').toLowerCase() === 'operator' ? OPERATOR_ITEMS : READER_ITEMS
+}
+
+/**
+ * The sidebar for a role. A null or unknown role gets the read-only list, the
+ * safe direction to fail.
+ *
+ * `allowedKeys` are the page keys this account may see, from
+ * /admin/settings/my-pages, or null while they are not yet known. Not-yet-known
+ * permits everything the role gate allows, so the sidebar keeps its default
+ * shape rather than flashing empty on each load; see pageAllowed.
+ */
+export function visibleSections(role: string | null | undefined, allowedKeys?: AllowedKeys): NavSection[] {
+  const visible = permitted(role, allowedKeys)
+  const items = itemsFor(role)
+    // With the admin dashboard withheld, Home is the shared one.
+    .map((item) => (item.href === '/admin' && !visible(item) ? HOME : item))
+    .filter(visible)
+  return items.length > 0 ? [{ label: 'Menu', items }] : []
+}
+
+/** Every page this role may open, for the search: the sidebar first, then the rest. */
+export function searchablePages(role: string | null | undefined, allowedKeys?: AllowedKeys): NavItem[] {
+  const menu = visibleSections(role, allowedKeys).flatMap((s) => s.items)
+  if (isFieldOfficer(role)) return menu
+  const listed = new Set(menu.map((i) => i.href))
+  const rest = [...READER_ITEMS.slice(1), ...ADMIN_PAGES].filter((i) => !listed.has(i.href) && permitted(role, allowedKeys)(i))
+  return [...menu, ...rest]
 }

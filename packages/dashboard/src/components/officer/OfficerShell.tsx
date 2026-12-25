@@ -11,54 +11,18 @@
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useState, type ReactNode } from 'react'
-import {
-  Bell,
-  ClipboardCheck,
-  ClipboardList,
-  CloudSun,
-  Compass,
-  LayoutDashboard,
-  LogOut,
-  Map as MapIcon,
-  MapPin,
-  Menu,
-  Leaf,
-  Siren,
-  UserRound,
-  Waves,
-  X,
-  Sprout,
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { Leaf, LogOut, MapPin, Menu, X } from 'lucide-react'
+import { visibleSections } from '@/components/shell/navigation'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import ThemeToggle from '@/components/shared/ThemeToggle'
 import Button from '@/components/ui/Button'
 import { useAuth } from '@/context/AuthContext'
 import { useOfficerAlerts, useOfficerProfile } from '@/hooks/useOfficer'
+import { useMyPages } from '@/hooks/usePagePermissions'
 import { cn } from '@/lib/cn'
 import { districtName, pickDistrict } from '@/lib/officer'
 import { FIELD_OFFICER } from '@/lib/roles'
-
-export interface OfficerNavItem {
-  name: string
-  href: string
-  icon: LucideIcon
-}
-
-export const OFFICER_NAV: OfficerNavItem[] = [
-  { name: 'Overview', href: '/officer', icon: LayoutDashboard },
-  { name: 'My District', href: '/officer/district', icon: MapPin },
-  { name: 'Risk Map', href: '/officer/map', icon: MapIcon },
-  { name: 'Explore My District', href: '/officer/explore', icon: Compass },
-  { name: 'My Inspections', href: '/officer/inspections', icon: ClipboardCheck },
-  { name: 'Drought Monitoring', href: '/officer/drought', icon: CloudSun },
-  { name: 'Flood Monitoring', href: '/officer/flood', icon: Waves },
-  { name: 'Agricultural Stress', href: '/officer/agriculture', icon: Sprout },
-  { name: 'Field Reports', href: '/officer/reports', icon: ClipboardList },
-  { name: 'Incident Reporting', href: '/officer/incidents', icon: Siren },
-  { name: 'Alerts', href: '/officer/alerts', icon: Bell },
-  { name: 'My Profile', href: '/officer/profile', icon: UserRound },
-]
+import OfficerBell from './OfficerBell'
 
 function normalise(path: string | null): string {
   if (!path) return ''
@@ -116,6 +80,7 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = normalise(usePathname())
   const search = useSearchParams()
   const { logout } = useAuth()
+  const { keys: allowedPages } = useMyPages()
   const alerts = useOfficerAlerts('open')
   const unread = alerts.data?.unread ?? 0
   const region = search.get('region')
@@ -123,7 +88,7 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav aria-label="Field officer" className="flex h-full flex-col">
       <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
-        {OFFICER_NAV.map((item) => {
+        {visibleSections(FIELD_OFFICER, allowedPages).flatMap((section) => section.items).map((item) => {
           const active = pathname === item.href
           // Keep the chosen district when moving between pages.
           const href = region && item.href !== '/officer/profile' ? `${item.href}?region=${encodeURIComponent(region)}` : item.href
@@ -131,6 +96,7 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
             <li key={item.href}>
               <Link
                 href={href}
+                title={item.description}
                 onClick={onNavigate}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
@@ -257,7 +223,7 @@ function Frame({ title, children, actions }: { title: string; children: ReactNod
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-header flex h-header shrink-0 items-center gap-3 border-b border-line bg-surface/90 px-3 backdrop-blur sm:px-4">
+        <header className="sticky top-0 z-header flex h-header shrink-0 items-center gap-3 border-b border-line bg-surface px-3 sm:px-4">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Open navigation">
             <Menu className="h-4 w-4" />
           </Button>
@@ -265,6 +231,7 @@ function Frame({ title, children, actions }: { title: string; children: ReactNod
           <div className="ml-auto flex items-center gap-2">
             <DistrictSwitcher />
             {actions}
+            <OfficerBell />
             <ThemeToggle />
             {user && (
               <span className="hidden max-w-[10rem] truncate text-caption text-content-muted md:inline">
