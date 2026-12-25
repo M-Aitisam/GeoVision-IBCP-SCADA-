@@ -6,9 +6,10 @@ policy (deny-by-default for Supabase's anon/authenticated roles); the backend
 connects as the table owner and enforces who sees what in /officer.
 """
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -59,6 +60,9 @@ class FieldReportPhoto(Base):
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
+
+    #: Colour analysis (services/photo_analysis.py, migration 0029); null = not analysed.
+    analysis: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
     __table_args__ = (Index("ix_field_report_photo_report", "report_id"),)
 

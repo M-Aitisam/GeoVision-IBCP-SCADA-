@@ -27,12 +27,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.api.v1.endpoints import drought as drought_api
 from app.api.v1.endpoints import geovision as geovision_api
 from app.api.v1.endpoints import intelligence as intelligence_api
 from app.api.v1.endpoints import ml_predict as ml_api
 from app.api.v1.endpoints.events import _report_json
+from app.core.cache import OFFICER_PREFIX, cached_value, invalidate
 from app.core.config import settings
 from app.core.deps import FIELD_OFFICER, get_current_user, require_admin, require_field_officer
 from app.databases.timestampdb.events import FieldReport, RegionGeometryStats
@@ -42,7 +44,7 @@ from app.databases.timestampdb.models import HistoryObservation, SatelliteObserv
 from app.db.database import get_db
 from app.db.models import User
 from app.services import report_workflow
-from app.services import district_scope, field_photos
+from app.services import district_scope, field_photos, photo_analysis
 from app.services import region_geometry as region_geometry_service
 
 router = APIRouter()
@@ -72,6 +74,17 @@ SEVERITIES = ("low", "moderate", "high", "critical")
 #: Alert states an officer should still act on; the rest are history.
 OPEN_ALERT_STATES = ("active", "OPEN", "ACKNOWLEDGED", "INVESTIGATING", "CONFIRMED")
 REVIEWER_ROLES = ("super_admin", "admin", "operator")
+
+
+# ---------------------------------------------------------------- caching
+OVERVIEW_TTL = 120.0
+MAP_TTL = 600.0
+
+
+def _cache_key(user: User, view: str, region_ids: list[str]) -> str:
+    """Per officer and per assignment: a changed assignment is a new key, so a
+    district taken away is never served from the cache."""
+    return f"{OFFICER_PREFIX}{user.id}:{view}:{','.join(region_ids)}"
 
 
 # ---------------------------------------------------------------- scoping
@@ -249,6 +262,11 @@ async def _alert_counts(db: AsyncSession, user: User, region_ids: list[str]) -> 
 async def overview(db: AsyncSession = Depends(get_db), user: User = Depends(require_field_officer)):
     """One card per assigned district: current risk, forecast, latest data, alerts, reports."""
     region_ids = await assigned_region_ids(db, user)
+    return await cached_value(_cache_key(user, "overview", region_ids), OVERVIEW_TTL,
+                              lambda: _overview(db, user, region_ids))
+
+
+async def _overview(db: AsyncSession, user: User, region_ids: list[str]) -> dict[str, Any]:
     geography = await _geography(db, region_ids)
     alerts = await _alert_counts(db, user, region_ids)
     districts = []
@@ -325,7 +343,18 @@ async def district_hazard_history(region_id: str, hazard: str = Query("multi_haz
 async def officer_map(response: Response, db: AsyncSession = Depends(get_db),
                       user: User = Depends(require_field_officer)):
     """Boundaries, hazard levels, flood polygons and open alerts for the assigned districts only."""
+    # no-cache, not max-age: the answer depends on the officer's district
+    # assignment, which an administrator can change at any moment. A browser
+    # holding a five-minute copy from before the assignment showed "District
+    # boundaries are unavailable" next to a profile that said the districts
+    # were assigned. The dashboard's own query cache still avoids refetching.
+    response.headers["Cache-Control"] = "private, no-cache"
     region_ids = await assigned_region_ids(db, user)
+    return await cached_value(_cache_key(user, "map", region_ids), MAP_TTL,
+                              lambda: _officer_map(db, user, region_ids))
+
+
+async def _officer_map(db: AsyncSession, user: User, region_ids: list[str]) -> dict[str, Any]:
     wanted = set(region_ids)
     boundaries: list[dict] = []
     boundary_note = None
@@ -349,12 +378,6 @@ async def officer_map(response: Response, db: AsyncSession = Depends(get_db),
         select(Alert).where(Alert.region_id.in_(region_ids or [""]), Alert.status.in_(OPEN_ALERT_STATES))
         .order_by(desc(Alert.reference_date))
     )).scalars().all()
-    # no-cache, not max-age: the answer depends on the officer's district
-    # assignment, which an administrator can change at any moment. A browser
-    # holding a five-minute copy from before the assignment showed "District
-    # boundaries are unavailable" next to a profile that said the districts
-    # were assigned. The dashboard's own query cache still avoids refetching.
-    response.headers["Cache-Control"] = "private, no-cache"
     return {
         "region_ids": region_ids,
         "boundaries": {"type": "FeatureCollection", "features": boundaries},
@@ -394,6 +417,7 @@ async def _mark_read(db: AsyncSession, user: User, alert_ids: list[str]) -> int:
     for alert_id in new:
         db.add(AlertRead(user_id=user.id, alert_id=alert_id, read_at=utcnow()))
     await db.commit()
+    await invalidate(f"{OFFICER_PREFIX}{user.id}:")
     return len(new)
 
 
@@ -494,6 +518,7 @@ async def submit_officer_report(payload: OfficerReportRequest, db: AsyncSession 
                     entity_type="field_report", entity_id=report.report_id,
                     detail={"region_id": payload.region_id, "category": payload.category}))
     await db.commit()
+    await invalidate(f"{OFFICER_PREFIX}{user.id}:")
     return {"report": {**_report_json(report), "photos": []}}
 
 
@@ -542,7 +567,7 @@ def _photo_json(p: FieldReportPhoto, signed_url: Optional[str] = None) -> dict[s
     return {"id": p.id, "content_type": p.content_type, "size_bytes": p.size_bytes,
             "uploaded_by": p.uploaded_by, "uploaded_at": _iso(p.uploaded_at),
             "url": f"/officer/reports/{p.report_id}/photos/{p.id}",
-            "signed_url": signed_url}
+            "signed_url": signed_url, "analysis": p.analysis}
 
 
 @router.get("/reports/{report_id}")
@@ -558,9 +583,8 @@ async def report_detail(report_id: str, db: AsyncSession = Depends(get_db),
                        "photos": [_photo_json(p, signed.get(p.storage_path)) for p in photos]}}
 
 
-@router.post("/reports/{report_id}/photos", status_code=201)
-async def upload_photo(report_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
-                       user: User = Depends(require_field_officer)):
+async def _attach_photo(db: AsyncSession, user: User, report_id: str, file: UploadFile,
+                        *, analyse: bool) -> FieldReportPhoto:
     report = await _readable_report(db, user, report_id)
     if report_workflow.normalise(report.verification_status) != report_workflow.PENDING_OPERATOR:
         raise HTTPException(status_code=409, detail="photos can only be added while the report is pending review")
@@ -576,14 +600,41 @@ async def upload_photo(report_id: str, file: UploadFile = File(...), db: AsyncSe
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except field_photos.PhotoStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
-    photo = FieldReportPhoto(report_id=report_id, storage_path=stored.storage_path,
+    analysis = None
+    if analyse:
+        try:
+            analysis = await run_in_threadpool(photo_analysis.analyse, data)
+        except photo_analysis.PhotoNotAnalysable as exc:
+            # The photo is evidence either way; it is kept, just not analysed.
+            logger.warning("photo %s not analysed: %s", stored.storage_path, exc)
+    photo = FieldReportPhoto(report_id=report_id, storage_path=stored.storage_path, analysis=analysis,
                              content_type=stored.content_type, size_bytes=stored.size_bytes,
                              uploaded_by=user.username, uploaded_at=utcnow())
     db.add(photo)
     report.photo_reference = report.photo_reference or stored.storage_path
     await db.commit()
     logger.info("photo %s stored for report %s by %s", stored.storage_path, report_id, user.username)
-    return {"photo": _photo_json(photo)}
+    return photo
+
+
+@router.post("/reports/{report_id}/photos", status_code=201)
+async def upload_photo(report_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
+                       user: User = Depends(require_field_officer)):
+    return {"photo": _photo_json(await _attach_photo(db, user, report_id, file, analyse=False))}
+
+
+@router.post("/reports/{report_id}/analyze-photo", status_code=201)
+async def analyze_photo(report_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
+                        user: User = Depends(require_field_officer)):
+    """Attach a photo (same rules as /photos) and analyse its colours for flood or drought.
+
+    The shares and label are null when the photo was stored but could not be
+    analysed. Also mounted at /field/reports/{id}/analyze-photo.
+    """
+    photo = await _attach_photo(db, user, report_id, file, analyse=True)
+    result = photo.analysis or {}
+    return {"water_share": result.get("water_share"), "drought_share": result.get("drought_share"),
+            "label": result.get("label"), "photo": _photo_json(photo)}
 
 
 @router.get("/reports/{report_id}/photos/{photo_id}")

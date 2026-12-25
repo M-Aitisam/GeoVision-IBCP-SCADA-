@@ -28,6 +28,8 @@ from app.api.v1.endpoints.events import (
     ALERT_TRANSITIONS,
     _report_json,
 )
+from app.api.v1.endpoints.officer import analyze_photo
+from app.core.cache import ALERTS_PREFIX, invalidate
 from app.core.deps import get_current_user, require_operator
 from app.databases.timestampdb.events import AlertHistory, FieldReport, HazardEvent, RegionGeometryStats
 from app.databases.timestampdb.field import FieldReportRead
@@ -40,6 +42,9 @@ from app.services.district_scope import Scope, district_scope, narrow, require_i
 from app.services import report_workflow as workflow
 
 router = APIRouter()
+
+#: The field officer's own handler, so both paths share its checks.
+router.add_api_route("/reports/{report_id}/analyze-photo", analyze_photo, methods=["POST"], status_code=201)
 
 #: Kept for importers; the workflow module owns the states.
 VERIFICATION_STATES = workflow.STATES
@@ -474,6 +479,8 @@ async def transition_report(
         )
     )
     await db.commit()
+    if alert_id:
+        await invalidate(ALERTS_PREFIX)
     return {
         "status": "success",
         "report": _report_json(report),
@@ -566,6 +573,7 @@ async def transition_alert(
         )
     )
     await db.commit()
+    await invalidate(ALERTS_PREFIX)
 
     return {
         "status": "success",
