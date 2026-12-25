@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import cached_response, invalidate_observation_caches
+from app.core.cache import ALERTS_PREFIX, cached_response, invalidate, invalidate_after_ingestion
 from app.core.deps import get_current_user, require_admin, require_operator
 from app.databases.timestampdb.events import RegionGeometryStats
 from app.databases.timestampdb.intelligence import (
@@ -172,7 +172,7 @@ async def freshness(
 
 
 @router.get("/hazards")
-@cached_response("hazards")
+@cached_response("hazards", ttl=300.0)
 async def list_hazards(
     hazard: str = Query(hazard_engine.HAZARD_MULTI),
     reference_date: Optional[date] = Query(None),
@@ -542,6 +542,7 @@ async def region_hazard_history(
 
 
 @router.get("/alerts")
+@cached_response("alerts", ttl=60.0, stale_for=0.0)
 async def list_alerts(
     status: str = Query("active"),
     hazard: Optional[str] = Query(None),
@@ -635,6 +636,7 @@ async def acknowledge_alert(
         )
     )
     await db.commit()
+    await invalidate(ALERTS_PREFIX)
     return {"status": "success", "alert": _alert_json(alert)}
 
 
@@ -1183,7 +1185,7 @@ async def run_cycle(
     await db.commit()
     # New scores, alerts and hotspots: drop the cached aggregates so the next
     # page load shows them rather than the previous cycle's.
-    invalidate_observation_caches()
+    await invalidate_after_ingestion()
     return {"status": "accepted", **result.to_json()}
 
 

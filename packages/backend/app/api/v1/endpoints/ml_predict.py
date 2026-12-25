@@ -33,6 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import cached_response
 from app.core.deps import get_current_user
 from app.databases.timestampdb.intelligence import Prediction
 from app.db.database import get_db
@@ -162,6 +163,7 @@ def serialize(pred: Prediction, runtime, *, live: bool, detail: bool) -> dict[st
 
 # --------------------------------------------------------------- endpoints
 @router.get("/predict-all")
+@cached_response("ml-predict-all", ttl=300.0, stale_for=0.0)
 async def predict_all(db: AsyncSession = Depends(get_db), _user: User = Depends(get_current_user)):
     runtime = _model_or_503()
     preds = await fetch_latest_all(db, runtime.model_version)
