@@ -19,7 +19,7 @@ const api = vi.hoisted(() => ({
   reports: vi.fn(),
   report: vi.fn(),
   submit: vi.fn(),
-  uploadPhoto: vi.fn(),
+  analyzePhoto: vi.fn(),
   district: vi.fn(),
   timeseries: vi.fn(),
   hazardHistory: vi.fn(),
@@ -155,6 +155,21 @@ describe('alerts', () => {
 })
 
 describe('incident reporting', () => {
+  it('starts at the point picked on Explore My District, and forgets it once sent', async () => {
+    sessionStorage.setItem('gv-explore-pin', JSON.stringify({ regionId: '23666', lat: 30.15, lng: 71.52 }))
+    api.submit.mockResolvedValue({ report: { report_id: 'FR-3', verification_status: 'PENDING' } })
+    wrap(<IncidentsPage />)
+    expect(await screen.findByLabelText('Latitude')).toHaveValue('30.15000')
+    expect(screen.getByLabelText('Longitude')).toHaveValue('71.52000')
+    expect(screen.getByText('📍 Location auto-filled from map')).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText(/Incident type/), 'flood_observation')
+    await userEvent.type(screen.getByLabelText(/Title/), 'Breach')
+    await userEvent.type(screen.getByLabelText(/What happened/), 'Water')
+    await userEvent.click(screen.getByRole('button', { name: 'Submit incident' }))
+    await waitFor(() => expect(sessionStorage.getItem('gv-explore-pin')).toBeNull())
+    expect(api.submit.mock.calls[0][0]).toMatchObject({ latitude: 30.15, longitude: 71.52 })
+  })
+
   it('does not submit an incomplete incident', async () => {
     wrap(<IncidentsPage />)
     await userEvent.click(await screen.findByRole('button', { name: 'Submit incident' }))
@@ -164,7 +179,7 @@ describe('incident reporting', () => {
 
   it('submits the incident for the assigned district, then uploads its photo', async () => {
     api.submit.mockResolvedValue({ report: { report_id: 'FR-1', verification_status: 'PENDING' } })
-    api.uploadPhoto.mockResolvedValue({ photo: { id: 1 } })
+    api.analyzePhoto.mockResolvedValue({ photo: { id: 1 } })
     wrap(<IncidentsPage />)
     await userEvent.selectOptions(await screen.findByLabelText(/Incident type/), 'flood_observation')
     await userEvent.type(screen.getByLabelText(/Title/), 'Embankment breach')
@@ -178,13 +193,13 @@ describe('incident reporting', () => {
       report_kind: 'incident', category: 'flood_observation', region_id: '23666',
       title: 'Embankment breach', description: 'Water flowing into fields',
     })
-    await waitFor(() => expect(api.uploadPhoto).toHaveBeenCalledWith('FR-1', file))
+    await waitFor(() => expect(api.analyzePhoto).toHaveBeenCalledWith('FR-1', file))
     expect(await screen.findByText('Incident submitted')).toBeInTheDocument()
   })
 
   it('keeps the report and says so when a photo cannot be stored', async () => {
     api.submit.mockResolvedValue({ report: { report_id: 'FR-2', verification_status: 'PENDING' } })
-    api.uploadPhoto.mockRejectedValue({ response: { data: { detail: 'photo storage is not configured' } } })
+    api.analyzePhoto.mockRejectedValue({ response: { data: { detail: 'photo storage is not configured' } } })
     wrap(<IncidentsPage />)
     await userEvent.selectOptions(await screen.findByLabelText(/Incident type/), 'flood_observation')
     await userEvent.type(screen.getByLabelText(/Title/), 'Breach')
