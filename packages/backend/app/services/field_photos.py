@@ -86,15 +86,22 @@ def _storage_root() -> tuple[str, dict[str, str]]:
     return (settings.SUPABASE_URL or "").rstrip("/") + "/storage/v1", {"Authorization": f"Bearer {key}", "apikey": key}
 
 
-def _base() -> tuple[str, dict[str, str]]:
+def _base(bucket: Optional[str] = None) -> tuple[str, dict[str, str]]:
     root, headers = _storage_root()
-    return f"{root}/object/{settings.FIELD_PHOTO_BUCKET}", headers
+    return f"{root}/object/{bucket or settings.FIELD_PHOTO_BUCKET}", headers
 
 
 async def upload(report_id: str, data: bytes, *, client: Optional[httpx.AsyncClient] = None) -> StoredPhoto:
     content_type = validate(data)
-    url, headers = _base()
     path = f"{report_id}/{uuid.uuid4().hex}.{_EXTENSION[content_type]}"
+    await put_object(path, data, content_type, client=client)
+    return StoredPhoto(storage_path=path, content_type=content_type, size_bytes=len(data))
+
+
+async def put_object(path: str, data: bytes, content_type: str, *, bucket: Optional[str] = None,
+                     client: Optional[httpx.AsyncClient] = None) -> None:
+    """Store one already validated object. `bucket` defaults to the photo bucket."""
+    url, headers = _base(bucket)
     owned = client is None
     client = client or httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
     try:
@@ -103,48 +110,49 @@ async def upload(report_id: str, data: bytes, *, client: Optional[httpx.AsyncCli
             headers={**headers, "Content-Type": content_type, "x-upsert": "false"},
         )
     except httpx.HTTPError as exc:
-        raise PhotoStorageUnavailable(f"photo upload failed: {type(exc).__name__}") from None
+        raise PhotoStorageUnavailable(f"file upload failed: {type(exc).__name__}") from None
     finally:
         if owned:
             await client.aclose()
     if response.status_code >= 300:
         # The body can echo request details; only the status is surfaced.
-        raise PhotoStorageUnavailable(f"photo upload failed: storage answered {response.status_code}")
-    return StoredPhoto(storage_path=path, content_type=content_type, size_bytes=len(data))
+        raise PhotoStorageUnavailable(f"file upload failed: storage answered {response.status_code}")
 
 
-async def download(storage_path: str, *, client: Optional[httpx.AsyncClient] = None) -> bytes:
-    url, headers = _base()
+async def download(storage_path: str, *, bucket: Optional[str] = None,
+                   client: Optional[httpx.AsyncClient] = None) -> bytes:
+    url, headers = _base(bucket)
     owned = client is None
     client = client or httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
     try:
         response = await client.get(f"{url}/{storage_path}", headers=headers)
     except httpx.HTTPError as exc:
-        raise PhotoStorageUnavailable(f"photo download failed: {type(exc).__name__}") from None
+        raise PhotoStorageUnavailable(f"file download failed: {type(exc).__name__}") from None
     finally:
         if owned:
             await client.aclose()
     if response.status_code >= 300:
-        raise PhotoStorageUnavailable(f"photo download failed: storage answered {response.status_code}")
+        raise PhotoStorageUnavailable(f"file download failed: storage answered {response.status_code}")
     return response.content
 
 
-async def delete(storage_path: str, *, client: Optional[httpx.AsyncClient] = None) -> None:
-    url, headers = _base()
+async def delete(storage_path: str, *, bucket: Optional[str] = None,
+                 client: Optional[httpx.AsyncClient] = None) -> None:
+    url, headers = _base(bucket)
     owned = client is None
     client = client or httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
     try:
         response = await client.delete(f"{url}/{storage_path}", headers=headers)
     except httpx.HTTPError as exc:
-        raise PhotoStorageUnavailable(f"photo delete failed: {type(exc).__name__}") from None
+        raise PhotoStorageUnavailable(f"file delete failed: {type(exc).__name__}") from None
     finally:
         if owned:
             await client.aclose()
     if response.status_code >= 300:
-        raise PhotoStorageUnavailable(f"photo delete failed: storage answered {response.status_code}")
+        raise PhotoStorageUnavailable(f"file delete failed: storage answered {response.status_code}")
 
 
-async def signed_urls(storage_paths: list[str], *, expires_in: Optional[int] = None,
+async def signed_urls(storage_paths: list[str], *, expires_in: Optional[int] = None, bucket: Optional[str] = None,
                       client: Optional[httpx.AsyncClient] = None) -> dict[str, str]:
     """Short-lived URLs the browser can load directly from Storage, by path.
 
@@ -160,7 +168,7 @@ async def signed_urls(storage_paths: list[str], *, expires_in: Optional[int] = N
     owned = client is None
     client = client or httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
     try:
-        response = await client.post(f"{root}/object/sign/{settings.FIELD_PHOTO_BUCKET}",
+        response = await client.post(f"{root}/object/sign/{bucket or settings.FIELD_PHOTO_BUCKET}",
                                      json={"expiresIn": ttl, "paths": storage_paths}, headers=headers)
         if response.status_code >= 300:
             logger.warning("photo signing failed: storage answered %s", response.status_code)

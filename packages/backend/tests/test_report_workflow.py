@@ -16,7 +16,7 @@ from app.api.v1.endpoints import field_reports as fr
 from app.core.deps import get_current_user
 from app.databases.timestampdb.events import FieldReport
 from app.databases.timestampdb.field import FieldReportRead
-from app.databases.timestampdb.intelligence import AuditLog
+from app.databases.timestampdb.intelligence import Alert, AuditLog
 from app.db.database import get_db
 from app.db.models import User
 from app.main import app
@@ -277,7 +277,7 @@ def test_a_status_filter_accepts_several_states_and_refuses_unknown_ones(client)
 
 def test_operators_hear_about_new_severe_reports(client):
     report = _report(wf.PENDING_OPERATOR, severity="high", last_action="submit")
-    _as(_user("operator"), _Session(executes=[[(report, None)], [("23666", "Lahore")]]))
+    _as(_user("operator"), _Session(executes=[[], [(report, None)], [("23666", "Lahore")]]))
 
     body = client.get("/api/v1/field/notifications").json()
 
@@ -289,7 +289,7 @@ def test_operators_hear_about_new_severe_reports(client):
 
 def test_a_read_notification_is_unread_again_once_the_report_moves(client):
     report = _report(wf.PENDING_OPERATOR, last_action="return", updated_at=T0 + timedelta(hours=2))
-    _as(_user("operator"), _Session(executes=[[(report, T0 + timedelta(hours=1))], []]))
+    _as(_user("operator"), _Session(executes=[[], [(report, T0 + timedelta(hours=1))], []]))
 
     body = client.get("/api/v1/field/notifications").json()
 
@@ -299,7 +299,7 @@ def test_a_read_notification_is_unread_again_once_the_report_moves(client):
 
 def test_a_notification_read_after_the_last_move_stays_read(client):
     report = _report(wf.ESCALATED, updated_at=T0)
-    _as(_user("admin"), _Session(executes=[[(report, T0 + timedelta(minutes=5))], []]))
+    _as(_user("admin"), _Session(executes=[[], [(report, T0 + timedelta(minutes=5))], []]))
 
     body = client.get("/api/v1/field/notifications").json()
 
@@ -307,10 +307,12 @@ def test_a_notification_read_after_the_last_move_stays_read(client):
     assert body["items"][0]["message"].startswith("Escalated:")
 
 
-def test_roles_with_no_queue_get_an_empty_list(client):
-    _as(_user("user"), _Session())
-    # require_operator refuses a plain user outright.
-    assert client.get("/api/v1/field/notifications").status_code == 403
+def test_a_role_with_no_queue_hears_about_alerts_only(client):
+    alert = Alert(alert_id="A-1", hazard="drought", severity="WARNING", region_id="1", district="Thar", created_at=T0)
+    _as(_user("viewer"), _Session(executes=[[(alert, None)]]))
+    body = client.get("/api/v1/field/notifications").json()
+    assert body["items"] == [] and body["unread"] == 0
+    assert body["unread_alerts"] == 1 and body["alerts"][0]["district"] == "Thar"
 
 
 @pytest.mark.parametrize("role, expected", [("operator", True), ("admin", True), ("super_admin", True), ("viewer", False)])
@@ -388,8 +390,10 @@ def test_an_operators_queue_and_bell_hold_only_their_district(client):
     _as(_user("operator"), session, district="23666")
     client.get("/api/v1/field")
     client.get("/api/v1/field/notifications")
-    assert len(session.sql) >= 2
-    assert all("gv_field_reports.region_id IN ('23666')" in q for q in session.sql[:2])
+    reports = [q for q in session.sql if "FROM gv_field_reports" in q]
+    assert len(reports) == 2
+    assert all("gv_field_reports.region_id IN ('23666')" in q for q in reports)
+    assert any("gv_alerts.region_id IN ('23666')" in q for q in session.sql)
 
 
 def test_an_unassigned_operator_sees_no_reports(client):

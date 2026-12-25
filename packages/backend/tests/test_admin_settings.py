@@ -130,9 +130,33 @@ def _audits(session: FakeSession) -> list[AuditLog]:
 # ---------------------------------------------------------------------------
 
 
-def test_the_catalogue_is_the_twenty_one_agreed_keys():
-    assert len(PAGE_KEYS) == 21
-    assert len({p.key for p in PAGE_KEYS}) == 21
+def test_the_catalogue_is_the_agreed_keys():
+    officer = [p for p in PAGE_KEYS if p.key.startswith("officer.")]
+    assert len(PAGE_KEYS) == 31 and len(officer) == 10
+    assert len({p.key for p in PAGE_KEYS}) == 31
+
+
+def test_officer_pages_are_for_field_officers_and_nothing_else_is():
+    matrix = default_matrix()
+    assert {k for k, on in matrix["field_officer"].items() if on} == {
+        p.key for p in PAGE_KEYS if p.key.startswith("officer.")
+    }
+    assert not any(on for k, on in matrix["admin"].items() if k.startswith("officer."))
+
+
+def test_a_page_cannot_be_given_to_a_role_it_does_not_exist_for(client, session):
+    headers = _signed_in(session, "super_admin")
+    matrix = default_matrix()
+    matrix["field_officer"]["admin.users"] = True
+    response = client.put("/api/v1/admin/settings/role-pages", headers=headers, json={"permissions": matrix})
+    assert response.status_code == 400 and "admin.users" in response.json()["detail"]
+    assert session.permissions == []
+
+
+def test_a_field_officer_reads_their_own_pages(client, session):
+    session.permissions.append(RolePagePermission(role="field_officer", page_key="officer.flood", allowed=False))
+    pages = client.get("/api/v1/admin/settings/my-pages", headers=_signed_in(session, "field_officer")).json()["pages"]
+    assert "officer.reports" in pages and "officer.flood" not in pages and "dashboard" not in pages
 
 
 def test_the_four_anchor_entries_are_sidebar_only():
@@ -148,7 +172,7 @@ def test_the_four_anchor_entries_are_sidebar_only():
         "nav.pipeline",
         "nav.status",
     }
-    assert len([p for p in PAGE_KEYS if p.kind == "route"]) == 17
+    assert len([p for p in PAGE_KEYS if p.kind == "route"]) == 27
 
 
 def test_the_six_ml_pages_share_one_key():
@@ -211,7 +235,7 @@ def test_a_super_admin_reads_the_matrix_and_the_defaults(client, session):
 
     assert response.status_code == 200
     body = response.json()
-    assert len(body["pages"]) == 21
+    assert len(body["pages"]) == len(PAGE_KEYS)
     assert body["roles"] == list(EDITABLE_ROLES)
     # An empty table means "every role keeps the access it has today".
     assert body["permissions"] == body["defaults"]

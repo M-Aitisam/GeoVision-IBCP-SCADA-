@@ -6,8 +6,8 @@ both read from here — a client is a convenience, never the boundary.
 
 What is gateable, and what is not
 ---------------------------------
-Nineteen keys. Fifteen are real routes and get a route guard as well as a
-sidebar entry. Four are sidebar entries that open a view *within* /geovision
+Most keys are real routes and get a route guard as well as a sidebar entry.
+Four are sidebar entries that open a view *within* /geovision
 (a query or a hash), so they have nothing of their own to guard: hiding them
 removes the shortcut, and /geovision itself is governed by its own key. The
 alternative — splitting /geovision into four routes so each anchor could be
@@ -19,6 +19,12 @@ are one feature with one backend gate (`require_operator` on /ml/admin/*) and
 one tab strip; an administrator who wants to withhold the model from a role
 wants to withhold the model, not to permit Evaluation while hiding Training.
 Six keys would offer 64 combinations, 62 of which are incoherent.
+
+Field officers have a dashboard of their own (/officer), so the ``officer.*``
+keys apply to that role only, and every other key applies to every role but
+that one. A cell where the two do not meet is always false and cannot be
+switched on. The officer's Overview and Profile have no key: a withheld page
+redirects to Overview, so it must always be there.
 
 `admin.settings` is deliberately absent. It is super_admin-only and super_admin
 is not configurable, so the page that edits this policy can never be hidden by
@@ -32,7 +38,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, require_super_admin
+from app.core.deps import FIELD_OFFICER, get_current_user, require_super_admin
 from app.databases.timestampdb.intelligence import AuditLog
 from app.db.database import get_db
 from app.db.models import RolePagePermission, User
@@ -47,7 +53,7 @@ ROLE_LADDER = ("viewer", "user", "operator", "admin", "super_admin")
 
 #: The roles a super_admin may configure. super_admin is excluded on purpose:
 #: see the module docstring.
-EDITABLE_ROLES = ("viewer", "user", "operator", "admin")
+EDITABLE_ROLES = ("viewer", "user", "field_officer", "operator", "admin")
 
 
 class PageKey(BaseModel):
@@ -69,11 +75,11 @@ class PageKey(BaseModel):
 
 PAGE_KEYS: tuple[PageKey, ...] = (
     # --- Situation -------------------------------------------------------
-    PageKey(key="dashboard", label="Overview", group="Situation", kind="route", default_min_role="viewer"),
-    PageKey(key="geovision", label="GIS Command", group="Situation", kind="route", default_min_role="viewer"),
+    PageKey(key="dashboard", label="Home", group="Situation", kind="route", default_min_role="viewer"),
+    PageKey(key="geovision", label="Map", group="Situation", kind="route", default_min_role="viewer"),
     PageKey(key="geovision.alerts", label="Alerts", group="Situation", kind="route", default_min_role="viewer"),
     # --- Analysis --------------------------------------------------------
-    PageKey(key="geovision.risk_index", label="Risk Index", group="Analysis", kind="route", default_min_role="viewer"),
+    PageKey(key="geovision.risk_index", label="Districts", group="Analysis", kind="route", default_min_role="viewer"),
     PageKey(key="geovision.trends", label="Trends", group="Analysis", kind="route", default_min_role="viewer"),
     PageKey(key="predictions", label="Forecast", group="Analysis", kind="route", default_min_role="viewer"),
     # --- Operations ------------------------------------------------------
@@ -87,13 +93,13 @@ PAGE_KEYS: tuple[PageKey, ...] = (
     PageKey(key="nav.status", label="System Status", group="Data", kind="sidebar", default_min_role="operator"),
     PageKey(key="admin.data_quality", label="Data quality", group="Data", kind="route", default_min_role="operator"),
     # --- Administration --------------------------------------------------
-    PageKey(key="admin.overview", label="System overview", group="Administration", kind="route", default_min_role="operator"),
+    PageKey(key="admin.overview", label="Admin dashboard", group="Administration", kind="route", default_min_role="operator"),
     PageKey(key="admin.users", label="Users", group="Administration", kind="route", default_min_role="admin"),
-    PageKey(key="admin.alerts", label="Alert config", group="Administration", kind="route", default_min_role="operator"),
-    PageKey(key="admin.audit_logs", label="Audit logs", group="Administration", kind="route", default_min_role="admin"),
+    PageKey(key="admin.alerts", label="Alert settings", group="Administration", kind="route", default_min_role="operator"),
+    PageKey(key="admin.audit_logs", label="Activity log", group="Administration", kind="route", default_min_role="admin"),
     # Operator, as POST /field/{id}/review is require_operator.
     PageKey(key="admin.field_reports", label="Field reports", group="Administration", kind="route", default_min_role="operator"),
-    PageKey(key="admin.field_operations", label="Field operations", group="Administration", kind="route", default_min_role="admin"),
+    PageKey(key="admin.field_operations", label="Inspections", group="Administration", kind="route", default_min_role="admin"),
     # --- ML Intelligence -------------------------------------------------
     PageKey(
         key="admin.model_performance",
@@ -101,6 +107,22 @@ PAGE_KEYS: tuple[PageKey, ...] = (
         group="ML Intelligence",
         kind="route",
         default_min_role="operator",
+    ),
+    # --- Field officer dashboard -----------------------------------------
+    *(
+        PageKey(key=f"officer.{key}", label=label, group="Field officer", kind="route", default_min_role=FIELD_OFFICER)
+        for key, label in (
+            ("district", "My District"),
+            ("map", "Risk Map"),
+            ("explore", "Explore My District"),
+            ("inspections", "My Inspections"),
+            ("drought", "Drought Monitoring"),
+            ("flood", "Flood Monitoring"),
+            ("agriculture", "Agricultural Stress"),
+            ("reports", "Field Reports"),
+            ("incidents", "Incident Reporting"),
+            ("alerts", "Alerts"),
+        )
     ),
 )
 
@@ -114,12 +136,19 @@ def _rank(role: Optional[str]) -> int:
         return -1
 
 
+def applies(role: str, page: PageKey) -> bool:
+    """Officer pages exist for field officers only, and nothing else does."""
+    return (role == FIELD_OFFICER) == (page.default_min_role == FIELD_OFFICER)
+
+
 def default_allowed(role: str, page: PageKey) -> bool:
     """Whether `role` reaches `page` with nothing configured.
 
     By rank, not equality: an admin reaches an operator page, which is what
     require_operator already does on the server.
     """
+    if FIELD_OFFICER in (role, page.default_min_role):
+        return applies(role, page)
     return _rank(role) >= _rank(page.default_min_role)
 
 
@@ -266,6 +295,13 @@ async def put_role_pages(
                 detail=f"Missing page keys for {role}: {', '.join(missing_keys)}",
             )
 
+        impossible = sorted(k for k, on in pages.items() if on and not applies(role, PAGE_KEYS_BY_KEY[k]))
+        if impossible:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"These pages do not exist for {role}: {', '.join(impossible)}",
+            )
+
     before = await effective_matrix(db)
 
     # Replace rather than merge: computed against the defaults, so the table
@@ -297,7 +333,7 @@ async def put_role_pages(
             entity_type="role_page_permissions",
             detail={
                 # The diff, not the whole matrix: an audit entry that restates
-                # all 76 cells on every save buries what actually changed.
+                # every cell on every save buries what actually changed.
                 "changes": changed,
                 "change_count": len(changed),
                 # True whenever the saved matrix is the default one, which is

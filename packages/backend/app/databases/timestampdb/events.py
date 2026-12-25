@@ -301,6 +301,9 @@ class FieldReport(Base):
     # The last workflow action taken (start_review, escalate, return, ...), so
     # a report an administrator sent back reads as "returned", not as new.
     last_action: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    # The operator this report was given to (migration 0031); null = anyone in the district.
+    assigned_to: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    assigned_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # reviewed_* is the administrator's final decision, or their return note.
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(

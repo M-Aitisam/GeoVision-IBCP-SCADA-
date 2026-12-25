@@ -203,7 +203,7 @@ class RolePagePermission(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "role IN ('admin','operator','user','viewer')",
+            "role IN ('admin','operator','user','field_officer','viewer')",
             name="ck_role_page_permission_role",
         ),
     )

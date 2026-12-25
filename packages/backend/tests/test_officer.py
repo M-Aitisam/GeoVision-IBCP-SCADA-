@@ -362,7 +362,7 @@ class _DetailSession(_Session):
         self.photos = photos
 
     async def execute(self, _stmt):
-        photos = self.photos
+        photos, self.photos = self.photos, []   # the photos, then no documents
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: photos))
 
 

@@ -1,6 +1,7 @@
 # packages/backend/app/api/v1/api.py
 from fastapi import APIRouter
 from .endpoints import (
+    admin_overview,
     admin_settings,
     auth,
     drought,
@@ -27,6 +28,7 @@ api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 api_router.include_router(
     admin_settings.router, prefix="/admin/settings", tags=["Administration Settings"]
 )
+api_router.include_router(admin_overview.router, prefix="/admin", tags=["Administration"])
 api_router.include_router(geovision.router, prefix="/geovision", tags=["GeoVision"])
 api_router.include_router(
     ingestion.router, prefix="/ingestion", tags=["Ingestion"]

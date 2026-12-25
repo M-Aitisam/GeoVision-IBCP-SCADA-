@@ -757,6 +757,23 @@ async def logout(
     return {"message": "Logged out successfully"}
 
 
+async def districts_by_user(db: AsyncSession, users: list[User]) -> dict[str, list[dict]]:
+    """The assigned districts of the district-bound accounts among `users`."""
+    ids = [u.id for u in users if u.role in DISTRICT_SCOPED_ROLES]
+    if not ids:
+        return {}
+    out: dict[str, list[dict]] = {}
+    for user_id, region_id, district, province in (await db.execute(
+        select(OfficerDistrict.user_id, RegionGeometryStats.region_id,
+               RegionGeometryStats.district, RegionGeometryStats.province)
+        .join(RegionGeometryStats, RegionGeometryStats.region_id == OfficerDistrict.region_id)
+        .where(OfficerDistrict.user_id.in_(ids))
+        .order_by(RegionGeometryStats.district)
+    )).all():
+        out.setdefault(user_id, []).append({"region_id": region_id, "district": district, "province": province})
+    return out
+
+
 @router.get("/users")
 async def list_users(
     include_deleted: bool = False,
@@ -775,6 +792,7 @@ async def list_users(
     if not include_deleted:
         statement = statement.where(User.deleted_at.is_(None))
     users = (await db.execute(statement)).scalars().all()
+    districts = await districts_by_user(db, users)
     # Only what THIS caller may actually grant, so the role dropdown cannot
     # offer a choice the server will refuse. super_admin is never offered: it
     # is seeded, not granted.
@@ -803,6 +821,7 @@ async def list_users(
                 # no password to reset.
                 "auth_method": "google" if u.google_id else "password",
                 "deleted_at": u.deleted_at.isoformat() if u.deleted_at else None,
+                "districts": districts.get(u.id, []),
                 # must_change_password comes from _public_user above; it used to
                 # be repeated here, back when the projection omitted it.
             }

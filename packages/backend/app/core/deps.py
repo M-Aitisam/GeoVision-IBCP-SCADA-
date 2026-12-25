@@ -83,12 +83,13 @@ FIELD_OFFICER = "field_officer"
 API_PREFIX = "/api/v1"
 #: Everything a field officer may call outside /officer: who am I, sign out,
 #: and change password (without it, an officer whose password an admin reset
-#: could never clear must_change_password). Every other route (admin, user
+#: could never clear must_change_password), and which of their own pages the
+#: sidebar should list. Every other route (admin, user
 #: management, the national map, ingestion, ML administration, alert
 #: actions, ...) answers 403 to an officer. This is
 #: deny-by-default on purpose: a route added later is closed to officers
 #: until someone decides otherwise, rather than open until someone notices.
-FIELD_OFFICER_PATHS = ("/auth/me", "/auth/logout", "/auth/change-password")
+FIELD_OFFICER_PATHS = ("/auth/me", "/auth/logout", "/auth/change-password", "/admin/settings/my-pages")
 FIELD_OFFICER_PREFIX = "/officer"
 #: The one /field route open to officers: photo analysis on their own report
 #: (the handler is officer.analyze_photo, which checks the author).

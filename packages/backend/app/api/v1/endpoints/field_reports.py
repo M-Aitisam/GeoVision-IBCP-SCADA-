@@ -11,8 +11,9 @@ mechanism by which the system can learn that a detection rule is wrong — an
 automated pipeline with no path for "you got this wrong" cannot be corrected.
 """
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import datetime, timedelta, timezone
+from statistics import median
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -28,15 +29,18 @@ from app.api.v1.endpoints.events import (
     ALERT_TRANSITIONS,
     _report_json,
 )
-from app.api.v1.endpoints.officer import analyze_photo
+from app.api.v1.endpoints.officer import analyze_photo, attachment_counts, mark_reports_read
 from app.core.cache import ALERTS_PREFIX, invalidate
 from app.core.deps import get_current_user, require_operator
 from app.databases.timestampdb.events import AlertHistory, FieldReport, HazardEvent, RegionGeometryStats
-from app.databases.timestampdb.field import FieldReportRead
+from app.databases.timestampdb.field import (
+    AlertRead, FieldReportDocument, FieldReportPhoto, FieldReportRead, OfficerDistrict,
+)
 from app.databases.timestampdb.intelligence import Alert, AuditLog
 from app.databases.timestampdb.models import utcnow
 from app.db.database import get_db
 from app.db.models import User
+from app.intelligence.analytics_service import live_alert_clause
 from app.services import field_alerts
 from app.services.district_scope import Scope, district_scope, narrow, require_in_scope, scope_clause
 from app.services import report_workflow as workflow
@@ -158,11 +162,28 @@ async def list_reports(
         await db.execute(stmt.order_by(desc(FieldReport.reported_at)).limit(limit))
     ).scalars().all()
 
+    places: dict[str, tuple[Optional[str], Optional[str]]] = {}
+    ids = [r.report_id for r in rows]
+    photo_counts = await attachment_counts(db, FieldReportPhoto, ids)
+    document_counts = await attachment_counts(db, FieldReportDocument, ids)
+    if rows:
+        places = {region: (district, province) for region, district, province in (await db.execute(
+            select(RegionGeometryStats.region_id, RegionGeometryStats.district, RegionGeometryStats.province)
+            .where(RegionGeometryStats.region_id.in_({r.region_id for r in rows}))
+        )).all()}
+
     return {
         "status": "success",
         "data_source": "timestampdb" if rows else "no_data",
         "count": len(rows),
-        "reports": [_report_json(r) for r in rows],
+        "reports": [
+            {**_report_json(r),
+             "district": places.get(r.region_id, (None, None))[0],
+             "province": places.get(r.region_id, (None, None))[1],
+             "photo_count": photo_counts.get(r.report_id, 0),
+             "document_count": document_counts.get(r.report_id, 0)}
+            for r in rows
+        ],
         "verification_states": list(workflow.STATES),
         "detail": None if rows else "no field reports submitted yet",
     }
@@ -175,23 +196,37 @@ async def list_reports(
 NOTIFICATION_LIMIT = 50
 
 
-def _notification_filter(role: Optional[str]):
+def _notification_filter(role: Optional[str], username: str = ""):
     """Which reports notify this role, or None for a role nothing is routed to.
 
-    Operators hear about high and critical submissions, and about any report
-    an administrator returned to them. Administrators hear about escalations.
+    Operators hear about every report waiting for review, except one given to
+    a colleague, and about one under review that was given to them.
+    Administrators hear about new reports and escalations.
     """
     if role == workflow.OPERATOR:
-        return (FieldReport.verification_status == workflow.PENDING_OPERATOR) & or_(
-            func.lower(FieldReport.severity).in_(sorted(workflow.ALERTING_SEVERITIES)),
-            FieldReport.last_action == "return",
+        mine = FieldReport.assigned_to == username
+        return or_(
+            (FieldReport.verification_status == workflow.PENDING_OPERATOR)
+            & or_(FieldReport.assigned_to.is_(None), mine),
+            (FieldReport.verification_status == workflow.IN_REVIEW) & mine,
         )
     if role in workflow.ADMIN_ROLES:
-        return FieldReport.verification_status == workflow.ESCALATED
+        return FieldReport.verification_status.in_((workflow.PENDING_OPERATOR, workflow.ESCALATED))
     return None
 
 
-def _notification_message(report: FieldReport, district: Optional[str]) -> str:
+def _notification_stamp(report: FieldReport, username: str) -> Optional[datetime]:
+    """When this became news for this user: its last move, or being given to them."""
+    moved = report.updated_at or report.reported_at
+    if report.assigned_to != username or report.assigned_at is None:
+        return moved
+    # Under review, the moves since then are the operator's own.
+    if report.verification_status == workflow.IN_REVIEW or moved is None:
+        return report.assigned_at
+    return max(moved, report.assigned_at)
+
+
+def _notification_message(report: FieldReport, district: Optional[str], username: str = "") -> str:
     where = district or report.region_id
     severity = (report.severity or "").strip().capitalize()
     what = CATEGORY_NOUN.get(report.category or "", None) or (
@@ -201,8 +236,12 @@ def _notification_message(report: FieldReport, district: Optional[str]) -> str:
     lead = f"{severity} Severity {what} {kind}".strip() if severity else f"{what} {kind}"
     if report.verification_status == workflow.ESCALATED:
         return f"Escalated: {lead} in {where}"
+    if username and report.assigned_to == username:
+        return f"Assigned to you: {lead} in {where}"
     if report.last_action == "return":
         return f"Returned by admin: {lead} in {where}"
+    if report.last_action == "edit":
+        return f"Updated by the officer: {lead} in {where}"
     return f"New {lead} in {where}"
 
 
@@ -233,23 +272,46 @@ async def _districts(db: AsyncSession, region_ids: list[str]) -> dict[str, str]:
     return {r: d for r, d in rows if d}
 
 
+async def _alert_notifications(db: AsyncSession, user: User, scope: Scope) -> list[dict[str, Any]]:
+    """Live alerts, newest first, with this user's read state."""
+    rows = (await db.execute(
+        narrow(select(Alert, AlertRead.read_at), scope, Alert.region_id)
+        .outerjoin(AlertRead, (AlertRead.alert_id == Alert.alert_id) & (AlertRead.user_id == user.id))
+        .where(live_alert_clause(utcnow()))
+        .order_by(desc(Alert.created_at)).limit(NOTIFICATION_LIMIT)
+    )).all()
+    return [{
+        "alert_id": a.alert_id, "hazard": a.hazard, "severity": a.severity,
+        "district": a.region_name or a.district or a.region_id,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+        "read": read_at is not None,
+    } for a, read_at in rows]
+
+
 @router.get("/notifications")
 async def notifications(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_operator),
+    user: User = Depends(get_current_user),
     scope: Scope = Depends(district_scope),
 ):
-    """Reports waiting for this reviewer, newest first, with unread state.
+    """The top-bar bell: reports waiting for this reviewer and live alerts, with unread state.
 
-    An operator's bell rings only for reports from their own district.
+    An operator's bell rings only for their own district. A role that reviews
+    nothing gets the alerts alone.
 
-    Polled by the top-bar bell. A report counts as unread until this user
-    opens it, and becomes unread again when it moves (for example when an
-    administrator returns it), because every move updates updated_at.
+    A report counts as unread until this user opens it, and becomes unread
+    again when it moves (for example when an administrator returns it),
+    because every move updates updated_at. `pending` is the size of this
+    reviewer's queue, read or not.
     """
-    condition = _notification_filter(user.role)
+    alerts = await _alert_notifications(db, user, scope)
+    out = {
+        "role": user.role, "unread": 0, "count": 0, "items": [], "pending": 0,
+        "alerts": alerts, "unread_alerts": sum(not a["read"] for a in alerts),
+    }
+    condition = _notification_filter(user.role, user.username)
     if condition is None:
-        return {"role": user.role, "unread": 0, "count": 0, "items": []}
+        return out
     rows = (await db.execute(
         select(FieldReport, FieldReportRead.read_at)
         .outerjoin(
@@ -258,17 +320,17 @@ async def notifications(
         )
         .where(condition)
         .where(*_scope_where(scope))
-        .order_by(desc(FieldReport.updated_at))
+        .order_by(desc(func.greatest(FieldReport.updated_at, FieldReport.assigned_at)))
         .limit(NOTIFICATION_LIMIT)
     )).all()
     names = await _districts(db, list({r.region_id for r, _ in rows}))
     items = []
     for report, read_at in rows:
-        stamp = report.updated_at or report.reported_at
+        stamp = _notification_stamp(report, user.username)
         unread = read_at is None or (stamp is not None and read_at < stamp)
         items.append({
             "report_id": report.report_id,
-            "message": _notification_message(report, names.get(report.region_id)),
+            "message": _notification_message(report, names.get(report.region_id), user.username),
             "title": report.title,
             "severity": report.severity,
             "category": report.category,
@@ -281,48 +343,57 @@ async def notifications(
             "updated_at": stamp.isoformat() if stamp else None,
             "read": not unread,
         })
-    return {
-        "role": user.role,
-        "unread": sum(not i["read"] for i in items),
-        "count": len(items),
-        "items": items,
-    }
+    waiting = workflow.PENDING_OPERATOR if user.role == workflow.OPERATOR else workflow.ESCALATED
+    pending = await db.scalar(
+        select(func.count()).select_from(FieldReport)
+        .where(FieldReport.verification_status == waiting).where(*_scope_where(scope))
+    )
+    return {**out, "unread": sum(not i["read"] for i in items), "count": len(items), "items": items,
+            "pending": pending or 0}
 
 
-async def _mark_read(db: AsyncSession, user: User, report_ids: list[str]) -> int:
-    if not report_ids:
+async def _mark_alerts_read(db: AsyncSession, user: User, alert_ids: list[str]) -> int:
+    if not alert_ids:
         return 0
-    existing = {
-        r.report_id: r for r in (await db.execute(
-            select(FieldReportRead).where(
-                FieldReportRead.user_id == user.id, FieldReportRead.report_id.in_(report_ids)
-            )
-        )).scalars().all()
-    }
-    now = utcnow()
-    for report_id in report_ids:
-        row = existing.get(report_id)
-        if row is None:
-            db.add(FieldReportRead(user_id=user.id, report_id=report_id, read_at=now))
-        else:
-            row.read_at = now
+    seen = set((await db.execute(
+        select(AlertRead.alert_id).where(AlertRead.user_id == user.id, AlertRead.alert_id.in_(alert_ids))
+    )).scalars().all())
+    new = [a for a in alert_ids if a not in seen]
+    db.add_all([AlertRead(user_id=user.id, alert_id=a, read_at=utcnow()) for a in new])
     await db.commit()
-    return len(report_ids)
+    return len(new)
 
 
 @router.post("/notifications/read-all")
 async def mark_all_notifications_read(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_operator),
+    user: User = Depends(get_current_user),
     scope: Scope = Depends(district_scope),
 ):
-    condition = _notification_filter(user.role)
-    if condition is None:
-        return {"marked": 0}
-    ids = list((await db.execute(
-        select(FieldReport.report_id).where(condition).where(*_scope_where(scope)).limit(NOTIFICATION_LIMIT)
-    )).scalars().all())
-    return {"marked": await _mark_read(db, user, ids)}
+    alerts = [a["alert_id"] for a in await _alert_notifications(db, user, scope) if not a["read"]]
+    marked = await _mark_alerts_read(db, user, alerts)
+    condition = _notification_filter(user.role, user.username)
+    if condition is not None:
+        ids = list((await db.execute(
+            select(FieldReport.report_id).where(condition).where(*_scope_where(scope))
+        )).scalars().all())
+        marked += await mark_reports_read(db, user, ids)
+    return {"marked": marked}
+
+
+@router.post("/notifications/alerts/{alert_id}/read")
+async def mark_alert_notification_read(
+    alert_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    scope: Scope = Depends(district_scope),
+):
+    region_id = await db.scalar(select(Alert.region_id).where(Alert.alert_id == alert_id))
+    if region_id is None:
+        raise HTTPException(status_code=404, detail=f"no alert {alert_id!r}")
+    require_in_scope(scope, region_id, "alert")
+    await _mark_alerts_read(db, user, [alert_id])
+    return {"alert_id": alert_id, "read": True}
 
 
 @router.post("/notifications/{report_id}/read")
@@ -336,8 +407,73 @@ async def mark_notification_read(
     if region_id is None:
         raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
     require_in_scope(scope, region_id)
-    await _mark_read(db, user, [report_id])
+    await mark_reports_read(db, user, [report_id])
     return {"report_id": report_id, "read": True}
+
+
+# ---------------------------------------------------------------------------
+# Operator performance
+# ---------------------------------------------------------------------------
+
+#: The operator actions that finish their part of a review.
+_DECISIONS = {"field_report.escalate": "escalated", "field_report.resolve": "resolved"}
+
+
+def performance_row(username: str, decisions: list[tuple[str, str, datetime, datetime, str]],
+                    now: datetime) -> dict[str, Any]:
+    """One operator's figures. `decisions`: (action, report_id, decided_at, reported_at, status), oldest first."""
+    latest = {d[1]: d for d in decisions}
+    first: dict[str, tuple[datetime, datetime]] = {}
+    for _, report_id, at, reported, _status in decisions:
+        first.setdefault(report_id, (at, reported))
+    by = {kind: [d for d in latest.values() if _DECISIONS[d[0]] == kind] for kind in _DECISIONS.values()}
+    hours = [(at - reported).total_seconds() / 3600 for at, reported in first.values()]
+    return {
+        "username": username,
+        "reviewed": len(latest),
+        "reviewed_7d": len({d[1] for d in decisions if d[2] >= now - timedelta(days=7)}),
+        "escalated": len(by["escalated"]),
+        "resolved": len(by["resolved"]),
+        "confirmed": sum(workflow.normalise(d[4]) == workflow.CONFIRMED for d in by["escalated"]),
+        "rejected": sum(workflow.normalise(d[4]) == workflow.REJECTED for d in by["escalated"]),
+        "median_hours": round(median(hours), 1) if hours else None,
+    }
+
+
+@router.get("/performance")
+async def operator_performance(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_operator),
+):
+    """Reports each operator reviewed, counted from the audit log. An operator gets their own row only."""
+    accounts = [user] if user.role == workflow.OPERATOR else (await db.execute(
+        select(User).where(User.role == workflow.OPERATOR, User.deleted_at.is_(None)).order_by(User.username)
+    )).scalars().all()
+    names = [a.username for a in accounts]
+    if not names:
+        return {"operators": []}
+    rows = (await db.execute(
+        select(AuditLog.actor, AuditLog.action, AuditLog.entity_id, AuditLog.occurred_at,
+               FieldReport.reported_at, FieldReport.verification_status)
+        .join(FieldReport, FieldReport.report_id == AuditLog.entity_id)
+        .where(AuditLog.entity_type == "field_report", AuditLog.action.in_(_DECISIONS), AuditLog.actor.in_(names))
+        .order_by(AuditLog.occurred_at)
+    )).all()
+    open_now = {name: n for name, n in (await db.execute(
+        select(FieldReport.assigned_to, func.count())
+        .where(FieldReport.assigned_to.in_(names),
+               FieldReport.verification_status.in_((workflow.PENDING_OPERATOR, workflow.IN_REVIEW)))
+        .group_by(FieldReport.assigned_to)
+    )).all()}
+    now = utcnow()
+    out = []
+    for account in accounts:
+        # A username is free for reuse after a deletion: older entries are someone else's.
+        mine = [r[1:] for r in rows if r[0] == account.username
+                and (account.created_at is None or r[3] >= account.created_at)]
+        out.append({**performance_row(account.username, mine, now), "full_name": account.full_name,
+                    "assigned_open": open_now.get(account.username, 0)})
+    return {"operators": out}
 
 
 # ---------------------------------------------------------------------------
@@ -413,34 +549,19 @@ class ReportTransition(BaseModel):
     note: Optional[str] = Field(default=None, max_length=2000)
 
 
-@router.post("/{report_id}/transition")
-async def transition_report(
-    report_id: str,
-    request: ReportTransition,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_operator),
-    scope: Scope = Depends(district_scope),
-):
-    """Move a report along the chain of command. Audited.
+async def _apply(db: AsyncSession, report: FieldReport, user: User, action_name: str,
+                 note: Optional[str]) -> Optional[str]:
+    """Make one checked move on a report, with its audit entry. Does not commit.
 
-    Operators triage (start review, escalate, resolve internally);
-    administrators decide (confirm, reject, return to operator). See
-    app/services/report_workflow.py for the full table.
+    Returns the id of the alert a confirmation raised, if any.
     """
-    report = await db.scalar(
-        select(FieldReport).where(FieldReport.report_id == report_id)
-    )
-    if report is None:
-        raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
-    require_in_scope(scope, report.region_id)
-
     try:
-        action = workflow.plan(report.verification_status, user.role, request.action, request.note)
+        action = workflow.plan(report.verification_status, user.role, action_name, note)
     except workflow.TransitionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     previous = workflow.normalise(report.verification_status)
-    note = (request.note or "").strip() or None
+    note = (note or "").strip() or None
     now = utcnow()
     report.verification_status = action.target
     report.last_action = action.name
@@ -468,7 +589,7 @@ async def transition_report(
         AuditLog(
             actor=user.username, actor_role=user.role,
             action=f"field_report.{action.name}",
-            entity_type="field_report", entity_id=report_id,
+            entity_type="field_report", entity_id=report.report_id,
             detail={
                 "from": previous,
                 "to": action.target,
@@ -478,6 +599,34 @@ async def transition_report(
             },
         )
     )
+    return alert_id
+
+
+async def _reviewable(db: AsyncSession, report_id: str, scope: Scope) -> FieldReport:
+    """The report, locked for a change, if it is in the reviewer's districts."""
+    report = await db.scalar(select(FieldReport).where(FieldReport.report_id == report_id).with_for_update())
+    if report is None:
+        raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
+    require_in_scope(scope, report.region_id)
+    return report
+
+
+@router.post("/{report_id}/transition")
+async def transition_report(
+    report_id: str,
+    request: ReportTransition,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
+):
+    """Move a report along the chain of command. Audited.
+
+    Operators triage (start review, escalate, resolve internally);
+    administrators decide (confirm, reject, return to operator). See
+    app/services/report_workflow.py for the full table.
+    """
+    report = await _reviewable(db, report_id, scope)
+    alert_id = await _apply(db, report, user, request.action, request.note)
     await db.commit()
     if alert_id:
         await invalidate(ALERTS_PREFIX)
@@ -487,6 +636,119 @@ async def transition_report(
         "alert_id": alert_id,
         "actions": _actions_json(report, user.role),
     }
+
+
+class BulkDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    report_ids: list[str] = Field(min_length=1, max_length=50)
+    decision: Literal["approve", "reject"]
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+@router.post("/bulk-decision")
+async def bulk_decision(
+    request: BulkDecision,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
+):
+    """Approve or reject several reports with one note.
+
+    Operator: approve escalates to an administrator, reject closes the report.
+    Administrator: approve confirms, reject rejects. Each report is decided on
+    its own: one that cannot move is listed in `failed` and the rest go through.
+    """
+    done: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+    raised = False
+    for report_id in dict.fromkeys(request.report_ids):
+        try:
+            report = await _reviewable(db, report_id, scope)
+            steps = workflow.bulk_steps(report.verification_status, user.role, request.decision)
+            # Every step is checked before the first is taken: no half-moved report.
+            state = report.verification_status
+            for step in steps:
+                state = workflow.plan(state, user.role, step, request.note).target
+        except (HTTPException, workflow.TransitionError) as exc:
+            failed.append({"report_id": report_id, "detail": str(getattr(exc, "detail", exc))})
+        else:
+            for step in steps:
+                raised = bool(await _apply(db, report, user, step, request.note)) or raised
+            await db.commit()
+            done.append({"report_id": report_id, "status": report.verification_status})
+    if raised:
+        await invalidate(ALERTS_PREFIX)
+    return {"updated": done, "failed": failed}
+
+
+# ---------------------------------------------------------------------------
+# Assignment: giving a report to one operator
+# ---------------------------------------------------------------------------
+
+
+async def _district_operators(db: AsyncSession, region_id: str) -> list[User]:
+    """Operators who can open a report in this district."""
+    return list((await db.execute(
+        select(User).join(OfficerDistrict, OfficerDistrict.user_id == User.id)
+        .where(User.role == workflow.OPERATOR, User.is_active, User.deleted_at.is_(None),
+               OfficerDistrict.region_id == region_id)
+        .order_by(User.username)
+    )).scalars().all())
+
+
+@router.get("/{report_id}/operators")
+async def assignable_operators(
+    report_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
+):
+    region_id = await db.scalar(select(FieldReport.region_id).where(FieldReport.report_id == report_id))
+    if region_id is None:
+        raise HTTPException(status_code=404, detail=f"no report {report_id!r}")
+    require_in_scope(scope, region_id)
+    return {"operators": [{"username": o.username, "full_name": o.full_name}
+                          for o in await _district_operators(db, region_id)]}
+
+
+class AssignRequest(BaseModel):
+    #: Null takes the assignment away.
+    username: Optional[str] = Field(default=None, max_length=50)
+
+
+@router.post("/{report_id}/assign")
+async def assign_report(
+    report_id: str,
+    request: AssignRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_operator),
+    scope: Scope = Depends(district_scope),
+):
+    """Give a report to one operator of its district, who is notified. Audited.
+
+    It says who is expected to review it; a colleague in the district still may.
+    """
+    report = await _reviewable(db, report_id, scope)
+    if workflow.normalise(report.verification_status) not in (workflow.PENDING_OPERATOR, workflow.IN_REVIEW):
+        raise HTTPException(status_code=409, detail="only a report waiting for an operator can be assigned")
+    if request.username is not None and request.username not in {
+        o.username for o in await _district_operators(db, report.region_id)
+    }:
+        raise HTTPException(status_code=422, detail="that operator does not cover this report's district")
+    if report.assigned_to != request.username:
+        previous = report.assigned_to
+        report.assigned_to = request.username
+        # updated_at stays: this is not a move the officer should hear about.
+        report.assigned_at = utcnow() if request.username else None
+        db.add(AuditLog(
+            actor=user.username, actor_role=user.role, action="field_report.assign",
+            entity_type="field_report", entity_id=report_id,
+            detail={"previous": previous, "assigned_to": request.username,
+                    "note": f"Assigned to {request.username}" if request.username else "Assignment removed"},
+        ))
+        await db.commit()
+    return {"report": _report_json(report)}
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +780,11 @@ async def transition_alert(
     if alert is None:
         raise HTTPException(status_code=404, detail=f"no alert {alert_id!r}")
     require_in_scope(scope, alert.region_id, "alert")
+
+    # Closing an alert is a super administrator's decision; operators
+    # acknowledge it and escalate it to "investigating".
+    if request.to_status == ALERT_RESOLVED and user.role != "super_admin":
+        raise HTTPException(status_code=403, detail="only a super admin can resolve an alert")
 
     current = alert.status
     allowed = ALERT_TRANSITIONS.get(current)

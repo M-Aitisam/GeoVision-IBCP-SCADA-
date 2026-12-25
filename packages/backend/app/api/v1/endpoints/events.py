@@ -565,6 +565,8 @@ def _report_json(r: FieldReport) -> dict[str, Any]:
         "triage_notes": r.triage_notes,
         "escalated_at": r.escalated_at.isoformat() if r.escalated_at else None,
         "last_action": r.last_action,
+        "assigned_to": r.assigned_to,
+        "assigned_at": r.assigned_at.isoformat() if r.assigned_at else None,
         "reviewed_by": r.reviewed_by,
         "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
         "review_notes": r.review_notes,

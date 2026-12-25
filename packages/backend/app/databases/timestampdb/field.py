@@ -67,6 +67,27 @@ class FieldReportPhoto(Base):
     __table_args__ = (Index("ix_field_report_photo_report", "report_id"),)
 
 
+class FieldReportDocument(Base):
+    """A document attached to a field report (migration 0031): the Storage path, never the bytes."""
+
+    __tablename__ = "gv_field_report_documents"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    report_id: Mapped[str] = mapped_column(
+        String(48), ForeignKey("gv_field_reports.report_id", ondelete="CASCADE"), nullable=False
+    )
+    storage_path: Mapped[str] = mapped_column(String(512), nullable=False, unique=True)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String(200), nullable=False)
+
+    __table_args__ = (Index("ix_field_report_document_report", "report_id"),)
+
+
 class AlertRead(Base):
     """That one user has read one alert. Absence means unread.
 

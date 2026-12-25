@@ -123,5 +123,23 @@ def plan(status: Optional[str], role: Optional[str], action_name: str, note: Opt
     return action
 
 
+#: Deciding many reports at once: what "approve" and "reject" mean for each
+#: role. The chain of command still holds: an operator's approval sends the
+#: report to an administrator, it does not confirm it.
+BULK_ACTIONS: dict[str, dict[str, str]] = {
+    OPERATOR: {"approve": "escalate", "reject": "resolve"},
+    "admin": {"approve": "confirm", "reject": "reject"},
+}
+
+
+def bulk_steps(status: Optional[str], role: Optional[str], decision: str) -> list[str]:
+    """The actions that carry out a bulk decision on one report. An operator's
+    decision on an untouched report starts the review on the way."""
+    final = BULK_ACTIONS[OPERATOR if role == OPERATOR else "admin"][decision]
+    if role == OPERATOR and normalise(status) == PENDING_OPERATOR:
+        return ["start_review", final]
+    return [final]
+
+
 def is_alerting(severity: Optional[str]) -> bool:
     return (severity or "").strip().lower() in ALERTING_SEVERITIES

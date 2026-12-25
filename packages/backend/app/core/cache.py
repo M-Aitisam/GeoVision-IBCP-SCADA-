@@ -153,7 +153,7 @@ OFFICER_PREFIX = "officer:"
 
 # ---------------------------------------------------------------- Redis
 REDIS_NAMESPACE = "geovision:"
-REDIS_TIMEOUT_SECONDS = 0.5
+REDIS_TIMEOUT_SECONDS = 5.0
 REDIS_RETRY_SECONDS = 60.0
 
 _redis: Any = None

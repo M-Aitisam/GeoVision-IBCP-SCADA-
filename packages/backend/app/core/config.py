@@ -206,6 +206,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: Optional[str] = None  # https://<project-ref>.supabase.co
     SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
     FIELD_PHOTO_BUCKET: str = "field-report-photos"
+    FIELD_DOCUMENT_BUCKET: str = "field-report-documents"
     # Reviewers' browsers load photos straight from Storage through a signed
     # URL minted per request after the access check. One hour outlives any
     # review session; an expired URL falls back to the authenticated proxy.
