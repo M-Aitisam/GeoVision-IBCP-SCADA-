@@ -1,28 +1,79 @@
 // packages/dashboard/src/app/officer/page.tsx
 'use client'
 
-// Field officer overview: the assigned district at a glance. Every tile is a
-// stored figure with its date; nothing here is computed in the browser.
+// The field officer's dashboard. The four figures cover every assigned
+// district; the trend, breakdown and forecast are for the district chosen in
+// the top bar. Every figure is stored on the server; a missing one is a dash.
 import Link from 'next/link'
-import { Bell, FilePlus2, CloudSun, Gauge, Satellite, Siren, Sprout, Waves } from 'lucide-react'
+import { Bell, ClipboardList, Compass, FilePlus2, MapPin, Wheat } from 'lucide-react'
+import { useMemo } from 'react'
+
+import { ChartEmpty, DayLine, Donut } from '@/components/charts/DashboardCharts'
+import ForecastDays from '@/components/officer/ForecastDays'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
-import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
-import LandConditionsHero from '@/components/land/LandConditionsHero'
-import { MetricChart } from '@/components/officer/charts'
-import { AsOf, DatasetList, HazardTile, NotAssigned, QuickLink, ReportStatus, SectionTitle } from '@/components/officer/parts'
-import Badge from '@/components/ui/Badge'
+import { HAZARD_NAME } from '@/components/officer/insights'
+import { NotAssigned, ReportStatus } from '@/components/officer/parts'
+import { ReportsByStatusChart } from '@/app/admin/components/OverviewCharts'
 import Button from '@/components/ui/Button'
-import { Panel } from '@/components/ui/Card'
-import Metric from '@/components/ui/Metric'
+import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
+import SeverityBadge from '@/components/ui/SeverityBadge'
+import StatCard from '@/components/ui/StatCard'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
-import { useOfficerOverview } from '@/hooks/useOfficer'
-import { CATEGORY_LABEL } from '@/services/api/officerApi'
-import { MAX_AGE_DAYS, districtName, formatDate, levelTone } from '@/lib/officer'
+import { useWheatDistricts } from '@/hooks/useLandDrought'
+import { useDistrictTimeseries, useMyReports, useOfficerOverview } from '@/hooks/useOfficer'
+import { atRiskShare, fromDrought } from '@/lib/landConditions'
+import { districtName, formatDate } from '@/lib/officer'
+import { normaliseState } from '@/lib/reportWorkflow'
+import { last30Days } from '@/lib/series'
+import { CATEGORY_LABEL, type HazardSummary } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
 
+const DASH = '—'
+/** Fixed colours per hazard (see DashboardCharts.Slice). */
+const HAZARDS = ['flood', 'heat_stress', 'crop_stress', 'drought']
+const km2 = (v: number) => Math.round(v).toLocaleString('en-US')
+
+/**
+ * Daily rainfall, the one input to the drought score measured every day. The
+ * score itself is stored once per forecast run, too seldom to draw as a trend.
+ */
+function DroughtTrend({ regionId }: { regionId: string }) {
+  const q = useDistrictTimeseries(regionId, 'rainfall_mm')
+  const days = useMemo(
+    () => last30Days((q.data?.series ?? []).map((p) => ({ date: p.observation_date, value: p.value === null ? null : Math.round(p.value * 10) / 10 }))),
+    [q.data]
+  )
+  if (q.isLoading) return <div className="h-64"><PanelLoading rows={4} /></div>
+  if (q.isError) return <div className="h-64"><ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} /></div>
+  if (days.length === 0) return <ChartEmpty>No rainfall is stored for this district yet.</ChartEmpty>
+  const total = days.reduce((sum, d) => sum + (d.value ?? 0), 0)
+  return (
+    <>
+      <DayLine title="Rainfall per day" unit="Rainfall, mm" days={days} />
+      <p className="mt-2 text-caption text-content-subtle">
+        Rainfall in mm a day. {Math.round(total)} mm in the 30 days to {formatDate(days[days.length - 1].date)}.
+      </p>
+    </>
+  )
+}
+
+function HazardBreakdown({ hazards }: { hazards: HazardSummary }) {
+  const slices = HAZARDS.map((h, i) => ({ key: h, label: HAZARD_NAME[h], value: hazards.breakdown?.[h] ?? 0, colour: i + 1 })).filter((s) => s.value > 0)
+  const score = hazards.by_hazard.multi_hazard?.score
+  if (slices.length === 0 || score == null) return <ChartEmpty>No combined risk score is stored for this district yet.</ChartEmpty>
+  return (
+    <>
+      <Donut title="Points each hazard adds to the combined risk" total={String(Math.round(score))} caption="of 100" slices={slices} />
+      <p className="mt-2 text-caption text-content-subtle">Points each hazard adds to the combined risk, {formatDate(hazards.reference_date)}.</p>
+    </>
+  )
+}
+
 function Overview() {
-  const { regionId, select } = useSelectedDistrict()
+  const { regionId } = useSelectedDistrict()
   const overview = useOfficerOverview()
+  const reports = useMyReports()
+  const land = useWheatDistricts('officer')
 
   if (overview.isLoading) return <Panel flush><PanelLoading rows={6} /></Panel>
   if (overview.isError)
@@ -31,129 +82,107 @@ function Overview() {
   if (!data.assigned) return <NotAssigned />
 
   const card = data.districts.find((d) => d.region_id === regionId) ?? data.districts[0]
-  const h = card.hazards.by_hazard
+  const name = districtName(card)
   const q = `?region=${encodeURIComponent(card.region_id)}`
+  const openAlerts = data.districts.reduce((n, d) => n + d.alerts.open, 0)
+  const unread = data.districts.reduce((n, d) => n + d.alerts.unread, 0)
+
+  const mine = reports.data?.reports
+  const byStatus: Record<string, number> = {}
+  for (const r of mine ?? []) byStatus[normaliseState(r.verification_status)] = (byStatus[normaliseState(r.verification_status)] ?? 0) + 1
+
+  const measured = (land.data?.items ?? []).map(fromDrought).filter((d) => d.squares)
+  const farmland = measured.reduce((n, d) => n + d.squares!, 0)
+  const atRisk = measured.reduce((n, d) => n + atRiskShare(d) * d.squares!, 0)
 
   return (
-    <div className="space-y-6">
-      <section className="gv-enter flex flex-col gap-4 rounded border border-line bg-surface p-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-micro font-semibold uppercase tracking-[0.2em] text-content-subtle">Assigned district</p>
-          <h2 className="mt-1 text-2xl font-semibold tracking-tight">{districtName(card)}</h2>
-          <p className="mt-1 text-caption text-content-muted">
-            {card.province ?? 'Province unknown'} · {card.region_id}
-            {card.area_km2 ? ` · ${Math.round(card.area_km2).toLocaleString('en-US')} km²` : ''}
-          </p>
+          <h2 className="text-section text-content">{name}</h2>
+          <Link href={`/officer/district${q}`} className="text-label font-medium text-brand hover:underline">District details</Link>
         </div>
-        {/* Field-app sized: the two actions an officer takes most, big
-            enough to hit with a thumb, full width on a phone. */}
-        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
-          <Link href={`/officer/reports${q}&new=1`} className="contents">
-            <Button size="lg" className="w-full sm:w-auto"><FilePlus2 className="h-5 w-5" /> New field report</Button>
-          </Link>
-          <Link href={`/officer/incidents${q}`} className="contents">
-            <Button size="lg" variant="secondary" className="w-full sm:w-auto"><Siren className="h-5 w-5" /> Report incident</Button>
-          </Link>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Quick actions">
+          <Link href={`/officer/reports${q}&new=1`} className="contents"><Button><FilePlus2 className="h-4 w-4" /> New report</Button></Link>
+          <Link href={`/officer/explore${q}`} className="contents"><Button variant="secondary"><Compass className="h-4 w-4" /> Explore</Button></Link>
+          <Link href={`/officer/alerts${q}`} className="contents"><Button variant="secondary"><Bell className="h-4 w-4" /> Alerts</Button></Link>
         </div>
-      </section>
-
-      {/* Land-level drought and flood for this district, square by square. */}
-      <LandConditionsHero
-        base="officer"
-        regionId={card.region_id}
-        detailsHref={(id, h) => `/officer/${h}?region=${encodeURIComponent(id)}`}
-      />
-
-      {/* What the satellites see: the districts in 3D, and the vegetation
-          trend behind the drought and crop scores. */}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <DistrictGlance3D regionId={card.region_id} onSelect={select} mapHref={`/officer/map${q}`} />
-        <MetricChart
-          regionId={card.region_id}
-          metric="ndvi"
-          dataset="mod13q1"
-          title="Vegetation health (NDVI, MODIS 16-day)"
-          days={730}
-          colour="hsl(var(--gv-domain-agriculture))"
-        />
       </div>
 
-      <section>
-        <SectionTitle action={<QuickLink href={`/officer/map${q}`}>Open risk map</QuickLink>}>Current risk</SectionTitle>
-        <div className="gv-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <HazardTile title="Combined risk" icon={<Gauge className="h-4 w-4" />} hazard={h.multi_hazard} referenceDate={card.hazards.reference_date} />
-          <HazardTile title="Drought" icon={<CloudSun className="h-4 w-4" />} hazard={h.drought} referenceDate={card.hazards.reference_date} />
-          <HazardTile title="Flood" icon={<Waves className="h-4 w-4" />} hazard={h.flood} referenceDate={card.hazards.reference_date}
-            note={h.flood ? undefined : 'Flood is scored only where radar has been processed for this district.'} />
-          <HazardTile title="Agricultural stress" icon={<Sprout className="h-4 w-4" />} hazard={h.crop_stress} referenceDate={card.hazards.reference_date} />
-        </div>
-      </section>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard icon={MapPin} tone="brand" value={String(data.districts.length)} label="My districts" href={`/officer/district${q}`} hint={data.districts.map(districtName).join(', ')} />
+        <StatCard icon={Bell} tone={openAlerts ? 'critical' : 'ok'} value={String(openAlerts)} label="Active alerts" href="/officer/alerts" hint={`${unread} unread`} />
+        <StatCard icon={ClipboardList} tone="watch" value={mine ? String(mine.length) : DASH} label="My reports" href="/officer/reports" hint={mine ? `${byStatus.pending_operator ?? 0} awaiting an operator` : undefined} />
+        <StatCard icon={Wheat} tone={atRisk ? 'watch' : 'ok'} value={farmland ? `${km2(atRisk)} km²` : DASH} label="Farmland at risk" href={`/officer/drought${q}`}
+          hint={farmland ? `of ${km2(farmland)} km², wheat drought ${land.data?.harvest_year ?? ''}`.trim() : land.isLoading ? 'Loading' : 'No land result stored'} />
+      </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <Panel>
-          <SectionTitle action={<QuickLink href={`/officer/drought${q}`}>Drought detail</QuickLink>}>AI drought forecast</SectionTitle>
-          {card.forecast ? (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <Badge tone={levelTone(card.forecast.class_name)}>{card.forecast.class_name}</Badge>
-                <span className="text-sm text-content-muted">
-                  expected for {formatDate(card.forecast.prediction_date)} ({card.forecast.horizon_days}-day horizon)
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <Metric label="Confidence" value={card.forecast.confidence != null ? Math.round(card.forecast.confidence * 100) : null} unit="%" />
-                <Metric label="Current class" value={card.forecast.current_class_name ?? null} />
-              </div>
-              <AsOf date={card.forecast.data_as_of} maxDays={MAX_AGE_DAYS.forecast} prefix="inputs as of" />
-              <p className="text-caption text-content-subtle">Satellite-derived model output, not an official warning.</p>
+      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <Panel flush>
+          <PanelHeader title="My reports by status" />
+          <PanelBody>
+            {reports.isLoading ? <div className="h-64"><PanelLoading rows={4} /></div>
+              : reports.isError ? <div className="h-64"><ErrorState message={apiErrorMessage(reports.error)} onRetry={() => reports.refetch()} /></div>
+              : mine!.length === 0 ? <ChartEmpty>You have not filed a report yet.</ChartEmpty>
+              : <ReportsByStatusChart byStatus={byStatus} />}
+          </PanelBody>
+        </Panel>
+        <Panel flush>
+          <PanelHeader title="Drought trend, 30 days" subtitle={`Rainfall, ${name}`} />
+          <PanelBody><DroughtTrend regionId={card.region_id} /></PanelBody>
+        </Panel>
+        <Panel flush>
+          <PanelHeader title="Hazard breakdown" subtitle={name} />
+          <PanelBody><HazardBreakdown hazards={card.hazards} /></PanelBody>
+        </Panel>
+      </div>
+
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <Panel flush>
+          <PanelHeader title="7-day drought forecast" subtitle={name}
+            actions={<Link href={`/officer/drought${q}`} className="text-label font-medium text-brand hover:underline">Details</Link>} />
+          <PanelBody>
+            {card.forecast ? (
+              <ForecastDays days={card.forecast_days ?? []}
+                current={{ date: card.forecast.data_as_of, class_name: card.forecast.current_class_name, score: card.forecast.current_score }} />
+            ) : (
+              <p className="text-sm text-content-muted">No forecast is stored for this district.</p>
+            )}
+          </PanelBody>
+        </Panel>
+        <Panel flush>
+          <PanelHeader title="Recent reports" actions={<Link href="/officer/reports" className="text-label font-medium text-brand hover:underline">View all</Link>} />
+          {!mine ? (
+            reports.isLoading ? <PanelLoading rows={4} /> : <p className="px-5 py-4 text-sm text-content-muted">{DASH}</p>
+          ) : mine.length === 0 ? (
+            <p className="px-5 py-4 text-sm text-content-muted">You have not filed a report yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <caption className="sr-only">Your newest reports</caption>
+                <thead className="border-b border-line text-caption text-content-subtle">
+                  <tr>
+                    <th scope="col" className="px-5 py-2.5 font-medium">Report</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Severity</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                    <th scope="col" className="px-5 py-2.5 text-right font-medium">Submitted</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mine.slice(0, 7).map((r) => (
+                    <tr key={r.report_id} className="border-b border-line-subtle last:border-0">
+                      <td className="px-5 py-2.5">
+                        <Link href={`/officer/reports?report=${encodeURIComponent(r.report_id)}`} className="font-medium text-brand hover:underline">{r.title || r.observation.slice(0, 60)}</Link>
+                        <span className="block text-caption text-content-subtle">{CATEGORY_LABEL[r.category ?? ''] ?? DASH}</span>
+                      </td>
+                      <td className="px-3 py-2.5">{r.severity ? <SeverityBadge level={r.severity} /> : DASH}</td>
+                      <td className="px-3 py-2.5"><ReportStatus status={r.verification_status} /></td>
+                      <td className="gv-numeric whitespace-nowrap px-5 py-2.5 text-right text-content-muted">{formatDate(r.reported_at, true)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          ) : (
-            <p className="text-caption text-content-subtle">No forecast is stored for this district: {card.forecast_note ?? 'the daily batch has not produced one.'}</p>
-          )}
-        </Panel>
-
-        <Panel>
-          <SectionTitle>
-            <span className="inline-flex items-center gap-2"><Satellite className="h-4 w-4" /> Latest satellite observations</span>
-          </SectionTitle>
-          <DatasetList datasets={card.datasets} />
-        </Panel>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel>
-          <SectionTitle action={<QuickLink href={`/officer/alerts${q}`}>All alerts</QuickLink>}>
-            <span className="inline-flex items-center gap-2"><Bell className="h-4 w-4" /> Active alerts</span>
-          </SectionTitle>
-          <div className="grid grid-cols-2 gap-4">
-            <Metric label="Open alerts" value={card.alerts.open} />
-            <Metric label="Unread" value={card.alerts.unread} />
-          </div>
-          {card.alerts.open === 0 && (
-            <p className="mt-3 text-caption text-content-subtle">
-              No open satellite alerts for this district. This is not an all-clear: alerts are raised only when a signal persists with enough confidence.
-            </p>
-          )}
-        </Panel>
-
-        <Panel>
-          <SectionTitle action={<QuickLink href={`/officer/reports${q}`}>My reports</QuickLink>}>Recent field reports</SectionTitle>
-          {data.recent_reports.length === 0 ? (
-            <p className="text-caption text-content-subtle">You have not submitted any reports yet.</p>
-          ) : (
-            <ul className="divide-y divide-line-subtle">
-              {data.recent_reports.map((r) => (
-                <li key={r.report_id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="min-w-0">
-                    <span className="block truncate text-label font-medium">{r.title || r.observation}</span>
-                    <span className="text-caption text-content-subtle">
-                      {CATEGORY_LABEL[r.category ?? ''] ?? r.hazard_type ?? 'Report'} · {formatDate(r.reported_at, true)}
-                    </span>
-                  </span>
-                  <ReportStatus status={r.verification_status} />
-                </li>
-              ))}
-            </ul>
           )}
         </Panel>
       </div>
