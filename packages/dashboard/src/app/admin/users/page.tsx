@@ -17,24 +17,19 @@
 import { useMemo, useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import Button from '@/components/ui/Button'
-import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { Field, Input, Select } from '@/components/ui/Field'
 import FilterBar from '@/components/ui/FilterBar'
-import Metric from '@/components/ui/Metric'
 import { useToast } from '@/components/ui/Toast'
-import { useAuth } from '@/context/AuthContext'
 import { useDebounce } from '@/hooks/useDebounce'
 import { useAdminUsers } from '@/hooks/useOperations'
-import { countByRole, filterUsers } from '@/lib/adminUsers'
+import { filterUsers } from '@/lib/adminUsers'
 import { csvFileName, downloadCsv, toCsv } from '@/lib/csv'
+import { roleLabel } from '@/lib/roles'
 import { useUrlState } from '@/lib/urlState'
-import AdminNav from '../components/AdminNav'
+import AdminPage from '../components/AdminPage'
 import CreateUserDialog from '../components/CreateUserDialog'
 import UserRoles from '../components/UserRoles'
-import OfficerAssignments from '../components/OfficerAssignments'
 
 const ACTIVE_OPTIONS = [
   { value: '', label: 'Any status' },
@@ -45,7 +40,6 @@ const ACTIVE_OPTIONS = [
 const DEFAULT_FILTERS = { q: '', role: '', status: '' }
 
 function Users() {
-  const { user } = useAuth()
   const toast = useToast()
 
   const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
@@ -91,6 +85,7 @@ function Users() {
       { header: 'email', value: (u) => u.email },
       { header: 'role', value: (u) => u.role },
       { header: 'team', value: (u) => u.team },
+      { header: 'districts', value: (u) => (u.districts ?? []).map((d) => d.district ?? d.region_id).join('; ') },
       { header: 'is_active', value: (u) => (u.is_active ? 'yes' : 'no') },
       { header: 'auth_method', value: (u) => u.auth_method },
       { header: 'last_login_at', value: (u) => u.last_login_at },
@@ -100,57 +95,21 @@ function Users() {
     toast.success(`Exported ${filtered.length} account(s).`)
   }
 
-  const byRole = countByRole(all)
   const filtersApplied = Boolean(filters.q || filters.role || filters.status)
 
   return (
-    <AppShell title="Users">
-      <PageBody>
-        <AdminNav role={user?.role} />
-
-        <Panel flush>
-          <PanelHeader
-            title="Accounts"
-            subtitle="GET /auth/users"
-            actions={
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant={view === 'live' ? 'primary' : 'secondary'}
-                  aria-pressed={view === 'live'}
-                  onClick={() => setView('live')}
-                >
-                  Accounts
-                </Button>
-                <Button
-                  size="sm"
-                  variant={view === 'deleted' ? 'primary' : 'secondary'}
-                  aria-pressed={view === 'deleted'}
-                  onClick={() => setView('deleted')}
-                >
-                  Deleted accounts
-                </Button>
-                <Button size="sm" onClick={() => setCreating(true)}>
-                  New account
-                </Button>
-              </div>
-            }
-          />
-          <PanelBody>
-            <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
-              <Metric label="Total" value={users.data?.count ?? null} />
-              <Metric
-                label="Active"
-                value={users.data ? all.filter((u) => u.is_active).length : null}
-              />
-              <Metric label="Admins" value={users.data ? byRole.admin ?? 0 : null} />
-              <Metric
-                label="Never signed in"
-                value={users.data ? all.filter((u) => !u.last_login_at).length : null}
-              />
-            </div>
-          </PanelBody>
-        </Panel>
+    <AdminPage
+      title="Users"
+      description={users.data ? `${all.filter((u) => u.is_active).length} active of ${all.length}` : undefined}
+      actions={
+        <>
+          <Button variant="secondary" aria-pressed={view === 'deleted'} onClick={() => setView(view === 'deleted' ? 'live' : 'deleted')}>
+            {view === 'deleted' ? 'Current accounts' : 'Deleted accounts'}
+          </Button>
+          <Button onClick={() => setCreating(true)}>Create user</Button>
+        </>
+      }
+    >
 
         <FilterBar
           actions={
@@ -196,7 +155,7 @@ function Users() {
                   <option value="">Any role</option>
                   {roleOptions.map((r) => (
                     <option key={r} value={r}>
-                      {r}
+                      {roleLabel(r)}
                     </option>
                   ))}
                 </Select>
@@ -232,15 +191,13 @@ function Users() {
           </p>
         )}
 
-        <OfficerAssignments />
-      </PageBody>
 
       <CreateUserDialog
         open={creating}
         onOpenChange={setCreating}
         roles={users.data?.create_roles ?? ['user']}
       />
-    </AppShell>
+    </AdminPage>
   )
 }
 

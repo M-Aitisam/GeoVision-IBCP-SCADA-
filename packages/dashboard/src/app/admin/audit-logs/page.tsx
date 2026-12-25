@@ -19,8 +19,6 @@
 import { useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import Button from '@/components/ui/Button'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { Field, Input, Select } from '@/components/ui/Field'
@@ -28,13 +26,12 @@ import FilterBar from '@/components/ui/FilterBar'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
-import { useAuth } from '@/context/AuthContext'
 import { useAuditLogs } from '@/hooks/useOperations'
 import { csvFileName, downloadCsv, toCsv } from '@/lib/csv'
 import { formatDateTime } from '@/lib/dateRange'
 import { useUrlState } from '@/lib/urlState'
 import { apiErrorMessage } from '@/utils/axios'
-import AdminNav from '../components/AdminNav'
+import AdminPage from '../components/AdminPage'
 
 const PAGE = 100
 
@@ -51,7 +48,6 @@ function families(actions: string[]): string[] {
 }
 
 function AuditLogs() {
-  const { user } = useAuth()
   const toast = useToast()
 
   const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
@@ -93,9 +89,7 @@ function AuditLogs() {
   }
 
   return (
-    <AppShell title="Audit logs">
-      <PageBody>
-        <AdminNav role={user?.role} />
+    <AdminPage title="Activity log" description="Who did what, and when. Newest first.">
 
         <FilterBar
           actions={
@@ -308,8 +302,7 @@ function AuditLogs() {
             </PanelBody>
           )}
         </Panel>
-      </PageBody>
-    </AppShell>
+    </AdminPage>
   )
 }
 

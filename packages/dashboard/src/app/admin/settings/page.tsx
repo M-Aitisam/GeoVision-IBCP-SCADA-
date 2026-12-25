@@ -12,38 +12,37 @@
 // page — if it were configurable, one save could remove the only route back.
 // The server refuses a super_admin column outright rather than ignoring it.
 //
-// Four of the nineteen rows are sidebar-only (the District Map, Satellite,
+// Field officers have a dashboard of their own, so their column applies to the
+// "Field officer" group only and every other cell in it is a dash.
+//
+// Four of the rows are sidebar-only (the District Map, Satellite,
 // Data Pipeline and System Status entries, which all open a view inside
 // /geovision). Hiding one removes the shortcut from the sidebar; it cannot be
 // route-guarded, because there is no separate route to guard, and splitting
 // /geovision into four pages to make a toggle look tidier would rebuild a
 // working page. The row says so, so nobody mistakes it for a hard gate.
-import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, RotateCcw, Save } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { RotateCcw, Save } from 'lucide-react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useRolePages, useSaveRolePages } from '@/hooks/usePagePermissions'
-import { RETIRED_PAGE_KEYS } from '@/lib/pagePermissions'
+import { pageExistsFor, RETIRED_PAGE_KEYS } from '@/lib/pagePermissions'
+import { roleLabel } from '@/lib/roles'
 import type { PageKeyDef, PageMatrix } from '@/lib/pagePermissions'
 import { apiErrorMessage } from '@/utils/axios'
-import AdminNav from '../components/AdminNav'
+import AdminPage from '../components/AdminPage'
 
 export default function SettingsPage() {
   return (
     <ProtectedRoute roles={['super_admin']}>
-      <AppShell title="Settings">
-        <PageBody>
-          <AdminNav role="super_admin" />
-          <RolePagesEditor />
-        </PageBody>
-      </AppShell>
+      <AdminPage title="Settings" description="Which pages each role can see.">
+        <RolePagesEditor />
+      </AdminPage>
     </ProtectedRoute>
   )
 }
@@ -149,27 +148,10 @@ function RolePagesEditor() {
 
   return (
     <>
-      {/* Stated before the controls, not after: the effect is immediate and
-          there is no staging step, so someone has to know that before they
-          start clicking. */}
-      <div
-        role="note"
-        className="flex gap-2 rounded border border-sev-watch/30 bg-sev-watch-soft px-3 py-2 text-caption text-sev-watch"
-      >
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>
-          Saving takes effect immediately. Signed-in accounts holding a
-          withheld page see it disappear from their sidebar on their next page
-          load, and a direct URL sends them back to the dashboard. This does
-          not replace the role checks the API applies on every request — it
-          only narrows what each role is shown.
-        </span>
-      </div>
-
       <Panel>
         <PanelHeader
           title="Role page access"
-          subtitle={`${grouped.reduce((n, g) => n + g.pages.length, 0)} pages × ${data.roles.length} roles. super_admin always sees everything and cannot be configured.`}
+          subtitle={<span role="note">{grouped.reduce((n, g) => n + g.pages.length, 0)} pages × {data.roles.length} roles. Changes apply immediately.</span>}
           actions={
             <>
               <Button
@@ -205,18 +187,18 @@ function RolePagesEditor() {
                     scope="col"
                     className="px-4 py-2 text-center text-label font-semibold uppercase tracking-wider text-content-muted"
                   >
-                    {role}
+                    {roleLabel(role)}
                   </th>
                 ))}
                 <th scope="col" className="px-4 py-2 text-center text-label font-semibold uppercase tracking-wider text-content-subtle">
-                  super_admin
+                  {roleLabel('super_admin')}
                 </th>
               </tr>
             </thead>
             <tbody>
               {grouped.map(({ group, pages }) => (
-                <>
-                  <tr key={`g:${group}`} className="bg-surface-subtle">
+                <Fragment key={group}>
+                  <tr className="bg-surface-sunken">
                     <th
                       scope="colgroup"
                       colSpan={data.roles.length + 2}
@@ -234,20 +216,21 @@ function RolePagesEditor() {
                             sidebar only
                           </Badge>
                         )}
-                        <span className="mt-0.5 block text-micro text-content-subtle">
-                          {page.key}
-                        </span>
                       </th>
                       {data.roles.map((role) => (
                         <td key={role} className="px-4 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            checked={draft[role][page.key]}
-                            onChange={() => toggle(role, page.key)}
-                            disabled={save.isPending}
-                            className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
-                            aria-label={`${page.label} visible to ${role}`}
-                          />
+                          {pageExistsFor(role, page) ? (
+                            <input
+                              type="checkbox"
+                              checked={draft[role][page.key]}
+                              onChange={() => toggle(role, page.key)}
+                              disabled={save.isPending}
+                              className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                              aria-label={`${page.label} visible to ${role}`}
+                            />
+                          ) : (
+                            <span className="text-content-subtle" title={`Not part of the ${roleLabel(role)} dashboard`}>–</span>
+                          )}
                         </td>
                       ))}
                       <td className="px-4 py-2 text-center">
@@ -266,7 +249,7 @@ function RolePagesEditor() {
                       </td>
                     </tr>
                   ))}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>

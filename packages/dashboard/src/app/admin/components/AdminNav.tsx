@@ -1,16 +1,16 @@
 // packages/dashboard/src/app/admin/components/AdminNav.tsx
 'use client'
 
-// Sub-navigation shared by every /admin page, so the six routes read as one
-// section rather than six unrelated screens.
+// Sub-navigation shared by every /admin page, so they read as one section
+// rather than unrelated screens.
 //
-// The entries mirror components/shell/navigation.ts ADMIN_ITEMS — one source for
+// The entries mirror components/shell/navigation.ts ADMIN_PAGES — one source for
 // the sidebar and this strip would be ideal, and it is: this imports from there
 // rather than restating the list.
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
-import { ADMIN_ITEMS } from '@/components/shell/navigation'
+import { ADMIN_PAGES } from '@/components/shell/navigation'
 import { useMyPages } from '@/hooks/usePagePermissions'
 import { cn } from '@/lib/cn'
 import { pageAllowed, pageKeyForHref } from '@/lib/pagePermissions'
@@ -25,7 +25,7 @@ export default function AdminNav({ role }: { role: string | null | undefined }) 
   // page hidden from this role does not reappear as a tab here after being
   // removed from the sidebar.
   const { keys: allowedPages } = useMyPages()
-  const items = ADMIN_ITEMS.filter(
+  const items = ADMIN_PAGES.filter(
     (item) =>
       roleSatisfies(role, item.roles) &&
       pageAllowed(role, pageKeyForHref(item.href), allowedPages)
@@ -44,9 +44,9 @@ export default function AdminNav({ role }: { role: string | null | undefined }) 
                 href={item.href}
                 aria-current={here ? 'page' : undefined}
                 className={cn(
-                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2.5 py-1.5 text-caption transition-colors duration-gv ease-gv',
+                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-3 py-1.5 text-label transition-colors duration-gv ease-gv',
                   here
-                    ? 'border-brand/40 bg-brand-soft font-semibold text-brand'
+                    ? 'border-brand/40 bg-brand/10 font-semibold text-brand'
                     : 'border-line bg-surface text-content-muted hover:border-line-strong hover:text-content'
                 )}
               >

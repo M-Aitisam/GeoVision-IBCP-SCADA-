@@ -266,7 +266,7 @@ export default function EvaluationPage() {
                   subtitle={seeds.length ? `Same configuration, ${seeds[0].values.length} random seeds${v.role === 'deployed' ? ' (its original 2016–2026 training run)' : ''} — robustness, not cross-validation` : undefined}
                 />
                 {seeds.length ? (
-                  <div className="max-h-80 overflow-auto">
+                  <div className="max-h-80 overflow-auto [contain:layout_style]">
                     <table className="w-full text-caption">
                       <thead className="sticky top-0 bg-surface">
                         <tr>

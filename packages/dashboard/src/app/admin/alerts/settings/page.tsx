@@ -1,4 +1,4 @@
-// packages/dashboard/src/app/admin/alerts/page.tsx
+// packages/dashboard/src/app/admin/alerts/settings/page.tsx
 'use client'
 
 // F7 — alert configuration.
@@ -18,16 +18,13 @@
 import Link from 'next/link'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
-import { useAuth } from '@/context/AuthContext'
 import { useNotificationStatus } from '@/hooks/useOperations'
 import { apiErrorMessage } from '@/utils/axios'
-import AlertSubscription from '../../geovision/alerts/components/AlertSubscription'
-import AdminNav from '../components/AdminNav'
+import AlertSubscription from '@/app/geovision/alerts/components/AlertSubscription'
+import AdminPage from '../../components/AdminPage'
 
 /**
  * The alert engine's tuning constants, as documented in
@@ -108,18 +105,15 @@ const FLOOD_BANDS: Array<{ level: string; severity: string }> = [
 ]
 
 function AlertConfig() {
-  const { user } = useAuth()
   const status = useNotificationStatus()
 
   return (
-    <AppShell title="Alert configuration">
-      <PageBody>
-        <AdminNav role={user?.role} />
+    <AdminPage title="Alert settings" description="How alerts are sent, and the levels that raise them.">
 
         <Panel flush>
           <PanelHeader
             title="Delivery channels"
-            subtitle="Whether the server can actually send. GET /notifications/status"
+            subtitle="Whether the server can actually send"
           />
           {status.isLoading ? (
             <PanelLoading rows={3} />
@@ -263,13 +257,12 @@ function AlertConfig() {
 
         <p className="text-caption text-content-subtle">
           Alerts themselves are managed in the{' '}
-          <Link href="/geovision/alerts" className="text-brand hover:underline">
+          <Link href="/admin/alerts" className="text-brand hover:underline">
             Alert Center
           </Link>
           .
         </p>
-      </PageBody>
-    </AppShell>
+    </AdminPage>
   )
 }
 

@@ -15,19 +15,19 @@
 // A dataset the registry has not measured shows "—", never 0 — "not measured"
 // and "measured as zero" are different facts about ingestion health.
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import Metric from '@/components/ui/Metric'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import SortableTable from '@/components/ui/SortableTable'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useAuth } from '@/context/AuthContext'
+import { isAdmin } from '@/lib/roles'
 import { useDatasetRegistry, useFreshness, usePipelineRuns } from '@/hooks/useOperations'
 import { formatDateTime, formatDay } from '@/lib/dateRange'
 import type { DatasetRegistryEntry } from '@/services/api/geovisionApi'
 import { apiErrorMessage } from '@/utils/axios'
-import AdminNav from '../components/AdminNav'
+import AdminPage from '../components/AdminPage'
+import OperationsPanel from '../components/OperationsPanel'
 
 /** FRESH/DELAYED/STALE/UNAVAILABLE onto the one severity ramp. */
 function freshnessLevel(state: string | null): string | null {
@@ -69,9 +69,7 @@ function DataQuality() {
   ).length
 
   return (
-    <AppShell title="Data quality">
-      <PageBody>
-        <AdminNav role={user?.role} />
+    <AdminPage title="Data quality" description="Whether each satellite dataset is arriving, complete and up to date.">
 
         <Panel flush>
           <PanelHeader
@@ -122,7 +120,7 @@ function DataQuality() {
         <Panel flush>
           <PanelHeader
             title="Per dataset"
-            subtitle="Coverage, quality and freshness from gv_dataset_registry"
+            subtitle="Coverage, quality and freshness"
           />
           {registry.isLoading ? (
             <PanelLoading rows={5} />
@@ -135,7 +133,7 @@ function DataQuality() {
           ) : datasets.length === 0 ? (
             <EmptyState
               title="The dataset registry is empty."
-              description="It is populated by the registry_sync stage of the analytics cycle. Run a cycle from the Administration overview."
+              description="It is populated by the registry_sync stage of the analytics cycle. Run an analytics cycle from Operations below."
             />
           ) : (
             <SortableTable
@@ -304,8 +302,8 @@ function DataQuality() {
           )}
         </Panel>
 
-      </PageBody>
-    </AppShell>
+      <OperationsPanel admin={isAdmin(user?.role)} />
+    </AdminPage>
   )
 }
 

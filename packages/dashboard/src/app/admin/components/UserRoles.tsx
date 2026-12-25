@@ -10,19 +10,23 @@
 // it loaded, so it still works standalone.
 import { useState } from 'react'
 
+import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
-import { Panel, PanelHeader } from '@/components/ui/Card'
+import { Panel } from '@/components/ui/Card'
 import { ConfirmDialog } from '@/components/ui/Dialog'
 import SortableTable from '@/components/ui/SortableTable'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import { useAdminUsers, useRestoreUser, useSetUserStatus } from '@/hooks/useOperations'
-import { formatDateTime, formatDay } from '@/lib/dateRange'
-import { canManageRoleOf, isAdmin, isSuperAdmin } from '@/lib/roles'
+import { formatDateTime } from '@/lib/dateRange'
+import { districtName } from '@/lib/officer'
+import { canManageRoleOf, roleLabel } from '@/lib/roles'
+import AssignDistrictsDialog from './AssignDistrictsDialog'
 import DeleteUserDialog from './DeleteUserDialog'
 import EditUserDialog from './EditUserDialog'
 import ResetPasswordDialog from './ResetPasswordDialog'
+import UserDetailDialog from './UserDetailDialog'
 import type { AdminUser } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -39,6 +43,8 @@ export default function UserRoles({
   const setStatus = useSetUserStatus()
   const restore = useRestoreUser()
   const toast = useToast()
+  const [assigning, setAssigning] = useState<AdminUser | null>(null)
+  const [viewing, setViewing] = useState<AdminUser | null>(null)
   const [editing, setEditing] = useState<AdminUser | null>(null)
   const [toggling, setToggling] = useState<AdminUser | null>(null)
   const [removing, setRemoving] = useState<AdminUser | null>(null)
@@ -89,10 +95,6 @@ export default function UserRoles({
 
   return (
     <Panel flush>
-      <PanelHeader
-        title="Users and roles"
-        subtitle="Role changes and disabling both take effect immediately — every request re-reads the account from the database."
-      />
       {users.isLoading ? (
         <PanelLoading rows={4} />
       ) : users.isError ? (
@@ -107,41 +109,40 @@ export default function UserRoles({
           }
           rowKey={(u) => u.id}
           caption="User accounts"
-          initialSort={{ key: 'created', direction: 'asc' }}
+          onRowClick={setViewing}
           columns={[
             {
               key: 'username',
               header: 'Username',
               render: (u) => (
-                <>
-                  <span className="font-medium">{u.username}</span>
-                  {u.id === me?.id && (
-                    <span className="ml-1.5 text-micro text-content-subtle">you</span>
-                  )}
-                  <span className="block text-micro text-content-subtle">
-                    {u.auth_method === 'google' ? 'Google sign-in' : 'Password'}
-                  </span>
-                </>
+                <button type="button" onClick={() => setViewing(u)} className="text-left font-medium text-brand hover:underline">
+                  {u.username}
+                </button>
               ),
               sortValue: (u) => u.username,
             },
-            { key: 'name', header: 'Name', render: (u) => u.full_name ?? '—', sortValue: (u) => u.full_name },
             { key: 'email', header: 'Email', render: (u) => u.email, sortValue: (u) => u.email },
-            { key: 'role', header: 'Role', render: (u) => u.role, sortValue: (u) => u.role },
-            { key: 'team', header: 'Team', render: (u) => u.team ?? '—', sortValue: (u) => u.team },
+            { key: 'role', header: 'Role', render: (u) => roleLabel(u.role), sortValue: (u) => u.role },
             {
-              key: 'active',
-              header: 'Status',
-              render: (u) => (
-                <span className={u.is_active ? 'text-content' : 'text-sev-critical'}>
-                  {u.is_active ? 'Active' : 'Disabled'}
-                </span>
-              ),
-              sortValue: (u) => (u.is_active ? 1 : 0),
+              key: 'districts',
+              header: 'District',
+              render: (u) => {
+                if (u.role !== 'field_officer' && u.role !== 'operator') return <span className="text-content-subtle">All</span>
+                const names = (u.districts ?? []).map(districtName)
+                const text = names.length ? `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}` : 'Assign'
+                if (deleted) return names.length ? text : '—'
+                return (
+                  <button type="button" title={names.join(', ') || undefined} aria-label={`Change districts of ${u.username} (${text})`}
+                    onClick={() => setAssigning(u)} className="text-left underline decoration-dotted underline-offset-4 hover:text-brand">
+                    {text}
+                  </button>
+                )
+              },
+              sortValue: (u) => u.districts?.[0]?.district ?? null,
             },
             {
               key: 'last_login',
-              header: 'Last sign-in',
+              header: 'Last login',
               // Never signed in is a fact worth stating, not an em dash: it is
               // the difference between a dormant account and a never-used one.
               render: (u) =>
@@ -152,10 +153,17 @@ export default function UserRoles({
                 ),
               sortValue: (u) => u.last_login_at,
             },
-            { key: 'created', header: 'Created', render: (u) => formatDay(u.created_at), sortValue: (u) => u.created_at },
+            {
+              key: 'active',
+              header: 'Status',
+              render: (u) => (
+                <Badge tone={u.is_active ? 'ok' : 'critical'}>{u.is_active ? 'Active' : 'Disabled'}</Badge>
+              ),
+              sortValue: (u) => (u.is_active ? 1 : 0),
+            },
             {
               key: 'edit',
-              header: '',
+              header: 'Actions',
               render: (u) =>
                 deleted ? (
                   <div className="flex justify-end gap-2">
@@ -184,7 +192,7 @@ export default function UserRoles({
                   // Every disabled state here mirrors a guard the server
                   // enforces anyway; the point is to explain the refusal
                   // before the round trip rather than after it.
-                  <div className="flex flex-wrap justify-end gap-1.5">
+                  <div className="flex gap-1.5 whitespace-nowrap">
                     <Button
                       size="sm"
                       variant="secondary"
@@ -211,7 +219,7 @@ export default function UserRoles({
                     </Button>
                     <Button
                       size="sm"
-                      variant={u.is_active ? 'danger' : 'secondary'}
+                      variant="secondary"
                       disabled={(u.id === me?.id && u.is_active) || !manageable(u)}
                       title={
                         u.id === me?.id && u.is_active
@@ -268,6 +276,10 @@ export default function UserRoles({
           onConfirm={confirmRestore}
         />
       )}
+
+      <AssignDistrictsDialog officer={assigning && { ...assigning, districts: assigning.districts ?? [] }} onClose={() => setAssigning(null)} />
+
+      <UserDetailDialog user={viewing} onClose={() => setViewing(null)} />
 
       <EditUserDialog
         user={editing}

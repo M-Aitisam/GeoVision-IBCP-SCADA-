@@ -13,8 +13,9 @@ import NotificationBell from '@/components/shell/NotificationBell'
 import { ThemeProvider } from '@/context/ThemeContext'
 import { ToastProvider } from '@/components/ui/Toast'
 import { analyzeOnMapHref, incidentPoint, parseIncidentFocus } from '@/lib/incidentFocus'
-import { actionVariant, normaliseState, queuesFor, reportStateLabel } from '@/lib/reportWorkflow'
-import officerApi from '@/services/api/officerApi'
+import { reportsCsv } from '@/lib/reportExport'
+import { actionVariant, filterReports, normaliseState, queuesFor, reportStateLabel, UNASSIGNED } from '@/lib/reportWorkflow'
+import officerApi, { type OfficerReport } from '@/services/api/officerApi'
 import {
   fieldApi,
   intelligenceApi,
@@ -99,6 +100,9 @@ const NOTIFS: ReportNotifications = {
   role: 'operator',
   unread: 1,
   count: 2,
+  pending: 2,
+  unread_alerts: 1,
+  alerts: [{ alert_id: 'AL-1', hazard: 'drought', severity: 'WARNING', district: 'Thar', created_at: '2026-12-06T08:00:00Z', read: false }],
   items: [
     {
       report_id: 'FR-20261206-abcd1234',
@@ -140,7 +144,8 @@ beforeEach(() => {
   vi.spyOn(intelligenceApi, 'alerts').mockResolvedValue({
     status: 'success', count: 0, active_by_severity: {}, alerts: [], disclaimer: '',
   })
-  vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ role: 'operator', unread: 0, count: 0, items: [] })
+  vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ role: 'operator', unread: 0, count: 0, items: [], pending: 0, alerts: [], unread_alerts: 0 })
+  vi.spyOn(fieldApi, 'operators').mockResolvedValue([{ username: 'op1', full_name: 'Op One' }, { username: 'op2', full_name: 'Op Two' }])
   vi.spyOn(fieldApi, 'markNotificationRead').mockResolvedValue({ report_id: 'x', read: true })
   vi.spyOn(officerApi, 'report').mockResolvedValue({ report: { ...REPORT, photos: [] } })
 })
@@ -154,7 +159,7 @@ describe('workflow helpers', () => {
     expect(normaliseState('NEEDS_INVESTIGATION')).toBe('in_review')
   })
 
-  it('gives administrators the escalated queue only', () => {
+  it('gives administrators escalations to act on', () => {
     expect(queuesFor('admin').map((q) => q.states)).toEqual([['escalated_to_admin']])
     expect(queuesFor('super_admin').map((q) => q.key)).toEqual(['escalated'])
     expect(queuesFor('operator')[0].states).toEqual(['pending_operator', 'in_review'])
@@ -195,13 +200,14 @@ describe('workflow helpers', () => {
 // --- the bell ------------------------------------------------------------------------
 
 describe('notification bell', () => {
-  it('blinks and counts unread field reports for an operator', async () => {
+  it('blinks and counts unread field reports and alerts for an operator', async () => {
     vi.spyOn(fieldApi, 'notifications').mockResolvedValue(NOTIFS)
     wrap(<NotificationBell />)
 
     const bell = await screen.findByRole('button', { name: /1 unread field report/ })
     expect(screen.getByTestId('bell-blink')).toBeInTheDocument()
-    expect(within(bell).getByText('1')).toBeInTheDocument()
+    expect(bell).toHaveAccessibleName(/1 unread alert/)
+    expect(within(bell).getByText('2')).toBeInTheDocument()
   })
 
   it('shows the latest report and opens its Incident Review page, marking it read', async () => {
@@ -218,47 +224,107 @@ describe('notification bell', () => {
   })
 
   it('does not blink once everything is read', async () => {
-    vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ ...NOTIFS, unread: 0, items: NOTIFS.items.map((i) => ({ ...i, read: true })) })
+    vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ ...NOTIFS, unread: 0, unread_alerts: 0, items: NOTIFS.items.map((i) => ({ ...i, read: true })) })
     wrap(<NotificationBell />)
     await screen.findByRole('button', { name: /Notifications/ })
     await waitFor(() => expect(fieldApi.notifications).toHaveBeenCalled())
     expect(screen.queryByTestId('bell-blink')).not.toBeInTheDocument()
   })
 
-  it('does not ask for report notifications for a role with no queue', async () => {
+  it('shows a role with no queue the alerts alone, and marks one read when opened', async () => {
     asRole('viewer')
-    const notifications = vi.spyOn(fieldApi, 'notifications')
+    vi.spyOn(fieldApi, 'notifications').mockResolvedValue({ ...NOTIFS, role: 'viewer', unread: 0, items: [] })
+    const read = vi.spyOn(fieldApi, 'markAlertRead').mockResolvedValue({})
     wrap(<NotificationBell />)
-    await userEvent.click(await screen.findByRole('button', { name: /Notifications/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /1 unread alert/ }))
     expect(screen.queryByRole('region', { name: 'Field reports needing action' })).not.toBeInTheDocument()
-    expect(notifications).not.toHaveBeenCalled()
+    const link = screen.getByRole('link', { name: /Thar/ })
+    expect(link).toHaveAttribute('href', '/admin/alerts?alert=AL-1')
+    link.addEventListener('click', (e) => e.preventDefault())
+    await userEvent.click(link)
+    await waitFor(() => expect(read).toHaveBeenCalledWith('AL-1'))
+  })
+
+  it('marks everything read at once', async () => {
+    vi.spyOn(fieldApi, 'notifications').mockResolvedValue(NOTIFS)
+    const all = vi.spyOn(fieldApi, 'markAllNotificationsRead').mockResolvedValue({ marked: 2 })
+    wrap(<NotificationBell />)
+    await userEvent.click(await screen.findByRole('button', { name: /unread field report/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mark all read' }))
+    await waitFor(() => expect(all).toHaveBeenCalled())
   })
 })
 
 // --- the queue --------------------------------------------------------------------------
 
 describe('report queue', () => {
-  it('opens an operator on the triage queue', async () => {
-    const list = vi.spyOn(fieldApi, 'list').mockResolvedValue({
-      status: 'success', data_source: 'timestampdb', count: 1, reports: [REPORT], verification_states: [], detail: null,
+  const CONFIRMED = { ...REPORT, report_id: 'FR-2', title: 'Dry wells', verification_status: 'confirmed', severity: 'moderate', category: 'drought_conditions' }
+  const twoReports = () =>
+    vi.spyOn(fieldApi, 'list').mockResolvedValue({
+      status: 'success', data_source: 'timestampdb', count: 2, reports: [REPORT, CONFIRMED], verification_states: [], detail: null,
     })
+  beforeEach(() => window.history.replaceState(null, '', '/admin/field-reports'))
+
+  it('opens an operator on the reports that need triage', async () => {
+    twoReports()
     wrap(<FieldReportsPage />)
-    expect(await screen.findByRole('link', { name: 'Canal overflow' })).toHaveAttribute(
-      'href', '/admin/field-reports/review?id=FR-20261206-abcd1234'
-    )
-    expect(list).toHaveBeenCalledWith({ status: 'pending_operator,in_review', limit: 200 })
-    expect(screen.getByRole('tab', { name: 'Needs triage' })).toHaveAttribute('aria-selected', 'true')
+    const detailCall = vi.spyOn(fieldApi, 'detail').mockResolvedValue(detail())
+    await userEvent.click(await screen.findByRole('button', { name: 'Canal overflow' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByRole('button', { name: 'Escalate to Admin' })).toBeInTheDocument()
+    expect(detailCall).toHaveBeenCalledWith('FR-20261206-abcd1234')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByLabelText('Status')).toHaveValue('triage')
+    expect(screen.queryByRole('button', { name: 'Dry wells' })).not.toBeInTheDocument()
   })
 
-  it.each(['admin', 'super_admin'])('shows %s only escalated reports, with no other queue', async (role) => {
+  it.each(['admin', 'super_admin'])('opens %s on every report, and filters them', async (role) => {
     asRole(role)
-    const list = vi.spyOn(fieldApi, 'list').mockResolvedValue({
-      status: 'success', data_source: 'no_data', count: 0, reports: [], verification_states: [], detail: null,
+    twoReports()
+    wrap(<FieldReportsPage />)
+    expect(await screen.findByRole('button', { name: 'Canal overflow' })).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'confirmed')
+    expect(screen.getByRole('button', { name: 'Dry wells' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Canal overflow' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Severity'), 'critical')
+    expect(await screen.findByText('No report matches')).toBeInTheDocument()
+  })
+
+  it('escalates the ticked reports together, but only with a note', async () => {
+    twoReports()
+    const bulk = vi.spyOn(fieldApi, 'bulkDecision').mockResolvedValue({
+      updated: [{ report_id: REPORT.report_id, status: 'escalated_to_admin' }], failed: [],
     })
     wrap(<FieldReportsPage />)
-    expect(await screen.findByText('Nothing escalated')).toBeInTheDocument()
-    expect(list).toHaveBeenCalledWith({ status: 'escalated_to_admin', limit: 200 })
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Canal overflow' })
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'all')
+    // The confirmed report is on screen but there is nothing left to decide on it.
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    await userEvent.click(screen.getByLabelText(`Select ${REPORT.report_id}`))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve and escalate' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve and escalate' }))
+    expect(await within(dialog).findByText(/Write a note/)).toBeInTheDocument()
+    expect(bulk).not.toHaveBeenCalled()
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Seen on site')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve and escalate' }))
+    await waitFor(() => expect(bulk).toHaveBeenCalledWith([REPORT.report_id], 'approve', 'Seen on site'))
+    expect(await screen.findByText('1 report done')).toBeInTheDocument()
+  })
+
+  it('filters by category, district and who a report is assigned to', () => {
+    const none = { search: '', status: 'all', severity: '', category: '', district: '', assigned: '' }
+    const rows = [{ ...REPORT, assigned_to: 'op1' }, CONFIRMED] as OfficerReport[]
+    const ids = (f: Partial<typeof none>) => filterReports(rows, { ...none, ...f }).map((r) => r.report_id)
+    expect(ids({ category: 'drought_conditions' })).toEqual(['FR-2'])
+    expect(ids({ district: 'elsewhere' })).toEqual([])
+    expect(ids({ assigned: 'op1' })).toEqual([REPORT.report_id])
+    expect(ids({ assigned: UNASSIGNED })).toEqual(['FR-2'])
+  })
+
+  it('exports the reports with their district and state in words', () => {
+    const csv = reportsCsv([{ ...REPORT, district: 'Lahore District', title: 'Wall, north' } as OfficerReport])
+    expect(csv.split('\r\n')[1]).toMatch(/^FR-20261206-abcd1234,"Wall, north",Flood observation,Lahore District,high,Operator reviewing/)
   })
 })
 
@@ -280,6 +346,25 @@ describe('incident review page', () => {
     expect(transition).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Resolve Internally' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+  })
+
+  it('lists the documents and gives the report to a colleague', async () => {
+    vi.spyOn(fieldApi, 'detail').mockResolvedValue(detail())
+    vi.spyOn(officerApi, 'report').mockResolvedValue({
+      report: { ...REPORT, photos: [], documents: [
+        { id: 4, report_id: REPORT.report_id, filename: 'survey.pdf', content_type: 'application/pdf', size_bytes: 2048, uploaded_by: 'officer1', uploaded_at: null, url: '/x' },
+        { id: 5, report_id: REPORT.report_id, filename: 'notes.docx', content_type: 'application/x', size_bytes: 2048, uploaded_by: 'officer1', uploaded_at: null, url: '/y' },
+      ] },
+    })
+    const assign = vi.spyOn(fieldApi, 'assign').mockResolvedValue({ report: { ...REPORT, assigned_to: 'op2' } })
+    wrap(<IncidentReviewPage />)
+    expect(await screen.findByRole('button', { name: 'View survey.pdf' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download notes.docx' })).toBeInTheDocument()
+    // A browser cannot show a Word file.
+    expect(screen.queryByRole('button', { name: 'View notes.docx' })).not.toBeInTheDocument()
+    await screen.findByRole('option', { name: 'Op Two' })
+    await userEvent.selectOptions(screen.getByLabelText('Assigned to'), 'op2')
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(REPORT.report_id, 'op2'))
   })
 
   it('escalates with the note', async () => {

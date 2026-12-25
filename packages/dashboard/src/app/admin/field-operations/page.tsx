@@ -12,16 +12,13 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  BrainCircuit, CheckCircle2, ClipboardList, LayoutGrid, MapPinned, Plus, RefreshCw, Settings2, Users, XCircle,
+  BrainCircuit, CheckCircle2, ClipboardList, LayoutGrid, Plus, RefreshCw, Settings2, Users, XCircle,
 } from 'lucide-react'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AdminNav from '@/app/admin/components/AdminNav'
+import AdminPage from '@/app/admin/components/AdminPage'
 import FieldMapLazy from '@/components/fieldops/FieldMapLazy'
-import type { FieldMarker } from '@/components/fieldops/FieldMap'
 import {
-  BasemapSwitch, EnvironmentList, InspectionDetailBody, LocationTools, MarkerLegend, PriorityBadge, StatusBadge,
+  BasemapSwitch, EnvironmentList, InspectionDetailBody, LocationTools, PriorityBadge, StatusBadge,
   draftToPayload, inspectionAreas, useGeolocation, useLocationDraft, GpsReadout,
 } from '@/components/fieldops/parts'
 import Sheet from '@/components/intelligence/Sheet'
@@ -33,7 +30,6 @@ import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import Metric from '@/components/ui/Metric'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
-import { useAuth } from '@/context/AuthContext'
 import {
   useAdminAction, useAdminBoundary, useAdminEnvironment, useAdminReference, useDetection, useDetections,
   useOfficerOptions, useOpsDetail, useOpsList, useOpsSettings, useOpsSummary,
@@ -177,15 +173,9 @@ function DetailSheet({ id, onClose }: { id: string | null; onClose: () => void }
 // ============================================================ overview
 function Overview({ onOpen }: { onOpen: (id: string) => void }) {
   const s = useOpsSummary()
-  const [basemap, setBasemap] = useState<BasemapStyle>('default')
-  const [kindFilter, setKindFilter] = useState<string>('all')
   if (s.isLoading) return <Panel flush><PanelLoading rows={8} /></Panel>
   if (s.isError) return <ErrorState message={apiErrorMessage(s.error)} onRetry={() => s.refetch()} />
   const d = s.data!
-  const markers: FieldMarker[] = d.points.flatMap((p) => p.lat != null && p.lon != null ? [{
-    id: p.inspection_id, lat: p.lat, lon: p.lon, kind: markerKind(p), approximate: p.precision === 'district',
-    label: `${p.title} · ${STATUS_LABEL[p.status] ?? p.status} · ${p.district ?? p.region_id}`,
-  }] : []).filter((m) => kindFilter === 'all' || m.kind === kindFilter)
   const t = d.totals
 
   return (
@@ -203,36 +193,10 @@ function Overview({ onOpen }: { onOpen: (id: string) => void }) {
         <Metric label="Cancelled" value={t.cancelled} />
       </div>
 
-      <Panel flush>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line-subtle px-3 py-2">
-          <MapPinned className="h-4 w-4 text-content-subtle" />
-          <BasemapSwitch value={basemap} onChange={setBasemap} />
-          <Select aria-label="Marker type" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)} className="ml-auto h-8 w-48">
-            <option value="all">All marker types</option>
-            <option value="ai">AI-generated (in field)</option>
-            <option value="admin">Admin-created (in field)</option>
-            <option value="officer">Officer-discovered (in field)</option>
-            <option value="pending">Pending</option>
-            <option value="completed">Completed</option>
-            <option value="closed">Rejected / cancelled</option>
-          </Select>
-          <span className="text-caption text-content-subtle">checked {formatDate(d.checked_at, true)}</span>
-        </div>
-        <div className="h-[56vh] min-h-[380px]">
-          {d.points.length === 0 ? (
-            <EmptyState title="No inspections yet" description="Run an AI scan, create an inspection, or wait for an officer's discovery." />
-          ) : (
-            <FieldMapLazy basemap={basemap} markers={markers} onMarkerClick={onOpen}
-              focus={markers.length ? { key: 'all', lat: 30.0, lon: 70.0, zoom: 5.5 } : null} ariaLabel="All inspection locations" />
-          )}
-        </div>
-        <div className="border-t border-line-subtle px-3 py-2"><MarkerLegend /></div>
-      </Panel>
-
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel flush>
           <PanelHeader title="District coverage" subtitle="Districts with officers or inspections" />
-          <div className="max-h-96 overflow-auto">
+          <div className="max-h-96 overflow-auto [contain:layout_style]">
             <table className="w-full text-caption">
               <thead className="sticky top-0 border-b border-line bg-surface text-left text-content-subtle">
                 <tr><th className="px-3 py-2 font-medium">District</th><th className="font-medium">Officers</th><th className="font-medium">Total</th><th className="font-medium">Pending</th><th className="font-medium">Active</th><th className="font-medium">Review</th><th className="pr-3 font-medium">Verified</th></tr>
@@ -252,7 +216,7 @@ function Overview({ onOpen }: { onOpen: (id: string) => void }) {
         </Panel>
         <Panel flush>
           <PanelHeader title="Officer workload" subtitle="Open tasks per field officer" />
-          <div className="max-h-96 overflow-auto">
+          <div className="max-h-96 overflow-auto [contain:layout_style]">
             <table className="w-full text-caption">
               <thead className="sticky top-0 border-b border-line bg-surface text-left text-content-subtle">
                 <tr><th className="px-3 py-2 font-medium">Officer</th><th className="font-medium">Districts</th><th className="font-medium">Active</th><th className="font-medium">Overdue</th><th className="font-medium">Review</th><th className="pr-3 font-medium">Verified</th></tr>
@@ -696,7 +660,6 @@ function SettingsTab() {
 
 // ============================================================ page
 function FieldOperations() {
-  const { user } = useAuth()
   const search = useSearchParams()
   const router = useRouter()
   const tab = (TABS.find((t) => t.key === search.get('tab'))?.key ?? 'overview') as TabKey
@@ -707,9 +670,7 @@ function FieldOperations() {
     router.replace(`/admin/field-operations?${params}`)
   }
   return (
-    <AppShell title="Field operations">
-      <PageBody>
-        <AdminNav role={user?.role} />
+    <AdminPage title="Inspections" description="Create, assign and verify inspection tasks for field officers.">
         <div role="tablist" aria-label="Field operations sections" className="flex flex-wrap gap-1 border-b border-line pb-2">
           {TABS.map((t) => (
             <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
@@ -726,9 +687,8 @@ function FieldOperations() {
           {tab === 'ai' && <AiCandidates onOpenInspection={setOpen} />}
           {tab === 'settings' && <SettingsTab />}
         </div>
-      </PageBody>
       <DetailSheet id={open} onClose={() => setOpen(null)} />
-    </AppShell>
+    </AdminPage>
   )
 }
 
