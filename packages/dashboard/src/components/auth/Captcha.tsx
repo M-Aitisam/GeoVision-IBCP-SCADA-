@@ -167,6 +167,8 @@ const Captcha = forwardRef<CaptchaHandle, CaptchaProps>(function Captcha(
               alt="Security code: type the characters shown"
               width={200}
               height={64}
+              loading="lazy"
+              decoding="async"
               className="h-full w-full select-none"
               draggable={false}
             />

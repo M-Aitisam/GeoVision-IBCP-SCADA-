@@ -4,7 +4,7 @@
 // Data hooks for the field officer dashboard. One query key root ('officer'),
 // so a submitted report or a read alert invalidates exactly the officer views.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import officerApi, { type NewOfficerReport } from '@/services/api/officerApi'
+import officerApi, { type NewOfficerReport, type PhotoAnalysis } from '@/services/api/officerApi'
 
 const ROOT = 'officer'
 const MINUTE = 60_000
@@ -18,7 +18,7 @@ export function useReportOptions() {
 }
 
 export function useOfficerOverview() {
-  return useQuery({ queryKey: [ROOT, 'overview'], queryFn: officerApi.overview, staleTime: 2 * MINUTE })
+  return useQuery({ queryKey: [ROOT, 'overview'], queryFn: officerApi.overview, staleTime: 5 * MINUTE })
 }
 
 export function useDistrictDetail(regionId: string | null) {
@@ -26,7 +26,7 @@ export function useDistrictDetail(regionId: string | null) {
     queryKey: [ROOT, 'district', regionId],
     queryFn: () => officerApi.district(regionId as string),
     enabled: !!regionId,
-    staleTime: 5 * MINUTE,
+    staleTime: 10 * MINUTE,
   })
 }
 
@@ -49,7 +49,7 @@ export function useHazardHistory(regionId: string | null, hazard: string, limit 
 }
 
 export function useOfficerMap() {
-  return useQuery({ queryKey: [ROOT, 'map'], queryFn: officerApi.map, staleTime: 5 * MINUTE })
+  return useQuery({ queryKey: [ROOT, 'map'], queryFn: officerApi.map, staleTime: 10 * MINUTE })
 }
 
 export function useOfficerAlerts(state: 'open' | 'all' = 'open') {
@@ -91,6 +91,11 @@ export function useReport(reportId: string | null) {
   })
 }
 
+export interface PhotoResult {
+  name: string
+  analysis: PhotoAnalysis | null
+}
+
 /** Submit a report, then upload its photos one by one. A photo failure never loses the report. */
 export function useSubmitReport() {
   const client = useQueryClient()
@@ -98,9 +103,11 @@ export function useSubmitReport() {
     mutationFn: async ({ report, photos }: { report: NewOfficerReport; photos: File[] }) => {
       const { report: saved } = await officerApi.submit(report)
       const photoErrors: string[] = []
+      const photoResults: PhotoResult[] = []
       for (const file of photos) {
         try {
-          await officerApi.uploadPhoto(saved.report_id, file)
+          const { photo } = await officerApi.analyzePhoto(saved.report_id, file)
+          photoResults.push({ name: file.name, analysis: photo.analysis ?? null })
         } catch (err) {
           const detail =
             (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
@@ -108,7 +115,7 @@ export function useSubmitReport() {
           photoErrors.push(`${file.name}: ${detail}`)
         }
       }
-      return { report: saved, photoErrors }
+      return { report: saved, photoErrors, photoResults }
     },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: [ROOT, 'reports'] })

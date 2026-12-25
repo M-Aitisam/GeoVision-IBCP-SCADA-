@@ -438,7 +438,7 @@ function EvidenceThumb({ item }: { item: Evidence }) {
         <span className="flex h-24 w-28 items-center justify-center rounded border border-dashed border-line text-micro text-content-subtle">unavailable</span>
       ) : url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={item.caption ?? 'Inspection photo'} className="h-24 w-28 rounded border border-line object-cover" /></a>
+        <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={item.caption ?? 'Inspection photo'} loading="lazy" decoding="async" className="h-24 w-28 rounded border border-line object-cover" /></a>
       ) : (
         <span className="gv-shimmer block h-24 w-28 rounded bg-surface-sunken" />
       )}

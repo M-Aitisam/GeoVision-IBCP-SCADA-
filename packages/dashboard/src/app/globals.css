@@ -24,6 +24,15 @@ body {
   }
 }
 
+html {
+  overflow-anchor: none;
+}
+
+/* Maps get their own compositor layer, so page scrolling does not repaint them. */
+.leaflet-container {
+  will-change: transform;
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

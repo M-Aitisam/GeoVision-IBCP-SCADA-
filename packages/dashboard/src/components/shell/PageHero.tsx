@@ -78,6 +78,8 @@ export default function PageHero({
           src="/images/terrain-contours.svg"
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           className="h-full w-full object-cover opacity-90"
         />
       </div>
