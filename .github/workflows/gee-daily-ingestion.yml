@@ -104,6 +104,8 @@ jobs:
       - name: Run ingestion
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Optional: lets this step clear the API's cached answers.
+          REDIS_URL: ${{ secrets.REDIS_URL }}
           GEE_PROJECT_ID: ${{ secrets.GEE_PROJECT_ID }}
           GEE_SERVICE_ACCOUNT: ${{ secrets.GEE_SERVICE_ACCOUNT }}
           GEE_PRIVATE_KEY: ${{ secrets.GEE_PRIVATE_KEY_BASE64 }}
@@ -245,6 +247,8 @@ jobs:
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Optional: lets this step clear the API's cached answers.
+          REDIS_URL: ${{ secrets.REDIS_URL }}
           GEE_PROJECT_ID: ${{ secrets.GEE_PROJECT_ID }}
           GEE_SERVICE_ACCOUNT: ${{ secrets.GEE_SERVICE_ACCOUNT }}
           GEE_PRIVATE_KEY: ${{ secrets.GEE_PRIVATE_KEY_BASE64 }}
@@ -264,6 +268,8 @@ jobs:
         if: always()
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Optional: lets this step clear the API's cached answers.
+          REDIS_URL: ${{ secrets.REDIS_URL }}
         run: |
           set -euo pipefail
           # -----------------------------------------------------------------

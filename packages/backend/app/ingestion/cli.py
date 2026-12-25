@@ -485,10 +485,20 @@ async def _drought_inputs(args: argparse.Namespace, session, repo) -> int:
     return 0 if (args.dry_run or scored) else 1
 
 
+#: Commands that can change what the API answers.
+_WRITES = {"daily", "backfill", "backfill-next", "test-run", "flood-extent", "drought-inputs", "analytics"}
+
+
 async def _run_and_dispose(args: argparse.Namespace) -> int:
     """Run the command, then release the pool inside the same loop."""
     try:
-        return await _run(args)
+        code = await _run(args)
+        if args.command in _WRITES and not args.dry_run:
+            # Whatever the exit code: a partly failed run stored data too.
+            from app.core.cache import invalidate_after_ingestion
+
+            await invalidate_after_ingestion()
+        return code
     finally:
         await engine.dispose()
 
