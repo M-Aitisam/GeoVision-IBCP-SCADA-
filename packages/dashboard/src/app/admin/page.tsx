@@ -1,310 +1,163 @@
 // packages/dashboard/src/app/admin/page.tsx
 'use client'
 
-// F7 — administration overview.
-//
-// Every figure here is read from an endpoint and shown only if that endpoint
-// returned it. Nothing is a placeholder, and a metric the caller's role cannot
-// read says so rather than showing a zero.
-//
-// Operators and admins both reach this page. User counts and audit activity need
-// admin (the server requires it on /auth/users and /intelligence/audit-logs), so
-// those cards are role-aware rather than hidden — an operator seeing "requires
-// the admin role" learns more than an operator seeing nothing.
+// The admin dashboard: four figures, the charts, what needs attention, what
+// just happened and how old the data is. Everything comes from GET
+// /admin/overview, counted from stored rows. An operator, for whom the
+// server leaves the accounts out, gets OperatorDashboard instead.
 import Link from 'next/link'
-import { ArrowRight } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Bell, ClipboardCheck, MapPinned, Users } from 'lucide-react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import AppShell from '@/components/shell/AppShell'
-import PageBody from '@/components/shell/PageBody'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
-import Metric from '@/components/ui/Metric'
 import SeverityBadge from '@/components/ui/SeverityBadge'
+import StatCard from '@/components/ui/StatCard'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
-import { useAuth } from '@/context/AuthContext'
-import {
-  useAdminUsers,
-  useAlertList,
-  useAuditLogs,
-  useDatasetRegistry,
-  useModelInfo,
-  usePipelineRuns,
-} from '@/hooks/useOperations'
-import { formatDay, formatDateTime } from '@/lib/dateRange'
-import { isAdmin } from '@/lib/roles'
-import { ALERT_SEVERITIES, severityLabel } from '@/lib/severity'
+import { formatDay } from '@/lib/dateRange'
+import { roleLabel } from '@/lib/roles'
+import { reportStateLabel, REPORT_STATES } from '@/lib/reportWorkflow'
+import { daysSince } from '@/lib/staleWindow'
+import { ALERT_SEVERITIES, hazardLabel, severityLabel } from '@/lib/severity'
+import { adminOverviewApi, type AdminOverview } from '@/services/api/adminOverviewApi'
 import { apiErrorMessage } from '@/utils/axios'
-import AdminNav from './components/AdminNav'
-import OperationsPanel from './components/OperationsPanel'
+import ActivityTable from './components/ActivityTable'
+import AdminPage from './components/AdminPage'
+import OperatorDashboard from './components/OperatorDashboard'
+import OperatorPerformance from './components/OperatorPerformance'
+import { AlertsTrendChart, ReportsByStatusChart, UsersByRoleChart } from './components/OverviewCharts'
 
-function AdminOverview() {
-  const { user } = useAuth()
-  const admin = isAdmin(user?.role)
+const count = (value: number) => value.toLocaleString('en-US')
 
-  const users = useAdminUsers(admin)
-  const alerts = useAlertList({ status: 'active', limit: 1 })
-  const registry = useDatasetRegistry()
-  const model = useModelInfo(true)
-  const pipeline = usePipelineRuns(1)
-  const audit = useAuditLogs({ limit: 6 }, admin)
+function ViewAll({ href }: { href: string }) {
+  return <Link href={href} className="text-label font-medium text-brand hover:underline">View all</Link>
+}
 
-  const datasets = registry.data?.datasets ?? []
-  const degraded = datasets.filter(
-    (d) => d.freshness_state && d.freshness_state.toUpperCase() !== 'FRESH'
-  )
-  const failing = datasets.filter((d) => (d.failure_count ?? 0) > 0)
-  const lastRun = pipeline.data?.runs?.[0]
+/** Satellite products lag by up to two weeks; older than that, something has stopped. */
+const STALE_DAYS = 14
 
-  const activeAlerts = alerts.data
-    ? Object.values(alerts.data.active_by_severity).reduce((sum, n) => sum + n, 0)
-    : null
-
+function DataFreshness({ freshness }: { freshness: AdminOverview['freshness'] }) {
+  const { latest_observation: latest, last_ingestion: ingested, latest_forecast_for: forecast } = freshness
+  const age = latest ? daysSince(latest) : null
+  const facts: [string, string][] = [
+    ['Newest satellite data', latest ? formatDay(latest) : '—'],
+    ['Last ingestion', ingested ? formatDay(ingested) : '—'],
+    ['Newest forecast is for', forecast ? formatDay(forecast) : '—'],
+  ]
   return (
-    <AppShell title="Administration">
-      <PageBody>
-        <AdminNav role={user?.role} />
-
-        <Panel flush>
-          <PanelHeader
-            title="System at a glance"
-            subtitle="Live counts from the accounts, alert, registry and pipeline endpoints"
-          />
-          <PanelBody>
-            <div className="gv-stagger grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6">
-              <Metric
-                label="Accounts"
-                value={admin ? users.data?.count ?? null : null}
-                hint={admin ? undefined : 'Requires the admin role'}
-              />
-              <Metric
-                label="Active accounts"
-                value={
-                  admin && users.data
-                    ? users.data.users.filter((u) => u.is_active).length
-                    : null
-                }
-                hint={admin ? undefined : 'Requires the admin role'}
-              />
-              <Metric label="Active alerts" value={activeAlerts} />
-              <Metric label="Datasets" value={datasets.length || null} />
-              {/* More degraded datasets is worse, so the delta arrow must not
-                  read a rise as an improvement. */}
-              <Metric
-                label="Degraded datasets"
-                value={registry.data ? degraded.length : null}
-                higherIsBetter={false}
-                hint={
-                  registry.data && degraded.length > 0
-                    ? degraded.map((d) => d.dataset_id).join(', ')
-                    : undefined
-                }
-              />
-              <Metric
-                label="Ingestion failures"
-                value={
-                  registry.data
-                    ? failing.reduce((sum, d) => sum + (d.failure_count ?? 0), 0)
-                    : null
-                }
-                higherIsBetter={false}
-              />
-            </div>
-            {registry.isError && (
-              <p className="mt-3 text-caption text-sev-critical">
-                Dataset registry unavailable: {apiErrorMessage(registry.error)}
-              </p>
-            )}
-          </PanelBody>
-        </Panel>
-
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Panel flush>
-            <PanelHeader title="Active alerts by severity" subtitle="GET /intelligence/alerts" />
-            <PanelBody>
-              {alerts.isLoading ? (
-                <PanelLoading rows={2} />
-              ) : alerts.isError ? (
-                <ErrorState
-                  message={apiErrorMessage(alerts.error)}
-                  onRetry={() => alerts.refetch()}
-                />
-              ) : (
-                <div className="flex flex-wrap items-center gap-3">
-                  {ALERT_SEVERITIES.map((s) => (
-                    <span key={s} className="inline-flex items-center gap-1.5">
-                      <SeverityBadge level={s} />
-                      <span className="gv-numeric text-sm font-semibold text-content">
-                        {alerts.data?.active_by_severity[s] ?? 0}
-                      </span>
-                    </span>
-                  ))}
-                  <Link
-                    href="/geovision/alerts"
-                    className="ml-auto inline-flex items-center gap-1 text-caption text-brand hover:underline"
-                  >
-                    Alert Center <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
-            </PanelBody>
-          </Panel>
-
-          <Panel flush>
-            <PanelHeader title="Last analytics cycle" subtitle="GET /intelligence/pipeline" />
-            <PanelBody>
-              {pipeline.isLoading ? (
-                <PanelLoading rows={2} />
-              ) : pipeline.isError ? (
-                <ErrorState
-                  message={apiErrorMessage(pipeline.error)}
-                  onRetry={() => pipeline.refetch()}
-                />
-              ) : !lastRun ? (
-                <p className="text-caption text-content-muted">
-                  No analytics cycle has been recorded yet. Run one from Operations below.
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  <p className="text-sm text-content">
-                    <span className="font-semibold">{lastRun.status}</span> ·{' '}
-                    <span className="gv-numeric text-caption text-content-muted">
-                      {lastRun.run_id}
-                    </span>
-                  </p>
-                  <p className="text-caption text-content-muted">
-                    {lastRun.stages.filter((s) => s.status === 'success').length} of{' '}
-                    {lastRun.stages.length} stages succeeded
-                    {lastRun.stages.some((s) => s.status === 'failed')
-                      ? `; failed: ${lastRun.stages
-                          .filter((s) => s.status === 'failed')
-                          .map((s) => s.stage)
-                          .join(', ')}`
-                      : ''}
-                    .
-                  </p>
-                  <Link
-                    href="/admin/data-quality"
-                    className="inline-flex items-center gap-1 text-caption text-brand hover:underline"
-                  >
-                    Data quality <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
-            </PanelBody>
-          </Panel>
-        </div>
-
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Panel flush>
-            <PanelHeader title="Drought prediction model" subtitle="GET /ml/model/info" />
-            <PanelBody>
-              {model.isLoading ? (
-                <PanelLoading rows={2} />
-              ) : model.data?.model ? (
-                <div className="space-y-2">
-                  <dl className="grid grid-cols-3 gap-2 text-caption">
-                    <div>
-                      <dt className="text-micro uppercase tracking-wider text-content-subtle">
-                        Version
-                      </dt>
-                      <dd className="gv-numeric text-sm font-semibold text-content">
-                        {model.data.model.version ?? '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-micro uppercase tracking-wider text-content-subtle">
-                        Trained
-                      </dt>
-                      <dd className="text-sm font-semibold text-content">
-                        {formatDay(model.data.model.trained_at)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-micro uppercase tracking-wider text-content-subtle">
-                        F1 (macro)
-                      </dt>
-                      <dd className="gv-numeric text-sm font-semibold text-content">
-                        {model.data.model.f1_score?.toFixed(3) ?? '—'}
-                      </dd>
-                    </div>
-                  </dl>
-                  <Link
-                    href="/admin/model-performance"
-                    className="inline-flex items-center gap-1 text-caption text-brand hover:underline"
-                  >
-                    Model performance <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                </div>
-              ) : (
-                <p className="flex items-center gap-2 text-caption text-content-muted">
-                  <SeverityBadge level={null} label="No model" />{' '}
-                  {model.data?.detail ?? 'No trained model is available.'}
-                </p>
-              )}
-            </PanelBody>
-          </Panel>
-
-          <Panel flush>
-            <PanelHeader title="Recent activity" subtitle="GET /intelligence/audit-logs" />
-            <PanelBody>
-              {!admin ? (
-                <p className="text-caption text-content-subtle">
-                  The audit log requires the admin role. Your role is {user?.role}.
-                </p>
-              ) : audit.isLoading ? (
-                <PanelLoading rows={3} />
-              ) : audit.isError ? (
-                <ErrorState
-                  message={apiErrorMessage(audit.error)}
-                  onRetry={() => audit.refetch()}
-                />
-              ) : (audit.data?.entries.length ?? 0) === 0 ? (
-                <p className="text-caption text-content-muted">
-                  No actions recorded yet. Entries appear here when an operator acknowledges an
-                  alert, runs a cycle, reviews a field report or changes a role.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  <ul className="space-y-1.5">
-                    {audit.data!.entries.map((e) => (
-                      <li key={e.id} className="text-caption">
-                        <span className="font-medium text-content">{e.action}</span>{' '}
-                        <span className="text-content-muted">
-                          by {e.actor ?? 'system'} · {formatDateTime(e.occurred_at)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Link
-                    href="/admin/audit-logs"
-                    className="inline-flex items-center gap-1 text-caption text-brand hover:underline"
-                  >
-                    All audit logs <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
-            </PanelBody>
-          </Panel>
-        </div>
-
-        <OperationsPanel admin={admin} />
-
-        <p className="text-caption text-content-subtle">
-          Alert thresholds are code constants in the backend and cannot be edited here. See{' '}
-          <Link href="/admin/alerts" className="text-brand hover:underline">
-            Alert config
-          </Link>
-          .
+    <Panel flush>
+      <PanelHeader title="Data freshness" actions={<ViewAll href="/admin/data-quality" />} />
+      <PanelBody>
+        <p className="flex items-baseline gap-2">
+          <span className="gv-numeric text-3xl font-bold leading-none text-content">{age ?? '—'}</span>
+          <span className="text-sm text-content-muted">{age === 1 ? 'day' : 'days'} since the newest data</span>
         </p>
-      </PageBody>
-    </AppShell>
+        {(age === null || age > STALE_DAYS) && (
+          <p role="alert" className="mt-3 rounded border border-sev-high/30 bg-sev-high-soft px-3 py-2 text-caption font-medium text-sev-high">
+            {age === null ? 'No satellite data is stored.' : 'The data is out of date. Scores and forecasts describe that day, not today.'}
+          </p>
+        )}
+        <dl className="mt-4 space-y-2 text-sm">
+          {facts.map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-content-muted">{label}</dt>
+              <dd className="gv-numeric text-content">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </PanelBody>
+    </Panel>
   )
 }
 
-export default function AdminPage() {
+function AdminDashboard({ data, users }: { data: AdminOverview; users: NonNullable<AdminOverview['users']> }) {
+  const { reports, alerts, activity } = data
+  const by = reports.by_status
+  const roles = Object.entries(users.by_role).sort((a, b) => b[1] - a[1]).map(([role, n]) => `${n} ${roleLabel(role).toLowerCase()}`)
+  const states = REPORT_STATES.filter((s) => by[s]).map((s) => `${by[s]} ${reportStateLabel(s).toLowerCase()}`)
+  const severities = ALERT_SEVERITIES.filter((s) => alerts.by_severity[s]).map((s) => `${alerts.by_severity[s]} ${severityLabel(s).toLowerCase()}`)
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard icon={Users} tone="brand" value={count(users.total)} label="Users by role" href="/admin/users" hint={roles.join(' · ')} />
+        <StatCard icon={ClipboardCheck} tone="watch" value={count(reports.total)} label="Reports by status" href="/admin/field-reports" hint={states.join(' · ') || '—'} />
+        <StatCard icon={Bell} tone={alerts.active > 0 ? 'critical' : 'ok'} value={count(alerts.active)} label="Alerts by severity" href="/admin/alerts"
+          hint={severities.length ? severities.join(' · ') : `None active, ${count(alerts.past)} past`} />
+        <StatCard icon={MapPinned} tone="ok" value={count(data.districts)} label="Districts" href="/admin/districts" />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <Panel flush>
+          <PanelHeader title="Reports by status" />
+          <PanelBody><ReportsByStatusChart byStatus={by} /></PanelBody>
+        </Panel>
+        <Panel flush>
+          <PanelHeader title="Alerts raised, last 7 days" />
+          <PanelBody><AlertsTrendChart days={alerts.raised_by_day} /></PanelBody>
+        </Panel>
+        <Panel flush>
+          <PanelHeader title="Users by role" />
+          <PanelBody><UsersByRoleChart users={users} /></PanelBody>
+        </Panel>
+      </div>
+
+      <div className="grid items-start gap-4 xl:grid-cols-3">
+        <div className="xl:col-span-2"><ActivityTable entries={activity} viewAll /></div>
+        <div className="space-y-4">
+          <DataFreshness freshness={data.freshness} />
+          <Panel flush>
+            <PanelHeader title="Needs attention" actions={<ViewAll href="/admin/alerts" />} />
+            {alerts.top.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-content-muted">No active alerts.</p>
+            ) : (
+              <ul className="divide-y divide-line-subtle">
+                {alerts.top.map((a) => (
+                  <li key={a.alert_id}>
+                    <Link href={`/admin/alerts?alert=${encodeURIComponent(a.alert_id)}`} className="flex items-center justify-between gap-3 px-5 py-3 text-sm hover:bg-surface-sunken">
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-content">{a.district}</span>
+                        <span className="block text-caption text-content-subtle">{hazardLabel(a.hazard)} · {formatDay(a.first_detected)}</span>
+                      </span>
+                      <SeverityBadge level={a.severity} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </div>
+      </div>
+      <OperatorPerformance own={false} />
+    </>
+  )
+}
+
+function AdminHome() {
+  const query = useQuery({ queryKey: ['admin', 'overview'], queryFn: adminOverviewApi.overview, staleTime: 30_000 })
+
+  let body: ReactNode
+  if (query.isLoading) body = <Panel flush><PanelLoading rows={8} /></Panel>
+  else if (query.data) body = query.data.users ? <AdminDashboard data={query.data} users={query.data.users} /> : <OperatorDashboard data={query.data} />
+  else {
+    body = (
+      <Panel flush>
+        <ErrorState title="Unable to load the dashboard." message={apiErrorMessage(query.error)} onRetry={() => query.refetch()} />
+      </Panel>
+    )
+  }
+  return (
+    <AdminPage title="Dashboard">
+      {body}
+    </AdminPage>
+  )
+}
+
+export default function AdminDashboardPage() {
   return (
     <ProtectedRoute roles={['admin', 'operator']}>
-      <AdminOverview />
+      <AdminHome />
     </ProtectedRoute>
   )
 }
