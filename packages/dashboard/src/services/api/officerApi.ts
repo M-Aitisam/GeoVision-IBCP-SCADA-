@@ -83,6 +83,13 @@ export interface OfficerReport extends FieldReport {
   photos?: ReportPhoto[]
 }
 
+/** Pixel-colour hint (backend services/photo_analysis.py), not a verdict. Shares are 0 to 1. */
+export interface PhotoAnalysis {
+  water_share: number
+  drought_share: number
+  label: 'flood' | 'drought' | 'normal'
+}
+
 export interface ReportPhoto {
   id: number
   content_type: string
@@ -93,6 +100,8 @@ export interface ReportPhoto {
   url: string
   /** Short-lived direct Storage URL, loads without the API; null when signing failed. */
   signed_url?: string | null
+  /** Null when the photo was not analysed. */
+  analysis?: PhotoAnalysis | null
 }
 
 export interface Overview {
@@ -285,11 +294,12 @@ export const officerApi = {
     (await apiClient.get<{ report: OfficerReport }>(`/officer/reports/${enc(reportId)}`)).data,
   submit: async (report: NewOfficerReport) =>
     (await apiClient.post<{ report: OfficerReport }>('/officer/reports', report)).data,
-  uploadPhoto: async (reportId: string, file: File) => {
+  /** Attaches the photo and analyses its colours in one request. */
+  analyzePhoto: async (reportId: string, file: File) => {
     const form = new FormData()
     form.append('file', file)
     return (
-      await apiClient.post<{ photo: ReportPhoto }>(`/officer/reports/${enc(reportId)}/photos`, form, {
+      await apiClient.post<{ photo: ReportPhoto }>(`/officer/reports/${enc(reportId)}/analyze-photo`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 60_000,
       })

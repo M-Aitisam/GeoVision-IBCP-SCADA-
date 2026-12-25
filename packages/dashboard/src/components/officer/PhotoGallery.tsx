@@ -13,6 +13,7 @@ import { ChevronLeft, ChevronRight, ExternalLink, ImageOff, RotateCcw, X, ZoomIn
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
+import PhotoAnalysisBadge from './PhotoAnalysisBadge'
 import officerApi, { type ReportPhoto } from '@/services/api/officerApi'
 
 const MIN_ZOOM = 1
@@ -153,6 +154,8 @@ function LightboxImage({ photo, label }: { photo: ReportPhoto; label: string }) 
             src={src}
             onError={onError}
             alt={label}
+            loading="lazy"
+            decoding="async"
             draggable={false}
             className="max-h-full max-w-full select-none object-contain"
             style={{ transform: `scale(${zoom}) translate(${pan.x}px, ${pan.y}px)`, transition: drag.current ? 'none' : 'transform 120ms ease-out' }}
@@ -259,6 +262,7 @@ export default function PhotoGallery({ photos, title = 'Field report' }: { photo
         {photos.map((p, i) => (
           <li key={p.id}>
             <Thumb photo={p} label={`${title} photo ${i + 1}`} onOpen={() => setOpen(i)} />
+            {p.analysis && <div className="mt-1"><PhotoAnalysisBadge analysis={p.analysis} /></div>}
           </li>
         ))}
       </ul>
