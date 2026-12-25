@@ -35,7 +35,7 @@ def _views():
             yield endpoint, {"window": window, "filters": everywhere}
     yield intelligence.list_hazards, {
         "hazard": hazard_engine.HAZARD_MULTI, "reference_date": None, "province": None,
-        "min_score": None, "level": None,
+        "min_score": None, "level": None, "scope": None,
     }
     yield intelligence.hazard_coverage, {}
     yield events.list_hotspots, {"hazard": None, "reference_date": None}
