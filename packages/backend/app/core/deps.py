@@ -6,6 +6,7 @@ router, so every other router can depend on it without importing endpoint
 modules (which would be circular). Its absence was why the flood, soil and
 geovision routers had no authentication at all.
 """
+import re
 from typing import Callable
 
 from datetime import timezone
@@ -89,6 +90,9 @@ API_PREFIX = "/api/v1"
 #: until someone decides otherwise, rather than open until someone notices.
 FIELD_OFFICER_PATHS = ("/auth/me", "/auth/logout", "/auth/change-password")
 FIELD_OFFICER_PREFIX = "/officer"
+#: The one /field route open to officers: photo analysis on their own report
+#: (the handler is officer.analyze_photo, which checks the author).
+_FIELD_OFFICER_PHOTO_ANALYSIS = re.compile(r"/field/reports/[^/]+/analyze-photo")
 
 
 def field_officer_may_call(path: str) -> bool:
@@ -100,6 +104,7 @@ def field_officer_may_call(path: str) -> bool:
         path in FIELD_OFFICER_PATHS
         or path == FIELD_OFFICER_PREFIX
         or path.startswith(FIELD_OFFICER_PREFIX + "/")
+        or _FIELD_OFFICER_PHOTO_ANALYSIS.fullmatch(path) is not None
     )
 
 

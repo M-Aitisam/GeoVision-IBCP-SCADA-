@@ -61,11 +61,13 @@ async def district_scope(db: AsyncSession = Depends(get_db),
 def in_scope(scope: Scope, region_id: Optional[str]) -> bool:
     return scope is None or (region_id is not None and region_id in scope)
 
-
 def scope_clause(scope: Scope, column: Any):
     """A WHERE clause narrowing `column` to the scope, or None for national."""
     if scope is None:
         return None
+    # Unresolved FastAPI dependency (e.g. cache warm-up calls with _user=None)
+    if hasattr(scope, "dependency"):
+        return column.in_((NO_DISTRICT,))
     return column.in_(scope or (NO_DISTRICT,))
 
 
