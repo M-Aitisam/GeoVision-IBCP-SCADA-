@@ -26,6 +26,7 @@ import FilterBar from '@/components/ui/FilterBar'
 import Metric from '@/components/ui/Metric'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
+import { useDebounce } from '@/hooks/useDebounce'
 import { useAdminUsers } from '@/hooks/useOperations'
 import { countByRole, filterUsers } from '@/lib/adminUsers'
 import { csvFileName, downloadCsv, toCsv } from '@/lib/csv'
@@ -48,6 +49,7 @@ function Users() {
   const toast = useToast()
 
   const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
+  const search = useDebounce(filters.q)
   const [creating, setCreating] = useState(false)
   // Two distinct result sets, not a filter over one: the server only returns
   // deleted accounts when asked, so this drives the request.
@@ -63,8 +65,8 @@ function Users() {
     return view === 'deleted' ? rows.filter((u) => u.deleted_at !== null) : rows
   }, [users.data, view])
   const filtered = useMemo(
-    () => filterUsers(all, { search: filters.q, role: filters.role, status: filters.status }),
-    [all, filters.q, filters.role, filters.status]
+    () => filterUsers(all, { search, role: filters.role, status: filters.status }),
+    [all, search, filters.role, filters.status]
   )
 
   // Filter options come from the roles that actually EXIST on the listed

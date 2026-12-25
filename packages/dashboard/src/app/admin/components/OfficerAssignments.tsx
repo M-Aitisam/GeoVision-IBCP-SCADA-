@@ -16,6 +16,7 @@ import { Modal } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Field'
 import { ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
+import { useDebounce } from '@/hooks/useDebounce'
 import officerApi, { type OfficerAccount } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
 
@@ -27,6 +28,7 @@ function AssignDialog({ officer, onClose }: { officer: OfficerAccount | null; on
   const districts = useQuery({ queryKey: ['admin', 'all-districts'], queryFn: officerApi.allDistricts, staleTime: 3_600_000, enabled: !!officer })
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
+  const search = useDebounce(query)
   const [forId, setForId] = useState<string | null>(null)
   const single = officer?.role === 'operator'
   const max = officer?.max_districts ?? (single ? 1 : 20)
@@ -47,7 +49,7 @@ function AssignDialog({ officer, onClose }: { officer: OfficerAccount | null; on
   })
 
   const groups = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = search.trim().toLowerCase()
     const out = new Map<string, { region_id: string; district: string | null }[]>()
     for (const d of districts.data?.districts ?? []) {
       if (q && !`${d.district} ${d.province} ${d.region_id}`.toLowerCase().includes(q)) continue
@@ -55,7 +57,7 @@ function AssignDialog({ officer, onClose }: { officer: OfficerAccount | null; on
       out.set(key, [...(out.get(key) ?? []), d])
     }
     return Array.from(out.entries())
-  }, [districts.data, query])
+  }, [districts.data, search])
 
   return (
     <Modal

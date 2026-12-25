@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react'
 import { Field, Input, Select } from '@/components/ui/Field'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import SortableTable, { type Column } from '@/components/ui/SortableTable'
+import { useDebounce } from '@/hooks/useDebounce'
 import { NOT_SCORED, type RiskRow } from '@/lib/riskIndex'
 import { hazardLabel, RISK_LEVELS, severityLabel } from '@/lib/severity'
 
@@ -40,6 +41,7 @@ export default function RiskTable({
   const [province, setProvince] = useState('')
   const [level, setLevel] = useState('')
   const [query, setQuery] = useState('')
+  const search = useDebounce(query)
 
   const provinces = useMemo(
     () => Array.from(new Set(rows.map((r) => r.province).filter(Boolean) as string[])).sort(),
@@ -47,14 +49,14 @@ export default function RiskTable({
   )
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = search.trim().toLowerCase()
     return rows.filter((r) => {
       if (province && r.province !== province) return false
       if (level === NOT_SCORED ? r.riskScore !== null : level && r.riskLevel !== level) return false
       if (q && !`${r.name} ${r.district ?? ''} ${r.province ?? ''}`.toLowerCase().includes(q)) return false
       return true
     })
-  }, [rows, province, level, query])
+  }, [rows, province, level, search])
 
   const place: Column<RiskRow>[] = [
     {

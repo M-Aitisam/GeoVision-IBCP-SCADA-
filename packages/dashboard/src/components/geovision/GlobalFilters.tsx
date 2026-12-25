@@ -4,6 +4,7 @@
 import { Search, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 
+import { useDebounce } from '@/hooks/useDebounce'
 import type { HierarchyResponse } from '@/services/api/geovisionApi'
 import { useGeovisionFilters } from '@/store/geovisionFilters'
 
@@ -32,6 +33,7 @@ export default function GlobalFilters({
   const reset = useGeovisionFilters((s) => s.reset)
 
   const [search, setSearch] = useState('')
+  const settledSearch = useDebounce(search)
   const [open, setOpen] = useState(false)
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -60,7 +62,7 @@ export default function GlobalFilters({
   // Search matches any level, so "Hyderabad" finds the district whether the
   // user thinks of it as a district or a region name.
   const matches = useMemo(() => {
-    const term = search.trim().toLowerCase()
+    const term = settledSearch.trim().toLowerCase()
     if (term.length < 2 || !hierarchy) return []
     return hierarchy.regions
       .filter((r) =>
@@ -69,7 +71,7 @@ export default function GlobalFilters({
           .some((field) => field!.toLowerCase().includes(term))
       )
       .slice(0, 8)
-  }, [search, hierarchy])
+  }, [settledSearch, hierarchy])
 
   const hasFilters = Boolean(province || district || tehsil)
 
