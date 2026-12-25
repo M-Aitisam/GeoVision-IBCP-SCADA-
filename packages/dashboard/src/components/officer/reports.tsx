@@ -8,15 +8,25 @@
 // afterwards, so a failed photo (storage not configured, a dropped connection)
 // never costs the officer the report itself; the result says which photos did
 // not make it.
-import { Camera, Crosshair, ImageOff, MapPin, Paperclip, X } from 'lucide-react'
+import { Camera, Crosshair, Download, FileText, ImageOff, MapPin, Paperclip, Pencil, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
-import { Modal } from '@/components/ui/Dialog'
+import { ConfirmDialog, Modal } from '@/components/ui/Dialog'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
-import { useMyReports, useReport, useReportOptions, useSubmitReport, type PhotoResult } from '@/hooks/useOfficer'
+import {
+  isEditable,
+  useDeleteReport,
+  useMyReports,
+  useOfficerProfile,
+  useReport,
+  useReportOptions,
+  useSubmitReport,
+  type PhotoResult,
+} from '@/hooks/useOfficer'
+import { downloadReportsCsv } from '@/lib/reportExport'
 import {
   PHOTO_TYPES,
   districtName,
@@ -36,6 +46,8 @@ import officerApi, {
   type ReportPhoto,
 } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
+import { DocumentPicker, documentProblem, ReportDocuments } from './documents'
+import ExportPdfButton from './ExportPdfButton'
 import PhotoAnalysisBadge from './PhotoAnalysisBadge'
 import PhotoGallery, { usePhotoSrc } from './PhotoGallery'
 import { ReportStatus } from './parts'
@@ -58,6 +70,22 @@ function emptyDraft(regionId: string | null, kind: Kind): ReportDraft {
   }
 }
 
+/** A stored report as the form's own strings. */
+function draftFrom(r: OfficerReport): ReportDraft {
+  return {
+    region_id: r.region_id,
+    category: r.category ?? '',
+    title: r.title ?? '',
+    description: r.observation,
+    observed_at: r.observed_at ? localNow(new Date(r.observed_at)) : '',
+    location_description: r.location_description ?? '',
+    latitude: r.latitude?.toString() ?? '',
+    longitude: r.longitude?.toString() ?? '',
+    severity: r.severity ?? '',
+    notes: r.notes ?? '',
+  }
+}
+
 export function ReportForm({
   kind,
   districts,
@@ -68,6 +96,7 @@ export function ReportForm({
   place,
   pinOutside = false,
   onPin,
+  editing,
 }: {
   kind: Kind
   districts: OfficerDistrict[]
@@ -83,19 +112,28 @@ export function ReportForm({
   pinOutside?: boolean
   /** Given when a map shares the location: GPS and typed coordinates move its pin. */
   onPin?: (pin: ReportPin) => void
+  /** Correct this pending report instead of filing a new one. */
+  editing?: OfficerReport
 }) {
   const toast = useToast()
   const options = useReportOptions()
   const submit = useSubmitReport()
-  const [draft, setDraft] = useState<ReportDraft>(() => emptyDraft(defaultRegion, kind))
+  const [draft, setDraft] = useState<ReportDraft>(() => (editing ? draftFrom(editing) : emptyDraft(defaultRegion, kind)))
   const [photos, setPhotos] = useState<File[]>([])
+  const [documents, setDocuments] = useState<File[]>([])
+  const [documentError, setDocumentError] = useState<string | null>(null)
   const [errors, setErrors] = useState<ReportErrors>({})
   const [locating, setLocating] = useState(false)
   const [results, setResults] = useState<PhotoResult[]>([])
   const [submitted, setSubmitted] = useState(0)
   const assigned = districts.map((d) => d.region_id)
   const photoCfg = options.data?.photo
-  const limits = { maxBytes: photoCfg?.max_bytes ?? 5 * 1024 * 1024, maxCount: photoCfg?.max_per_report ?? 5 }
+  const limits = { maxBytes: photoCfg?.max_bytes ?? 5 * 1024 * 1024, maxCount: (photoCfg?.max_per_report ?? 5) - (editing?.photos?.length ?? 0) }
+  const documentCfg = options.data?.document
+  const documentLimits = {
+    maxBytes: documentCfg?.max_bytes ?? 10 * 1024 * 1024,
+    maxCount: (documentCfg?.max_per_report ?? 5) - (editing?.documents?.length ?? 0),
+  }
 
   useEffect(() => {
     if (!draft.region_id && defaultRegion) setDraft((d) => ({ ...d, region_id: defaultRegion }))
@@ -118,7 +156,7 @@ export function ReportForm({
   const centreLng = centre?.centroid_lon?.toFixed(5) ?? ''
   const autoCoords = useRef('')
   useEffect(() => {
-    if (pin?.source === 'typed') return
+    if (editing || pin?.source === 'typed') return
     const latitude = pin ? pin.lat.toFixed(5) : centreLat
     const longitude = pin ? pin.lng.toFixed(5) : centreLng
     const previous = autoCoords.current
@@ -127,9 +165,9 @@ export function ReportForm({
       const officersOwn = (d.latitude || d.longitude) && `${d.latitude},${d.longitude}` !== previous
       return !pin && officersOwn ? d : { ...d, latitude, longitude }
     })
-  }, [pin, centreLat, centreLng, submitted])
+  }, [pin, centreLat, centreLng, submitted, editing])
   const atPin = pin?.source === 'map' && draft.latitude === pin.lat.toFixed(5) && draft.longitude === pin.lng.toFixed(5)
-  const atCentre = !pin && centreLat !== '' && draft.latitude === centreLat && draft.longitude === centreLng
+  const atCentre = !editing && !pin && centreLat !== '' && draft.latitude === centreLat && draft.longitude === centreLng
 
   // The area name fills Location details, unless the officer wrote their own.
   const autoPlace = useRef<string | null>(null)
@@ -190,7 +228,9 @@ export function ReportForm({
     const found = validateReport(draft, assigned, photos, limits)
     if (pinOutside && !found.latitude) found.latitude = 'This point is outside your assigned districts.'
     setErrors(found)
-    if (Object.keys(found).length) return
+    const badDocument = documentProblem(documents, documentLimits)
+    setDocumentError(badDocument)
+    if (badDocument || Object.keys(found).length) return
     sending.current = true
     try {
       const result = await submit.mutateAsync({
@@ -208,26 +248,30 @@ export function ReportForm({
           notes: draft.notes.trim() || null,
         },
         photos,
+        documents,
+        reportId: editing?.report_id,
       })
-      if (result.photoErrors.length) {
-        toast.error(
-          `${kind === 'incident' ? 'Incident' : 'Report'} saved, but some photos were not attached`,
-          result.photoErrors.join('; ')
-        )
+      const lost = [...result.photoErrors, ...result.documentErrors]
+      if (lost.length) {
+        const what = result.documentErrors.length === 0 ? 'photos' : result.photoErrors.length === 0 ? 'documents' : 'files'
+        toast.error(`${kind === 'incident' ? 'Incident' : 'Report'} saved, but some ${what} were not attached`, lost.join('; '))
+      } else if (editing) {
+        toast.success('Changes saved', result.report.report_id)
       } else {
         toast.success(
           kind === 'incident' ? 'Incident submitted' : 'Field report submitted',
           `${result.report.report_id} is pending review.`
         )
       }
-      setDraft(emptyDraft(draft.region_id, kind))
+      if (!editing) setDraft(emptyDraft(draft.region_id, kind))
       setPhotos([])
+      setDocuments([])
       setSubmitted((n) => n + 1)
       rememberPin(null) // used: the next report does not start at this point
       setResults(result.photoResults)
       onDone?.(result.report, result.photoResults)
     } catch (err) {
-      toast.error('Not submitted', apiErrorMessage(err))
+      toast.error(editing ? 'Not saved' : 'Not submitted', apiErrorMessage(err))
     } finally {
       sending.current = false
     }
@@ -285,7 +329,7 @@ export function ReportForm({
         <Field label="Severity">
           {({ id }) => (
             <Select id={id} value={draft.severity} onChange={set('severity')}>
-              <option value="">Not assessed</option>
+              <option value="">—</option>
               {(options.data?.severities ?? ['low', 'moderate', 'high', 'critical']).map((s) => (
                 <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
               ))}
@@ -339,10 +383,13 @@ export function ReportForm({
         maxCount={limits.maxCount}
       />
       <PhotoResults results={results} />
+      {documentCfg?.enabled && (
+        <DocumentPicker files={documents} onChange={setDocuments} maxCount={documentLimits.maxCount} error={documentError ?? undefined} />
+      )}
 
       <div className="flex justify-end gap-2 border-t border-line-subtle pt-4">
         <Button type="submit" loading={submit.isPending}>
-          {kind === 'incident' ? 'Submit incident' : 'Submit report'}
+          {editing ? 'Save changes' : kind === 'incident' ? 'Submit incident' : 'Submit report'}
         </Button>
       </div>
     </form>
@@ -439,6 +486,8 @@ function PhotoPicker({
 
 export function ReportList({ kind, emptyText }: { kind: Kind; emptyText: string }) {
   const reports = useMyReports(kind)
+  const districts = useOfficerProfile().data?.districts ?? []
+  const nameOf = (id: string) => districtName(districts.find((d) => d.region_id === id) ?? { region_id: id })
   const [open, setOpen] = useState<string | null>(null)
 
   if (reports.isLoading) return <PanelLoading rows={4} />
@@ -448,6 +497,11 @@ export function ReportList({ kind, emptyText }: { kind: Kind; emptyText: string 
 
   return (
     <>
+      <div className="mb-2 flex justify-end">
+        <Button size="sm" variant="secondary" onClick={() => downloadReportsCsv(rows.map((r) => ({ ...r, district: nameOf(r.region_id) })))}>
+          <Download className="h-4 w-4" /> Export CSV
+        </Button>
+      </div>
       <ul className="gv-stagger divide-y divide-line-subtle">
         {rows.map((r) => (
           <li key={r.report_id}>
@@ -458,9 +512,12 @@ export function ReportList({ kind, emptyText }: { kind: Kind; emptyText: string 
               <span className="min-w-0">
                 <span className="block truncate text-label font-medium">{r.title || r.observation}</span>
                 <span className="text-caption text-content-subtle">
-                  {CATEGORY_LABEL[r.category ?? ''] ?? 'Report'} · {r.region_id} · submitted {formatDate(r.reported_at, true)}
+                  {CATEGORY_LABEL[r.category ?? ''] ?? 'Report'} · {nameOf(r.region_id)} · submitted {formatDate(r.reported_at, true)}
                   {r.photo_count ? (
-                    <span className="ml-1 inline-flex items-center gap-0.5"><Paperclip className="h-3 w-3" />{r.photo_count}</span>
+                    <span className="ml-1 inline-flex items-center gap-0.5"><Paperclip className="h-3 w-3" aria-label="Photos" />{r.photo_count}</span>
+                  ) : null}
+                  {r.document_count ? (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5"><FileText className="h-3 w-3" aria-label="Documents" />{r.document_count}</span>
                   ) : null}
                 </span>
               </span>
@@ -498,6 +555,21 @@ export function ReportDetail({
 }) {
   const q = useReport(reportId)
   const r = q.data?.report
+  const toast = useToast()
+  const districts = useOfficerProfile().data?.districts ?? []
+  const remove = useDeleteReport()
+  const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  useEffect(() => setEditing(false), [reportId])
+  const editable = r != null && isEditable(r)
+
+  if (r && editing) {
+    return (
+      <Modal open={!!reportId} onOpenChange={(o) => !o && onClose()} title="Edit report" description={r.report_id}>
+        <ReportForm kind={r.report_kind ?? 'field_report'} districts={districts} defaultRegion={r.region_id} editing={r} onDone={() => setEditing(false)} />
+      </Modal>
+    )
+  }
   return (
     <Modal open={!!reportId} onOpenChange={(o) => !o && onClose()} title={r?.title || reportId || 'Report'} description={r ? `${r.report_id} · ${r.region_id}` : undefined}>
       <div className="space-y-4 p-4">
@@ -509,7 +581,35 @@ export function ReportDetail({
               <ReportStatus status={r.verification_status} />
               <Badge>{CATEGORY_LABEL[r.category ?? ''] ?? r.hazard_type ?? 'Report'}</Badge>
               {r.severity && <Badge tone={levelTone(r.severity)}>{r.severity}</Badge>}
+              <span className="ml-auto flex flex-wrap gap-2">
+                {editable && (
+                  <Button size="sm" variant="secondary" onClick={() => setEditing(true)}><Pencil className="h-4 w-4" /> Edit</Button>
+                )}
+                {/* Once an operator has handled it, it is on record and can only be corrected. */}
+                {editable && !r.triaged_at && (
+                  <Button size="sm" variant="outline" onClick={() => setDeleting(true)}><Trash2 className="h-4 w-4" /> Delete</Button>
+                )}
+                <ExportPdfButton report={{ ...r, district: districtName(districts.find((d) => d.region_id === r.region_id) ?? r) }} />
+              </span>
             </div>
+            <ConfirmDialog
+              open={deleting}
+              onOpenChange={setDeleting}
+              title="Delete this report?"
+              description="Its photos and documents are deleted too. This cannot be undone."
+              confirmLabel="Delete report"
+              tone="danger"
+              onConfirm={async () => {
+                try {
+                  await remove.mutateAsync(r.report_id)
+                } catch (error) {
+                  toast.error('Not deleted', apiErrorMessage(error))
+                  throw error
+                }
+                toast.success('Report deleted', r.report_id)
+                onClose()
+              }}
+            />
             <div className="rounded border border-line-subtle bg-surface-sunken/40 px-2 py-3">
               <ReportTimeline report={r} fmt={(d) => formatDate(d, true)} />
             </div>
@@ -525,6 +625,7 @@ export function ReportDetail({
               {r.notes && <p className="mt-2 whitespace-pre-wrap text-caption text-content-muted">{r.notes}</p>}
             </div>
             <PhotoGallery photos={r.photos ?? []} title={r.title || r.report_id} />
+            <ReportDocuments documents={r.documents} />
             <div className="space-y-1 rounded border border-line-subtle bg-surface-sunken/50 p-3 text-caption">
               <h3 className="font-semibold">Review</h3>
               {r.triaged_at && (

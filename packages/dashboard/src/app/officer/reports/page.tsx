@@ -4,13 +4,13 @@
 // Field reports: a planned observation of conditions, filed with photos, then
 // reviewed by an operator or administrator. Status changes made in the admin
 // review page show up here.
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 import { ClipboardList, FilePlus2 } from 'lucide-react'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import DistrictGlance3D from '@/components/officer/DistrictGlance3D'
-import { NotAssigned, SectionTitle } from '@/components/officer/parts'
-import { PhotoResults, ReportForm, ReportList } from '@/components/officer/reports'
+import { NotAssigned, QuickLink, SectionTitle } from '@/components/officer/parts'
+import { PhotoResults, ReportDetail, ReportForm, ReportList } from '@/components/officer/reports'
 import { useReportPin } from '@/components/officer/useReportPin'
 import Button from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Card'
@@ -21,6 +21,8 @@ function Reports() {
   const { districts, regionId, select, profile } = useSelectedDistrict()
   const search = useSearchParams()
   const [formOpen, setFormOpen] = useState(search.get('new') === '1')
+  const reportId = search.get('report')
+  const router = useRouter()
   const [photoResults, setPhotoResults] = useState<PhotoResult[]>([])
   const loc = useReportPin(districts.map((d) => d.region_id), select)
 
@@ -30,6 +32,10 @@ function Reports() {
 
   return (
     <div className="space-y-5">
+      <nav aria-label="Other report pages" className="flex flex-wrap gap-x-5 gap-y-1">
+        <QuickLink href="/officer/incidents">Report an incident</QuickLink>
+        <QuickLink href="/officer/documents">My documents</QuickLink>
+      </nav>
       {/* The same district map as the officer overview; picking a district on it fills the form. */}
       <DistrictGlance3D
         regionId={mapRegion}
@@ -86,6 +92,8 @@ function Reports() {
         </SectionTitle>
         <ReportList kind="field_report" emptyText="Field reports you submit appear here with their review status." />
       </Panel>
+      {/* ?report=<id>: opened from the bell, whichever kind of report it is. */}
+      <ReportDetail reportId={reportId} onClose={() => router.replace('/officer/reports')} />
     </div>
   )
 }

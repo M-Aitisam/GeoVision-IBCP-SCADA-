@@ -27,7 +27,7 @@ describe('PhotoGallery', () => {
     expect(dialog).toHaveTextContent('150%')
     fireEvent.keyDown(window, { key: 'ArrowRight' })
     expect(dialog).toHaveTextContent('1 / 2')
-    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 

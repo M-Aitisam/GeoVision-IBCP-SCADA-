@@ -173,7 +173,7 @@ export function CombinedRiskPanel({
                 <span className="block text-label font-medium">{HAZARD_NAME[name]}</span>
                 <span className="block text-caption text-content-subtle">
                   {h?.score == null
-                    ? h?.reason || 'Not assessed in this cycle: no score is available.'
+                    ? h?.reason || 'No score in this cycle.'
                     : part?.contribution != null
                       ? `Contributes ${signed(part.contribution)} to the combined score${part.weight != null ? ` (weight ${part.weight.toFixed(2)})` : ''}`
                       : h.reason || 'Scored, but not part of the combined score in this cycle.'}
@@ -181,7 +181,7 @@ export function CombinedRiskPanel({
               </span>
               <span className="flex shrink-0 items-center gap-2">
                 <span className="gv-numeric text-sm">{h?.score == null ? '—' : Math.round(h.score)}</span>
-                <Badge tone={levelTone(h?.level)}>{h ? levelLabel(h.level) : 'Not assessed'}</Badge>
+                <Badge tone={levelTone(h?.level)}>{levelLabel(h?.level)}</Badge>
               </span>
             </li>
           )

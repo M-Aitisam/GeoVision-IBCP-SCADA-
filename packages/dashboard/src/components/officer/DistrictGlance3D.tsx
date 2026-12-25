@@ -27,7 +27,7 @@ const LEGEND = [
   { label: 'Moderate', colour: STEP_COLOURS[2] },
   { label: 'High', colour: STEP_COLOURS[3] },
   { label: 'Critical', colour: STEP_COLOURS[4] },
-  { label: 'Not assessed', colour: STEP_COLOURS.unknown },
+  { label: 'No data', colour: STEP_COLOURS.unknown },
 ]
 
 export default function DistrictGlance3D({

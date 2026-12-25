@@ -31,7 +31,8 @@ const LAYERS = [
   { key: 'multi_hazard', label: 'Combined risk' },
   { key: 'drought', label: 'Drought' },
   { key: 'flood', label: 'Flood' },
-  { key: 'crop_stress', label: 'Agricultural stress' },
+  { key: 'crop_stress', label: 'Crop stress' },
+  { key: 'heat_stress', label: 'Heat stress' },
 ] as const
 type LayerKey = (typeof LAYERS)[number]['key']
 
@@ -41,7 +42,7 @@ const LEGEND = [
   { label: 'Moderate', colour: STEP_COLOURS[2] },
   { label: 'Severe / high', colour: STEP_COLOURS[3] },
   { label: 'Extreme / critical', colour: STEP_COLOURS[4] },
-  { label: 'Not assessed', colour: STEP_COLOURS.unknown },
+  { label: 'No data', colour: STEP_COLOURS.unknown },
 ]
 
 function RiskMap() {
@@ -78,7 +79,7 @@ function RiskMap() {
         <span>
           {cycle
             ? `Data as of ${formatDate(cycle)}.`
-            : 'No analytics cycle has scored these districts yet; every district is shown as not assessed.'}
+            : 'No analytics cycle has scored these districts yet; no level is shown.'}
         </span>
       </div>
 

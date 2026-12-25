@@ -11,7 +11,7 @@
 // authenticated API route instead.
 import { ChevronLeft, ChevronRight, ExternalLink, ImageOff, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import * as RadixDialog from '@radix-ui/react-dialog'
 
 import PhotoAnalysisBadge from './PhotoAnalysisBadge'
 import officerApi, { type ReportPhoto } from '@/services/api/officerApi'
@@ -195,23 +195,22 @@ function Lightbox({ photos, index, onIndex, onClose, title }: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-      else if (e.key === 'ArrowRight') go(1)
+      if (e.key === 'ArrowRight') go(1)
       else if (e.key === 'ArrowLeft') go(-1)
     }
     window.addEventListener('keydown', onKey)
-    const overflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = overflow
-    }
-  }, [go, onClose])
+    return () => window.removeEventListener('keydown', onKey)
+  }, [go])
 
   const p = photos[index]
   const label = `${title} photo ${index + 1} of ${count}`
-  return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={label} className="fixed inset-0 z-[1000] flex flex-col bg-black/95">
+  // A Radix dialog, so it also works on top of another one: focus, Escape and
+  // clicks belong to the topmost.
+  return (
+    <RadixDialog.Root open onOpenChange={(open) => !open && onClose()}>
+    <RadixDialog.Portal>
+    <RadixDialog.Content aria-describedby={undefined} className="fixed inset-0 z-[1000] flex flex-col bg-black/95 focus:outline-none">
+      <RadixDialog.Title className="sr-only">{label}</RadixDialog.Title>
       <div className="flex items-center justify-between px-4 py-2 text-caption text-white/80">
         <span>
           {index + 1} / {count} · uploaded by {p.uploaded_by}
@@ -245,8 +244,9 @@ function Lightbox({ photos, index, onIndex, onClose, title }: {
           ))}
         </div>
       )}
-    </div>,
-    document.body
+    </RadixDialog.Content>
+    </RadixDialog.Portal>
+    </RadixDialog.Root>
   )
 }
 

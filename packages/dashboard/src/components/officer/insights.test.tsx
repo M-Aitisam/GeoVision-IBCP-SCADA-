@@ -36,8 +36,8 @@ describe('CombinedRiskPanel', () => {
   it('marks an unscored hazard as not assessed, never as zero', () => {
     render(<CombinedRiskPanel hazards={hazards} referenceDate="2026-12-03" />)
     const flood = screen.getByText('Flood').closest('li')!
-    expect(within(flood).getByText('Not assessed')).toBeInTheDocument()
-    expect(within(flood).getByText('—')).toBeInTheDocument()
+    expect(within(flood).getAllByText('—')[0]).toBeInTheDocument()
+    expect(within(flood).getAllByText('—')[0]).toBeInTheDocument()
     expect(within(flood).queryByText('0')).not.toBeInTheDocument()
   })
 
@@ -87,6 +87,6 @@ describe('floodCheckResult', () => {
   })
   it('does not call a failed or unknown check an all-clear', () => {
     expect(floodCheckResult({ status: 'insufficient_scenes', severity: null, inundation_area_km2: null }).label).toBe('insufficient scenes')
-    expect(floodCheckResult({ status: null, severity: null, inundation_area_km2: null }).label).toBe('Not assessed')
+    expect(floodCheckResult({ status: null, severity: null, inundation_area_km2: null }).label).toBe('—')
   })
 })

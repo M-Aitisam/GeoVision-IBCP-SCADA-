@@ -4,6 +4,7 @@
 // their own approved discoveries), with navigation, accept/start, and the
 // findings report with GPS position, optional land boundary and photographs.
 import type { FeatureCollection } from 'geojson'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Bell, Camera, ClipboardCheck, Play, ThumbsUp } from 'lucide-react'
@@ -33,12 +34,14 @@ import { officerOpsApi, type InspectionDetail, type ReportIn } from '@/services/
 import { apiErrorMessage } from '@/utils/axios'
 
 const SCOPES = [
-  { key: 'active', label: 'Active' },
-  { key: 'proposals', label: 'My proposals' },
-  { key: 'closed', label: 'Closed' },
-  { key: 'all', label: 'All' },
+  { key: 'all', label: 'All', scope: 'all' },
+  { key: 'active', label: 'To do', scope: 'active' },
+  { key: 'pending', label: 'Pending approval', scope: 'proposals', keep: (s: string) => s === 'pending_approval' },
+  { key: 'approved', label: 'Approved', scope: 'proposals', keep: (s: string) => !['pending_approval', 'rejected', 'cancelled'].includes(s) },
+  { key: 'rejected', label: 'Rejected', scope: 'all', keep: (s: string) => s === 'rejected' },
+  { key: 'closed', label: 'Closed', scope: 'closed' },
 ] as const
-type Scope = (typeof SCOPES)[number]['key']
+type Tab = (typeof SCOPES)[number]
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 function Notifications() {
@@ -156,7 +159,7 @@ function ReportForm({ inspection, gps, onDone }: { inspection: InspectionDetail;
           <Field label="Severity">
             {({ id }) => (
               <Select id={id} value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })}>
-                <option value="">Not assessed</option>
+                <option value="">—</option>
                 {['low', 'moderate', 'high', 'critical'].map((s) => <option key={s} value={s}>{s}</option>)}
               </Select>
             )}
@@ -263,11 +266,11 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
 }
 
 function List({ onOpen }: { onOpen: (id: string) => void }) {
-  const [scope, setScope] = useState<Scope>('active')
-  const list = useMyInspections(scope)
+  const [tab, setTab] = useState<Tab>(SCOPES[0])
+  const list = useMyInspections(tab.scope)
   const [gpsOn, setGpsOn] = useState(false)
   const gps = useGeolocation(gpsOn)
-  const rows = list.data?.inspections ?? []
+  const rows = (list.data?.inspections ?? []).filter((i) => !('keep' in tab) || tab.keep(i.status))
   return (
     <div className="space-y-4">
       <Notifications />
@@ -275,19 +278,20 @@ function List({ onOpen }: { onOpen: (id: string) => void }) {
         <div className="flex flex-wrap items-center gap-2 border-b border-line-subtle px-3 py-2">
           <div role="tablist" aria-label="Which inspections" className="flex flex-wrap gap-1">
             {SCOPES.map((s) => (
-              <button key={s.key} role="tab" aria-selected={scope === s.key} onClick={() => setScope(s.key)}
-                className={cn('gv-press rounded-sm px-2.5 py-1 text-caption font-medium', scope === s.key ? 'bg-brand text-brand-fg' : 'text-content-muted hover:bg-surface-sunken')}>
+              <button key={s.key} role="tab" aria-selected={tab.key === s.key} onClick={() => setTab(s)}
+                className={cn('gv-press rounded-sm px-2.5 py-1 text-caption font-medium', tab.key === s.key ? 'bg-brand text-brand-fg' : 'text-content-muted hover:bg-surface-sunken')}>
                 {s.label}
               </button>
             ))}
           </div>
-          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setGpsOn((v) => !v)}>
+          <Link href="/officer/explore" className="ml-auto text-caption font-medium text-brand hover:underline">New inspection</Link>
+          <Button size="sm" variant="ghost" onClick={() => setGpsOn((v) => !v)}>
             {gpsOn ? (gps.fix ? `GPS ±${Math.round(gps.fix.accuracy ?? 0)} m` : 'Locating…') : 'Show distances'}
           </Button>
         </div>
         {gps.error && <p role="alert" className="px-4 py-2 text-caption text-sev-high">{gps.error}</p>}
         {list.isLoading ? <PanelLoading rows={6} /> : list.isError ? <ErrorState message={apiErrorMessage(list.error)} onRetry={() => list.refetch()} /> : rows.length === 0 ? (
-          <EmptyState title="Nothing here" description={scope === 'active' ? 'No inspection is assigned to you right now. New assignments appear here and in your notifications.' : 'No inspections in this list.'} />
+          <EmptyState title="Nothing here" description={tab.key === 'active' ? 'No inspection is assigned to you right now. New assignments appear here and in your notifications.' : 'No inspections in this list.'} />
         ) : (
           <ul className="divide-y divide-line-subtle">
             {rows.map((i) => {
