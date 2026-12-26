@@ -94,6 +94,8 @@ FIELD_OFFICER_PREFIX = "/officer"
 #: The one /field route open to officers: photo analysis on their own report
 #: (the handler is officer.analyze_photo, which checks the author).
 _FIELD_OFFICER_PHOTO_ANALYSIS = re.compile(r"/field/reports/[^/]+/analyze-photo")
+#: The mobile app's push set-up: the caller's own device and preferences only.
+_FIELD_OFFICER_PUSH = re.compile(r"/notifications/(subscription|devices(/[^/]+)?)")
 
 
 def field_officer_may_call(path: str) -> bool:
@@ -106,6 +108,7 @@ def field_officer_may_call(path: str) -> bool:
         or path == FIELD_OFFICER_PREFIX
         or path.startswith(FIELD_OFFICER_PREFIX + "/")
         or _FIELD_OFFICER_PHOTO_ANALYSIS.fullmatch(path) is not None
+        or _FIELD_OFFICER_PUSH.fullmatch(path) is not None
     )
 
 

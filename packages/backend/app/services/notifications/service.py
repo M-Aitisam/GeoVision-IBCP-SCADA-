@@ -51,6 +51,7 @@ from app.databases.timestampdb.notifications import (
 from app.db.models import User
 from app.intelligence import alerts as alert_rules
 from app.intelligence.analytics_service import StageResult, day_start
+from app.services.district_scope import DISTRICT_SCOPED_ROLES
 from app.services.notifications import channels
 
 logger = logging.getLogger(__name__)
@@ -153,8 +154,8 @@ async def load_subscribers(
     return [(sub, user, tokens.get(user.id, [])) for sub, user in rows]
 
 
-async def load_operator_districts(db: AsyncSession, user_ids: list[str]) -> dict[str, set[str]]:
-    """Each operator's assigned districts, one query for the whole cycle."""
+async def load_assigned_districts(db: AsyncSession, user_ids: list[str]) -> dict[str, set[str]]:
+    """Each district-bound user's districts, one query for the whole cycle."""
     if not user_ids:
         return {}
     from app.databases.timestampdb.field import OfficerDistrict
@@ -174,18 +175,18 @@ def recipients_for(
     severity: str,
     province: Optional[str],
     region_id: Optional[str] = None,
-    operator_districts: Optional[dict[str, set[str]]] = None,
+    assigned_districts: Optional[dict[str, set[str]]] = None,
 ) -> list[Recipient]:
     """Filter pre-loaded subscribers down to those who asked for this alert.
 
-    Operators are district-bound: when `operator_districts` is given, an
-    operator only hears about alerts in their own district (an unassigned
-    operator hears about none), whatever their subscription says.
+    Operators and field officers are district-bound: when `assigned_districts`
+    is given, they only hear about alerts in their own districts (an unassigned
+    one hears about none), whatever their subscription says.
     """
     def district_ok(user: User) -> bool:
-        if operator_districts is None or user.role != "operator":
+        if assigned_districts is None or user.role not in DISTRICT_SCOPED_ROLES:
             return True
-        return region_id is not None and region_id in operator_districts.get(user.id, set())
+        return region_id is not None and region_id in assigned_districts.get(user.id, set())
 
     return [
         Recipient(
@@ -203,6 +204,24 @@ def recipients_for(
         )
         and district_ok(user)
     ]
+
+
+async def push_to_user(db: AsyncSession, user_id: Optional[str], *, title: str, body: str, data: dict[str, str]) -> None:
+    """Best-effort push to one account that switched push on. Never raises: the
+    action being reported has already been saved."""
+    if not user_id or not channels.channel_status()["push"]["configured"]:
+        return
+    try:
+        tokens = (await db.execute(
+            select(DeviceToken.token)
+            .join(AlertSubscription, AlertSubscription.user_id == DeviceToken.user_id)
+            .where(DeviceToken.user_id == user_id, DeviceToken.is_active.is_(True),
+                   AlertSubscription.push_enabled.is_(True))
+        )).scalars().all()
+        for token in tokens:
+            await channels.send_push(token=token, title=title, body=body, data=data)
+    except Exception:  # noqa: BLE001
+        logger.exception("push to user %s failed", user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -456,8 +475,8 @@ async def dispatch_notifications(
 
     sent = failed = skipped = 0
     considered = 0
-    operator_districts = await load_operator_districts(
-        db, [user.id for _sub, user, _tokens in subscribers if user.role == "operator"]
+    assigned_districts = await load_assigned_districts(
+        db, [user.id for _sub, user, _tokens in subscribers if user.role in DISTRICT_SCOPED_ROLES]
     )
 
     for alert in alerts:
@@ -467,7 +486,7 @@ async def dispatch_notifications(
             severity=alert.severity,
             province=alert.province,
             region_id=alert.region_id,
-            operator_districts=operator_districts,
+            assigned_districts=assigned_districts,
         )
         if not recipients:
             continue

@@ -38,7 +38,7 @@ from app.api.v1.endpoints.events import _report_json
 from app.core.cache import OFFICER_PREFIX, cached_value, invalidate
 from app.core.config import settings
 from app.core.deps import FIELD_OFFICER, get_current_user, require_admin, require_field_officer
-from app.databases.timestampdb.events import FieldReport, RegionGeometryStats
+from app.databases.timestampdb.events import AlertHistory, FieldReport, RegionGeometryStats
 from app.databases.timestampdb.field import (
     AlertRead, FieldReportDocument, FieldReportPhoto, FieldReportRead, OfficerDistrict,
 )
@@ -455,6 +455,25 @@ async def _mark_read(db: AsyncSession, user: User, alert_ids: list[str]) -> int:
     return len(new)
 
 
+@router.get("/alerts/{alert_id}")
+async def officer_alert(alert_id: str, db: AsyncSession = Depends(get_db),
+                        user: User = Depends(require_field_officer)):
+    """One alert of the officer's districts, with every status change it went through."""
+    alert = await db.scalar(select(Alert).where(Alert.alert_id == alert_id))
+    if alert is None or alert.region_id not in await assigned_region_ids(db, user):
+        raise HTTPException(status_code=404, detail="no such alert")
+    read = await db.scalar(select(AlertRead.read_at).where(AlertRead.alert_id == alert_id, AlertRead.user_id == user.id))
+    history = (await db.execute(
+        select(AlertHistory).where(AlertHistory.alert_id == alert_id).order_by(AlertHistory.occurred_at)
+    )).scalars().all()
+    return {
+        "alert": {**intelligence_api._alert_json(alert), "read": read is not None, "read_at": _iso(read)},
+        "history": [{"at": _iso(h.occurred_at), "from": h.from_status, "to": h.to_status,
+                     "actor": h.actor, "note": h.note} for h in history],
+        "disclaimer": intelligence_api.DISCLAIMER,
+    }
+
+
 @router.post("/alerts/{alert_id}/read")
 async def mark_alert_read(alert_id: str, db: AsyncSession = Depends(get_db),
                           user: User = Depends(require_field_officer)):
@@ -692,7 +711,29 @@ async def report_detail(report_id: str, db: AsyncSession = Depends(get_db),
     )).scalars().all()
     return {"report": {**_report_json(report),
                        "photos": [_photo_json(p, signed.get(p.storage_path)) for p in photos],
-                       "documents": await _documents_json(documents)}}
+                       "documents": await _documents_json(documents),
+                       "history": await report_history(db, report_id)}}
+
+
+async def report_history(db: AsyncSession, report_id: str) -> list[dict[str, Any]]:
+    """The report's audit trail, oldest first."""
+    rows = (await db.execute(
+        select(AuditLog)
+        .where(AuditLog.entity_type == "field_report", AuditLog.entity_id == report_id)
+        .order_by(AuditLog.occurred_at)
+    )).scalars().all()
+    return [
+        {
+            "at": _iso(r.occurred_at),
+            "actor": r.actor,
+            "actor_role": r.actor_role,
+            "action": r.action,
+            "from": (r.detail or {}).get("from"),
+            "to": (r.detail or {}).get("to"),
+            "note": (r.detail or {}).get("note"),
+        }
+        for r in rows
+    ]
 
 
 async def _documents_json(documents: Iterable[FieldReportDocument]) -> list[dict[str, Any]]:
@@ -761,6 +802,27 @@ async def get_document(report_id: str, doc_id: int, db: AsyncSession = Depends(g
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.filename)}",
                              "Cache-Control": "private, max-age=3600",
                              "X-Content-Type-Options": "nosniff"})
+
+
+@router.delete("/reports/{report_id}/documents/{doc_id}")
+async def delete_document(report_id: str, doc_id: int, db: AsyncSession = Depends(get_db),
+                          user: User = Depends(require_field_officer)):
+    """Remove a document from the officer's own report while it is still pending."""
+    await _own_pending_report(db, user, report_id)
+    document = await db.scalar(select(FieldReportDocument).where(FieldReportDocument.id == doc_id,
+                                                                FieldReportDocument.report_id == report_id))
+    if document is None:
+        raise HTTPException(status_code=404, detail="no such document")
+    path = document.storage_path
+    await db.execute(delete(FieldReportDocument).where(FieldReportDocument.id == doc_id))
+    db.add(AuditLog(actor=user.username, actor_role=user.role, action="field_report.document_delete",
+                    entity_type="field_report", entity_id=report_id, detail={"note": document.filename}))
+    await db.commit()
+    try:
+        await field_photos.delete(path, bucket=settings.FIELD_DOCUMENT_BUCKET)
+    except field_photos.PhotoStorageUnavailable as exc:
+        logger.warning("file %s of report %s not removed: %s", path, report_id, exc)
+    return {"id": doc_id, "deleted": True}
 
 
 # ---------------------------------------------------------------- notifications

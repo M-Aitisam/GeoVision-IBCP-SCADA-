@@ -1,0 +1,27 @@
+name: geovision_field_officer
+description: GeoVision AI Field Officer Mobile App
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dio: ^5.4.0
+  flutter_secure_storage: ^9.0.0
+  # The captcha is an SVG image, which Flutter cannot draw by itself.
+  flutter_svg: ^2.0.9
+  image_picker: ^1.0.4
+  geolocator: ^10.1.0
+  intl: ^0.19.0
+
+  material_ui: any
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true

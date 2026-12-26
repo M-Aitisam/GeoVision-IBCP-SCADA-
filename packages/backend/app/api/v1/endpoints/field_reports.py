@@ -29,7 +29,9 @@ from app.api.v1.endpoints.events import (
     ALERT_TRANSITIONS,
     _report_json,
 )
-from app.api.v1.endpoints.officer import analyze_photo, attachment_counts, mark_reports_read
+from app.api.v1.endpoints.officer import (
+    STATUS_MESSAGE, analyze_photo, attachment_counts, mark_reports_read, report_history,
+)
 from app.core.cache import ALERTS_PREFIX, invalidate
 from app.core.deps import get_current_user, require_operator
 from app.databases.timestampdb.events import AlertHistory, FieldReport, HazardEvent, RegionGeometryStats
@@ -42,6 +44,7 @@ from app.db.database import get_db
 from app.db.models import User
 from app.intelligence.analytics_service import live_alert_clause
 from app.services import field_alerts
+from app.services.notifications.service import push_to_user
 from app.services.district_scope import Scope, district_scope, narrow, require_in_scope, scope_clause
 from app.services import report_workflow as workflow
 
@@ -493,26 +496,6 @@ def _actions_json(report: FieldReport, role: Optional[str]) -> list[dict[str, An
     ]
 
 
-async def _history(db: AsyncSession, report_id: str) -> list[dict[str, Any]]:
-    rows = (await db.execute(
-        select(AuditLog)
-        .where(AuditLog.entity_type == "field_report", AuditLog.entity_id == report_id)
-        .order_by(AuditLog.occurred_at)
-    )).scalars().all()
-    return [
-        {
-            "at": r.occurred_at.isoformat() if r.occurred_at else None,
-            "actor": r.actor,
-            "actor_role": r.actor_role,
-            "action": r.action,
-            "from": (r.detail or {}).get("from"),
-            "to": (r.detail or {}).get("to"),
-            "note": (r.detail or {}).get("note"),
-        }
-        for r in rows
-    ]
-
-
 @router.get("/{report_id}")
 async def report_detail(
     report_id: str,
@@ -537,7 +520,7 @@ async def report_detail(
             "centroid_lon": region.centroid_lon if region else None,
         },
         "actions": _actions_json(report, user.role),
-        "history": await _history(db, report_id),
+        "history": await report_history(db, report_id),
         "states": list(workflow.STATES),
     }
 
@@ -602,6 +585,14 @@ async def _apply(db: AsyncSession, report: FieldReport, user: User, action_name:
     return alert_id
 
 
+async def _tell_officer(db: AsyncSession, report: FieldReport) -> None:
+    """Push the reviewer's move to the officer's phone; the app opens the report from `report_id`."""
+    title = report.title or report.report_id
+    note = report.review_notes if report.last_action in ("confirm", "reject", "return") else report.triage_notes
+    await push_to_user(db, report.reporter_user_id, title=f"{title} {STATUS_MESSAGE[report.last_action]}",
+                       body=note or "", data={"kind": "report", "report_id": report.report_id})
+
+
 async def _reviewable(db: AsyncSession, report_id: str, scope: Scope) -> FieldReport:
     """The report, locked for a change, if it is in the reviewer's districts."""
     report = await db.scalar(select(FieldReport).where(FieldReport.report_id == report_id).with_for_update())
@@ -628,6 +619,7 @@ async def transition_report(
     report = await _reviewable(db, report_id, scope)
     alert_id = await _apply(db, report, user, request.action, request.note)
     await db.commit()
+    await _tell_officer(db, report)
     if alert_id:
         await invalidate(ALERTS_PREFIX)
     return {
@@ -676,6 +668,7 @@ async def bulk_decision(
             for step in steps:
                 raised = bool(await _apply(db, report, user, step, request.note)) or raised
             await db.commit()
+            await _tell_officer(db, report)
             done.append({"report_id": report_id, "status": report.verification_status})
     if raised:
         await invalidate(ALERTS_PREFIX)
