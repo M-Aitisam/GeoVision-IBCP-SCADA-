@@ -233,9 +233,19 @@ function itemsFor(role: string | null | undefined): NavItem[] {
   return (role ?? '').toLowerCase() === 'operator' ? OPERATOR_ITEMS : READER_ITEMS
 }
 
+/** Managing accounts and the system itself, as opposed to watching the districts. */
+const ADMINISTRATION = new Set([
+  '/admin/users',
+  '/admin/field-reports',
+  '/admin/settings',
+  '/admin/audit-logs',
+  '/admin/data-quality',
+  '/admin/alerts/settings',
+])
+
 /**
- * The sidebar for a role. A null or unknown role gets the read-only list, the
- * safe direction to fail.
+ * The sidebar for a role, in two sections: Menu and Administration. A null or
+ * unknown role gets the read-only list, the safe direction to fail.
  *
  * `allowedKeys` are the page keys this account may see, from
  * /admin/settings/my-pages, or null while they are not yet known. Not-yet-known
@@ -248,7 +258,12 @@ export function visibleSections(role: string | null | undefined, allowedKeys?: A
     // With the admin dashboard withheld, Home is the shared one.
     .map((item) => (item.href === '/admin' && !visible(item) ? HOME : item))
     .filter(visible)
-  return items.length > 0 ? [{ label: 'Menu', items }] : []
+  // Reviewing reports is an operator's daily work, not administration.
+  const administers = (i: NavItem) => ADMINISTRATION.has(i.href) && (isAdmin(role) || i.href !== '/admin/field-reports')
+  return [
+    { label: 'Menu', items: items.filter((i) => !administers(i)) },
+    { label: 'Administration', items: items.filter(administers) },
+  ].filter((s) => s.items.length > 0)
 }
 
 /** Every page this role may open, for the search: the sidebar first, then the rest. */

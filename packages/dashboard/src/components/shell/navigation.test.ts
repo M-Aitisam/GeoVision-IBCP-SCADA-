@@ -12,7 +12,7 @@ const hrefs = (role: string | null | undefined) =>
   visibleSections(role).flatMap((s) => s.items.map((i) => i.href))
 
 describe('the menu', () => {
-  it('is one flat list, in this order', () => {
+  it('lists its entries in this order', () => {
     expect(names('admin')).toEqual([
       'Home',
       'Map',
@@ -97,6 +97,13 @@ describe('visibleSections', () => {
 
   it('still shows the shared entries to a viewer', () => {
     expect(names('viewer')).toEqual(['Home', 'Map', 'Forecast', 'Alerts', 'Districts'])
+  })
+
+  it('groups what administers the system apart from what watches the districts', () => {
+    const sections = (role: string) => visibleSections(role).map((s) => [s.label, s.items.length])
+    expect(sections('super_admin')).toEqual([['Menu', 5], ['Administration', 5]])
+    expect(sections('operator')).toEqual([['Menu', 3], ['Administration', 2]])
+    expect(sections('field_officer')).toEqual([['Menu', 10]])
   })
 
   it('drops sections that end up empty rather than rendering a bare heading', () => {

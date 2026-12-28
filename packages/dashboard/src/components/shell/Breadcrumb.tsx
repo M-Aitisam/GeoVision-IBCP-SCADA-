@@ -1,7 +1,7 @@
 // packages/dashboard/src/components/shell/Breadcrumb.tsx
 'use client'
 
-// The trail in the top bar: GeoVision AI / Alerts.
+// The trail above every page's heading: Home > Admin > Users.
 //
 // Derived from the pathname against the navigation definition rather than from a
 // prop each page passes, so a page cannot disagree with the sidebar about where
@@ -14,9 +14,9 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
 
-import { ADMIN_ITEMS, ADMIN_PAGES, ML_ITEMS, navPath } from './navigation'
+import { ADMIN_ITEMS, ADMIN_PAGES, ML_ITEMS, navPath, OFFICER_ITEMS } from './navigation'
 
-export const ROOT_LABEL = 'GeoVision AI'
+export const ROOT_LABEL = 'Home'
 
 interface Crumb {
   label: string
@@ -39,16 +39,22 @@ export function crumbsFor(pathname: string | null): Crumb[] {
   const trail: Crumb[] = [{ label: ROOT_LABEL, href: '/dashboard' }]
 
   // No segment to name: the root itself, or a null pathname during the first
-  // client render. Falling through would append titleise('/'), which is the
-  // product name again, giving "GeoVision AI / GeoVision AI".
+  // client render. Falling through would name the root twice.
   if (path === '/') return [{ label: ROOT_LABEL }]
 
-  // Admin pages sit under an Administration parent, so the trail reads
-  // GeoVision AI / Administration / Users rather than hiding the section.
+  // Field officers have a home of their own, and never leave /officer.
+  if (path === '/officer') return [{ label: ROOT_LABEL }]
+  if (path.startsWith('/officer/')) {
+    const item = OFFICER_ITEMS.find((i) => i.href === path)
+    return [{ label: ROOT_LABEL, href: '/officer' }, { label: item?.name ?? titleise(path) }]
+  }
+
+  // Admin pages sit under an Admin parent, so the trail reads
+  // Home > Admin > Users rather than hiding the section.
   if (path.startsWith('/admin')) {
     const isRoot = path === '/admin'
-    trail.push({ label: 'Administration', href: isRoot ? undefined : '/admin' })
-    // ML pages: Administration / ML Intelligence / <page>.
+    trail.push({ label: 'Admin', href: isRoot ? undefined : '/admin' })
+    // ML pages: Admin > ML Intelligence > <page>.
     if (path.startsWith('/admin/model-performance')) {
       const isMlRoot = path === '/admin/model-performance'
       trail.push({ label: 'ML Intelligence', href: isMlRoot ? undefined : '/admin/model-performance' })
@@ -74,8 +80,7 @@ export function crumbsFor(pathname: string | null): Crumb[] {
     items.find((i) => !/[?#]/.test(i.href) && navPath(i.href) === path) ??
     items.find((i) => navPath(i.href) === path)
   if (match) {
-    // /dashboard *is* the root crumb; a trail of "GeoVision AI / Overview"
-    // would be one step of nothing.
+    // /dashboard *is* the root crumb.
     if (path === '/dashboard') return [{ label: ROOT_LABEL }]
     return [...trail, { label: match.name }]
   }
@@ -113,7 +118,7 @@ export default function Breadcrumb() {
                   aria-current={last ? 'page' : undefined}
                   className={
                     last
-                      ? 'truncate text-sm font-semibold tracking-tight text-content'
+                      ? 'truncate text-label font-medium text-content'
                       : 'truncate text-label text-content-muted'
                   }
                 >

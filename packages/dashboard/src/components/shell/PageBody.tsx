@@ -4,7 +4,7 @@
 // and vertical rhythm.
 //
 // Before this, thirteen pages each repeated their own wrapper, and they had
-// drifted into three different content widths (`max-w-shell`, `max-w-6xl`,
+// drifted into three different content widths (`max-w-content`, `max-w-6xl`,
 // `max-w-5xl`) — so moving between Overview, Trends and Flood shifted the left
 // edge of the content. Ten of them also re-applied `px-4 py-4` inside the
 // `p-4` that AppShell's <main> already provides, doubling the gutter on exactly
@@ -44,7 +44,7 @@ export default function PageBody({
     <div
       className={cn(
         'mx-auto w-full',
-        width === 'narrow' ? 'max-w-6xl' : 'max-w-shell',
+        width === 'narrow' ? 'max-w-6xl' : 'max-w-content',
         layout === 'stack' && 'space-y-4',
         className
       )}

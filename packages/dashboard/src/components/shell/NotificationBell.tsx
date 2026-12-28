@@ -87,17 +87,14 @@ export default function NotificationBell() {
           open && 'bg-surface-sunken text-content'
         )}
       >
-        <Bell className="h-4 w-4" aria-hidden="true" />
+        <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
         {unread > 0 && (
           // The number is in the accessible label above, so both are hidden from readers.
           <>
-            <span aria-hidden="true" data-testid="bell-blink" className="absolute right-1 top-1 flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sev-critical opacity-75 motion-reduce:animate-none" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-sev-critical ring-2 ring-surface" />
-            </span>
+            <span aria-hidden="true" data-testid="bell-blink" className="absolute right-0.5 top-0.5 h-4 w-4 animate-ping rounded-full bg-sev-critical opacity-60 motion-reduce:hidden" />
             <span
               aria-hidden="true"
-              className="gv-numeric absolute -bottom-0.5 -right-0.5 min-w-[1rem] rounded-full bg-sev-critical px-1 text-center text-[0.625rem] font-semibold leading-4 text-white"
+              className="gv-numeric absolute right-0.5 top-0.5 min-w-[1rem] rounded-full bg-sev-critical px-1 text-center text-[0.625rem] font-semibold leading-4 text-content-inverse"
             >
               {unread > 9 ? '9+' : unread}
             </span>
