@@ -72,12 +72,16 @@ module.exports = {
       borderRadius: {
         DEFAULT: 'var(--gv-radius)',
         sm: 'var(--gv-radius-sm)',
+        md: 'var(--radius-md)',
         lg: 'var(--gv-radius-lg)',
+        xl: 'var(--radius-xl)',
       },
       boxShadow: {
         sm: 'var(--gv-shadow-sm)',
         DEFAULT: 'var(--gv-shadow)',
+        md: 'var(--shadow-md)',
         lg: 'var(--gv-shadow-lg)',
+        xl: 'var(--shadow-xl)',
       },
       fontFamily: {
         // Plus Jakarta Sans, loaded in layout.tsx via next/font. The fallback
@@ -106,6 +110,10 @@ module.exports = {
         label: ['max(0.75rem, 12.5px)', { lineHeight: '1.125rem' }],
         xs: ['max(0.75rem, 12px)', { lineHeight: '1rem' }],
         sm: ['max(0.875rem, 13px)', { lineHeight: '1.25rem' }],
+        // The heading scale from styles/design-system.css.
+        h1: ['var(--font-h1)', { lineHeight: '1.2', fontWeight: '700', letterSpacing: '-0.02em' }],
+        h2: ['var(--font-h2)', { lineHeight: '1.3', fontWeight: '600' }],
+        h3: ['var(--font-h3)', { lineHeight: '1.4', fontWeight: '600' }],
         // Named steps for the product type scale. Sizes are expressed in rem
         // against the app's 80% root (see tokens.css), so the rendered pixel
         // value is the blueprint's figure: page-title at 2rem x 0.8 x 16px =
@@ -122,10 +130,11 @@ module.exports = {
         'display-sm': ['clamp(1.75rem, 3.5vw, 2.5rem)', { lineHeight: '1.15', letterSpacing: '-0.02em' }],
       },
       spacing: {
-        // 8px system extensions for shell geometry.
-        header: '3.5rem',
-        sidebar: '15rem',
-        'sidebar-collapsed': '3.5rem',
+        // Shell geometry, in px: the app's root size is 90%, so 3.5rem would
+        // come out at 50px.
+        header: '56px',
+        sidebar: '240px',
+        'sidebar-collapsed': '56px',
       },
       transitionTimingFunction: {
         gv: 'var(--gv-ease)',
@@ -143,6 +152,7 @@ module.exports = {
       },
       maxWidth: {
         shell: '120rem',
+        content: '1440px',
       },
     },
   },

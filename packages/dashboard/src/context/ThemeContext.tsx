@@ -3,7 +3,9 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 
-type Theme = 'light' | 'dark' | 'system'
+import { THEME_STORAGE_KEY } from '@/lib/themeScript'
+
+export type Theme = 'light' | 'dark' | 'system'
 
 interface ThemeContextType {
   theme: Theme
@@ -17,7 +19,7 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 // v2: the light green theme. The old key held an automatic 'system' value for
 // every visitor, which kept dark-OS users in dark mode; a new key starts
 // everyone on light once, and an explicit choice is remembered from then on.
-const STORAGE_KEY = 'ibcp-theme-preference-v2'
+const STORAGE_KEY = THEME_STORAGE_KEY
 
 function resolve(theme: Theme): 'light' | 'dark' {
   if (theme === 'system') {
@@ -86,4 +88,9 @@ export function useTheme() {
     throw new Error('useTheme must be used within a ThemeProvider')
   }
   return context
+}
+
+/** The theme, or null outside a provider. For shared pieces that only offer it. */
+export function useOptionalTheme(): ThemeContextType | null {
+  return useContext(ThemeContext) ?? null
 }

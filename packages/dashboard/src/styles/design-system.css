@@ -1,0 +1,109 @@
+/* packages/dashboard/src/styles/design-system.css
+ *
+ * The design system's public token names: type, spacing, colour, elevation,
+ * radius and motion.
+ *
+ * Colour values are not repeated here. Each name points at the --gv-* token in
+ * tokens.css, which holds the light and dark values, so a palette change still
+ * happens in one place and the two names can never disagree.
+ *
+ * Every colour is an HSL triplet: use it as hsl(var(--surface) / 0.6).
+ * In JSX, reach for the Tailwind names (bg-surface, text-h1, shadow-md).
+ */
+
+:root {
+  /* ---- Type ------------------------------------------------------------- */
+  --font-display: 3rem;
+  --font-h1: 2rem;
+  --font-h2: 1.5rem;
+  --font-h3: 1.25rem;
+  --font-body: 0.9375rem;
+  --font-caption: 0.75rem;
+  --font-mono: 0.875rem;
+
+  /* ---- Spacing: the 4px scale ------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---- Surfaces and text ------------------------------------------------- */
+  --canvas: var(--gv-canvas);
+  --surface: var(--gv-surface);
+  --surface-raised: var(--gv-surface-raised);
+  --border: var(--gv-border);
+  --border-strong: var(--gv-border-strong);
+  --border-subtle: var(--gv-border-subtle);
+  --text: var(--gv-text);
+  --text-muted: var(--gv-text-muted);
+  --text-subtle: var(--gv-text-subtle);
+  --text-inverse: var(--gv-text-inverse);
+
+  /* ---- Brand, severity, domain ------------------------------------------- */
+  --brand: var(--gv-primary);
+  --brand-hover: var(--gv-primary-hover);
+  --brand-fg: var(--gv-primary-fg);
+  --ok: var(--gv-ok);
+  --ok-soft: var(--gv-ok-soft);
+  --watch: var(--gv-watch);
+  --watch-soft: var(--gv-watch-soft);
+  --high: var(--gv-high);
+  --high-soft: var(--gv-high-soft);
+  --critical: var(--gv-critical);
+  --critical-soft: var(--gv-critical-soft);
+  --disaster: var(--gv-domain-disaster);
+  --agriculture: var(--gv-domain-agriculture);
+  --water: var(--gv-domain-water);
+
+  /* ---- Elevation ---------------------------------------------------------- */
+  --shadow-sm: var(--gv-shadow-sm);
+  --shadow-md: var(--gv-shadow);
+  --shadow-lg: var(--gv-shadow-lg);
+  --shadow-xl: 0 24px 64px hsl(150 30% 20% / 0.2);
+
+  /* ---- Radius --------------------------------------------------------------- */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+
+  /* ---- Motion ----------------------------------------------------------------- */
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-slow: 300ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme='dark'],
+.dark {
+  --shadow-xl: 0 24px 64px hsl(0 0% 0% / 0.65);
+}
+
+/* The page behind the app. Without this the area shown while a page loads, or
+ * when it is pulled past its edge, was a different colour from the canvas. */
+html,
+body {
+  background-color: hsl(var(--gv-canvas));
+  color: hsl(var(--gv-text));
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--gv-border-strong));
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--gv-text-subtle));
+}
+
+/* A table that scrolls inside its panel, so its header row can stay in view. */
+.gv-scroll-table {
+  max-height: min(70vh, 44rem);
+  overflow: auto;
+}
