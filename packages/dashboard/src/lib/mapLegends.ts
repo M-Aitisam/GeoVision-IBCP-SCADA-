@@ -7,6 +7,8 @@
 //
 // A layer with nothing to show gets a legend that says so and why, and no
 // colour swatches: a colour key for an empty layer would read as a claim.
+import { HEAT_STOPS } from './mapPoints'
+import { STEP_COLOURS } from './severity'
 import type { LayerHeight, LayerView, LegendItem } from './hazardLayers'
 
 export type { LegendItem }
@@ -86,6 +88,33 @@ export function floodExtentLegend({
     ],
     // The extent is a single class; there is no depth or intensity to grade.
     note: 'Land that is newly under water. Rivers and lakes are not drawn. Shows where water is, not how deep.',
+  }
+}
+
+/** Legend for the numbered markers and the heatmap. */
+export function pointsLegend({ alerts, reports, markers, heat }: { alerts: number; reports: number; markers: boolean; heat: boolean }): MapLegendSpec | null {
+  const n = alerts + reports
+  if (n === 0 || (!markers && !heat)) return null
+  const what = [alerts && `${alerts} active alert${alerts === 1 ? '' : 's'}`, reports && `${reports} field report${reports === 1 ? '' : 's'}`].filter(Boolean).join(', ')
+  return {
+    id: 'points',
+    heading: 'Alerts and reports',
+    subtitle: what,
+    status: 'ok',
+    kind: 'categorical',
+    items: markers
+      ? [
+          { label: 'Low', colour: STEP_COLOURS[0] },
+          { label: 'Watch', colour: STEP_COLOURS[1] },
+          { label: 'Moderate', colour: STEP_COLOURS[2] },
+          { label: 'High', colour: STEP_COLOURS[3] },
+          { label: 'Critical', colour: STEP_COLOURS[4] },
+        ]
+      : [
+          { label: 'Few', colour: HEAT_STOPS[0][1] },
+          { label: 'Many', colour: HEAT_STOPS[HEAT_STOPS.length - 1][1] },
+        ],
+    note: markers ? 'A number is how many are at that place.' : undefined,
   }
 }
 

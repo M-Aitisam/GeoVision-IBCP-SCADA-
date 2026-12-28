@@ -22,6 +22,8 @@ import { CircleMarker, GeoJSON, MapContainer, Pane, Popup, Tooltip, useMap } fro
 
 import Basemap from '@/components/map/Basemap'
 import type { BasemapStyle } from '@/components/map/basemapUrls'
+import { ClusterMarkers, HeatLayer } from '@/components/map/PointsLayer'
+import type { MapPoint } from '@/lib/mapPoints'
 
 import { STEP_COLOURS } from '@/lib/severity'
 
@@ -175,6 +177,10 @@ export interface ChoroplethMapProps {
   outline?: boolean
   /** Centre and zoom here on open, with a marker, instead of fitting the country. */
   focusPoint?: FocusPoint | null
+  /** Alerts and reports, grouped into numbered markers. */
+  points?: MapPoint[]
+  /** Where points are densest, under the markers. */
+  heat?: MapPoint[]
 }
 
 export interface MapOverlay {
@@ -222,6 +228,8 @@ export default function ChoroplethMap({
   boundaries = true,
   outline = false,
   focusPoint = null,
+  points,
+  heat,
 }: ChoroplethMapProps) {
   const safe = useMemo(() => renderableFeatures(geojson), [geojson])
   const safeOverlay = useMemo(
@@ -314,6 +322,8 @@ export default function ChoroplethMap({
             />
           </Pane>
         )}
+        {heat && heat.length > 0 && <HeatLayer points={heat} />}
+        {points && points.length > 0 && <ClusterMarkers points={points} />}
         <FitCountry geojson={safe} disabled={Boolean(focusPoint)} />
         {overlay?.fitToOverlay && safeOverlay && safeOverlay.features.length > 0 && (
           <FitOverlay geojson={safeOverlay} fitKey={overlay.key} maxZoom={overlay.fitToOverlay.maxZoom} />

@@ -32,12 +32,15 @@ import type {
 } from 'maplibre-gl'
 import { Box, Compass, Maximize2, RotateCcw, RotateCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { basemapSpec, useResolvedTheme, type BasemapStyle } from '@/components/map/basemapUrls'
-import type { MapOverlay, RegionProps } from '@/components/map/ChoroplethMap'
+import type { FocusPoint, MapOverlay, RegionProps } from '@/components/map/ChoroplethMap'
+import PointPopup from '@/components/map/PointPopup'
 import { boundsOf, deriveBorders, districtsFrom, labelPoints } from '@/lib/districtGeometry'
 import type { LayerHeight } from '@/lib/hazardLayers'
 import { columnHeight, heightDomain, NO_VALUE_SLAB_M, TERRAIN_EXAGGERATION, TERRAIN_TILES } from '@/lib/map3d'
+import { clusterColour, clusterPoints, HEAT_RADIUS, HEAT_STOPS, heatWeight, isOneSpot, markerInk, type MapPoint } from '@/lib/mapPoints'
 import { STEP_COLOURS } from '@/lib/severity'
 
 const TERRAIN_ATTRIBUTION =
@@ -92,6 +95,12 @@ export interface DistrictMap3DProps {
   fillOpacity?: number
   /** Draw district and province boundary lines (the national outline stays). */
   boundaries?: boolean
+  /** Alerts and reports, grouped into numbered markers. */
+  points?: MapPoint[]
+  /** Where points are densest. */
+  heat?: MapPoint[]
+  /** A place to fly to and mark, such as the reader's own position. */
+  focusPoint?: FocusPoint | null
 }
 
 function prefersReducedMotion(): boolean {
@@ -138,6 +147,9 @@ export default function DistrictMap3D({
   basemap = 'default',
   fillOpacity = 0.78,
   boundaries = true,
+  points,
+  heat,
+  focusPoint = null,
 }: DistrictMap3DProps) {
   const container = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -598,6 +610,96 @@ export default function DistrictMap3D({
     hadSelection.current = Boolean(bbox)
   }, [ready, selectedId, bboxById, countryBounds])
 
+  // ---- alerts and reports, grouped into numbered markers --------------------------------
+  const [opened, setOpened] = useState<{ el: HTMLDivElement; points: MapPoint[] } | null>(null)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready || !points?.length) return
+    const drawn: maplibregl.Marker[] = []
+    const popup = new maplibregl.Popup({ offset: 14, maxWidth: '260px' })
+    popup.on('close', () => setOpened(null))
+
+    const draw = () => {
+      for (const marker of drawn.splice(0)) marker.remove()
+      // MapLibre tiles are 512px, so its zoom 5 is the flat map's zoom 6.
+      for (const cluster of clusterPoints(points, map.getZoom() + 1)) {
+        const n = cluster.points.length
+        const colour = clusterColour(cluster)
+        const size = n === 1 ? 16 : Math.min(44, 26 + n)
+        const el = document.createElement('button')
+        el.type = 'button'
+        el.setAttribute('aria-label', n === 1 ? cluster.points[0].label : `${n} alerts and reports`)
+        el.textContent = n > 1 ? String(n) : ''
+        el.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${colour};color:${markerInk(colour)};border:2px solid #fff;box-shadow:0 1px 4px rgb(0 0 0/.4);font-size:12px;font-weight:600;cursor:pointer`
+        el.addEventListener('click', (e) => {
+          // Not also a click on the district underneath.
+          e.stopPropagation()
+          if (n === 1 || isOneSpot(cluster)) {
+            const content = document.createElement('div')
+            popup.setLngLat([cluster.lng, cluster.lat]).setDOMContent(content).addTo(map)
+            setOpened({ el: content, points: cluster.points })
+            return
+          }
+          const bounds = new maplibregl.LngLatBounds()
+          for (const p of cluster.points) bounds.extend([p.lng, p.lat])
+          map.fitBounds(bounds, { padding: 90, maxZoom: 13, duration: prefersReducedMotion() ? 0 : 900 })
+        })
+        drawn.push(new maplibregl.Marker({ element: el }).setLngLat([cluster.lng, cluster.lat]).addTo(map))
+      }
+    }
+    draw()
+    map.on('zoomend', draw)
+    return () => {
+      map.off('zoomend', draw)
+      popup.remove()
+      for (const marker of drawn) marker.remove()
+    }
+  }, [ready, points])
+
+  // ---- heatmap ------------------------------------------------------------------------------
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready || !heat?.length) return
+    map.addSource('heat', {
+      type: 'geojson',
+      data: {
+        type: 'FeatureCollection',
+        features: heat.map((p) => ({ type: 'Feature', properties: { weight: heatWeight(p) }, geometry: { type: 'Point', coordinates: [p.lng, p.lat] } })),
+      },
+    })
+    map.addLayer({
+      id: 'heat',
+      type: 'heatmap',
+      source: 'heat',
+      paint: {
+        'heatmap-weight': ['get', 'weight'],
+        'heatmap-radius': HEAT_RADIUS,
+        'heatmap-opacity': 0.8,
+        'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(56,189,248,0)', ...HEAT_STOPS.flat()] as never,
+      },
+    })
+    return () => {
+      // The map itself may be gone first, when the page is left.
+      if (mapRef.current !== map) return
+      if (map.getLayer('heat')) map.removeLayer('heat')
+      if (map.getSource('heat')) map.removeSource('heat')
+    }
+  }, [ready, heat])
+
+  // ---- a marked place -------------------------------------------------------------------------
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready || !focusPoint) return
+    const el = document.createElement('div')
+    el.className = 'whitespace-nowrap rounded-full bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white ring-2 ring-white'
+    el.textContent = focusPoint.label
+    const marker = new maplibregl.Marker({ element: el }).setLngLat([focusPoint.lng, focusPoint.lat]).addTo(map)
+    map.flyTo({ center: [focusPoint.lng, focusPoint.lat], zoom: focusPoint.zoom ?? 9, duration: prefersReducedMotion() ? 0 : 1400 })
+    return () => {
+      marker.remove()
+    }
+  }, [ready, focusPoint])
+
   // ---- camera buttons ----------------------------------------------------------------------
   const ease = (opts: maplibregl.EaseToOptions) =>
     mapRef.current?.easeTo({ ...opts, duration: prefersReducedMotion() ? 0 : 900 })
@@ -628,6 +730,7 @@ export default function DistrictMap3D({
 
   return (
     <div role="region" aria-label={ariaLabel} className="relative h-full w-full">
+      {opened && createPortal(<PointPopup points={opened.points} />, opened.el)}
       <div ref={container} className="h-full w-full" data-testid="district-map-3d" />
       <div className="absolute bottom-8 left-2 z-10 flex flex-col gap-1" role="toolbar" aria-label="3D camera">
         <button type="button" className={button} onClick={() => ease({ bearing: (mapRef.current?.getBearing() ?? 0) - 30 })} title="Rotate left" aria-label="Rotate left">
