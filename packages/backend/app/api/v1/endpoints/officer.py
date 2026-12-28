@@ -49,6 +49,7 @@ from app.db.models import User
 from app.services import report_workflow
 from app.services import district_scope, field_documents, field_photos, photo_analysis
 from app.services import region_geometry as region_geometry_service
+from app.services.fieldops import repo as fieldops_repo
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -542,10 +543,27 @@ class OfficerReportRequest(BaseModel):
         return v
 
 
+async def _require_point_in_district(db: AsyncSession, region_id: str, lat: Optional[float], lon: Optional[float]) -> None:
+    """A report's GPS point must lie in the district it is filed under (or
+    within the configured border margin), by the same rule inspections use.
+    Otherwise the map would show, say, an Abbottabad report in Islamabad."""
+    if lat is None or lon is None:
+        return
+    settings_ = await fieldops_repo.get_settings(db)
+    where = await fieldops_repo.containment(db, region_id, lat, lon, float(settings_["border_margin_m"]))
+    if where["status"] == "other_district":
+        raise HTTPException(status_code=422, detail=f"this location is in {where['at_district']}, not in the district this report is filed under")
+    if where["status"] == "outside":
+        raise HTTPException(status_code=422, detail="this location is outside the district this report is filed under")
+
+
 @router.post("/reports", status_code=201)
 async def submit_officer_report(payload: OfficerReportRequest, db: AsyncSession = Depends(get_db),
                                 user: User = Depends(require_field_officer)):
     await _require_district(db, user, payload.region_id)
+    if (payload.latitude is None) != (payload.longitude is None):
+        raise HTTPException(status_code=422, detail="give both latitude and longitude, or neither")
+    await _require_point_in_district(db, payload.region_id, payload.latitude, payload.longitude)
     if payload.alert_id:
         alert_region = await db.scalar(select(Alert.region_id).where(Alert.alert_id == payload.alert_id))
         if alert_region is None:

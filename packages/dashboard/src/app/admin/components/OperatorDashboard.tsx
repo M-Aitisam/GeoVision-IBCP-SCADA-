@@ -5,12 +5,12 @@
 // both are limited to the operator's district by the server.
 import { useMemo } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Bell, CheckCircle2, ClipboardCheck } from 'lucide-react'
 
 import { ReportStatus } from '@/components/officer/parts'
 import OperatorScopeBanner from '@/components/shared/OperatorScopeBanner'
+import LandOverview from '@/components/land/LandOverview'
 import { Panel, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import StatCard from '@/components/ui/StatCard'
@@ -24,9 +24,7 @@ import type { AdminOverview } from '@/services/api/adminOverviewApi'
 import { fieldApi } from '@/services/api/geovisionApi'
 import { CATEGORY_LABEL, type OfficerReport } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
-import ActivityTable from './ActivityTable'
-import OperatorPerformance from './OperatorPerformance'
-import { AlertsRaisedCard, ReportsByCategoryCard, ReportsByStatusCard } from './OverviewCharts'
+import SectionTitle from './SectionTitle'
 
 const QUEUE_SIZE = 10
 
@@ -88,9 +86,8 @@ function ReviewQueue() {
 }
 
 export default function OperatorDashboard({ data }: { data: AdminOverview }) {
-  const { reports, alerts, activity } = data
+  const { reports, alerts } = data
   const by = reports.by_status
-  const router = useRouter()
   const reportList = useReportHistory()
   const alertList = useAlertHistoryList()
   const month = rangeWindow({ kind: '30d' })
@@ -102,6 +99,9 @@ export default function OperatorDashboard({ data }: { data: AdminOverview }) {
   return (
     <>
       <OperatorScopeBanner what="reports and alerts" />
+      <LandOverview />
+
+      <SectionTitle title="Your review work" />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={ClipboardCheck} tone={by.pending_operator ? 'critical' : 'ok'} value={by.pending_operator ?? 0} label="Pending"
           href="/admin/field-reports?status=pending_operator" hint={`${by.in_review ?? 0} more under review`} {...moving(reportList, reportList.rows.map((r) => r.reported_at))} />
@@ -112,14 +112,7 @@ export default function OperatorDashboard({ data }: { data: AdminOverview }) {
         <StatCard icon={Bell} tone={alerts.active > 0 ? 'critical' : 'ok'} value={alerts.active} label="Active alerts"
           href="/admin/alerts" hint={`${alerts.past} past`} {...moving(alertList, alertList.rows.map((a) => a.first_detected), 'bad')} />
       </div>
-      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <ReportsByStatusCard reports={reportList} onSelect={(state) => router.push(`/admin/field-reports/?status=${state}`)} />
-        <AlertsRaisedCard alerts={alertList} />
-        <ReportsByCategoryCard reports={reportList} />
-      </div>
       <ReviewQueue />
-      <ActivityTable entries={activity} />
-      <OperatorPerformance own />
     </>
   )
 }

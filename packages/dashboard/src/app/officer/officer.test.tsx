@@ -51,6 +51,8 @@ vi.mock('@/components/shared/ProtectedRoute', () => ({ default: ({ children }: {
 vi.mock('@/components/shared/ThemeToggle', () => ({ default: () => null }))
 const land = vi.hoisted(() => ({ wheat: vi.fn() }))
 vi.mock('@/hooks/useLandDrought', () => ({ useWheatDistricts: land.wheat }))
+// The land map (Leaflet, 1 km squares) has its own tests; the overview only places it.
+vi.mock('@/components/land/LandOverview', () => ({ default: ({ regionId }: { regionId?: string | null }) => <div data-testid="land-overview">{regionId}</div> }))
 
 import OverviewPage from './page'
 import AlertsPage from './alerts/page'
@@ -124,6 +126,8 @@ describe('overview', () => {
     wrap(<OverviewPage />)
     await waitFor(() => expect(stat('My reports')).toHaveTextContent('31 awaiting an operator'))
     expect(stat('My districts')).toHaveTextContent('1Lahore District')
+    // Land-level drought and flood risk is shown for the officer's own district.
+    expect(screen.getByTestId('land-overview')).toHaveTextContent('23666')
     expect(stat('Active alerts')).toHaveTextContent('32 unread')
     expect(stat('Farmland at risk')).toHaveTextContent('200 km²of 1,000 km²')
     expect(screen.getByRole('img', { name: /Field reports by status.*Awaiting operator: 1.*Confirmed: 2/ })).toBeInTheDocument()

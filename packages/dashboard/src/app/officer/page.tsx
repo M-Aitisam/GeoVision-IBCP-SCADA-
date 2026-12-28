@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react'
 
 import ChartCard from '@/components/charts/ChartCard'
 import { ChartEmpty, DayLine, Donut } from '@/components/charts/DashboardCharts'
+import LandOverview from '@/components/land/LandOverview'
 import ForecastDays from '@/components/officer/ForecastDays'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import { HAZARD_NAME } from '@/components/officer/insights'
@@ -151,6 +152,15 @@ function Overview() {
           <Link href={`/officer/alerts${q}`} className="contents"><Button variant="secondary"><Bell className="h-4 w-4" /> Alerts</Button></Link>
         </div>
       </div>
+
+      {/* Land-level drought and flood risk for this district, 1 km by 1 km.
+          The officer API returns only the officer's assigned districts. */}
+      <LandOverview
+        key={card.region_id}
+        base="officer"
+        regionId={card.region_id}
+        detailsHref={(id, h) => `/officer/${h}?region=${encodeURIComponent(id)}`}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={MapPin} tone="brand" value={data.districts.length} label="My districts" href={`/officer/district${q}`} hint={data.districts.map(districtName).join(', ')} />

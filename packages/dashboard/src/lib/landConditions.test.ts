@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { atRiskShare, countByLevel, floodSquares, headline, levelSegments, rankDistricts, type LandDistrictView } from './landConditions'
+import { atRiskShare, countByLevel, floodSquares, headline, levelSegments, rankDistricts, riskOutline, type LandDistrictView } from './landConditions'
 
 const view = (over: Partial<LandDistrictView>): LandDistrictView => ({
   region_id: 'r', name: 'R', province: null, level: 'normal', p: 0,
@@ -38,5 +38,21 @@ describe('landConditions', () => {
     const [q] = floodSquares([{ cell_id: 'x', lon: 68, lat: 28, p_flood: 0.7, risk_level: 'severe', main_driver: 'm', wet_now: true, rain_forecast_mm: 41.6 }])
     expect(q.p).toBe(0.7)
     expect(q.note).toBe('Under water now (radar) · Rain forecast 42 mm')
+  })
+})
+
+describe('riskOutline', () => {
+  const sq = (id: string, level: string) => {
+    const [x, y] = id.split(',').map(Number)
+    return { cell_id: id, lon: 70 + x * 0.0103, lat: 30 + y * 0.009, risk_level: level, p: 0.5, main_driver: null }
+  }
+  it('draws only the outer edges of a block of risky squares', () => {
+    // 2 x 1 block of risky squares next to a normal one: 6 outer edges, none shared.
+    const out = riskOutline([sq('0,0', 'warning'), sq('1,0', 'severe'), sq('2,0', 'normal')])
+    expect(out).toHaveLength(6)
+  })
+  it('ignores squares below the chosen level', () => {
+    expect(riskOutline([sq('0,0', 'watch')], 'warning')).toHaveLength(0)
+    expect(riskOutline([sq('0,0', 'normal')])).toHaveLength(0)
   })
 })

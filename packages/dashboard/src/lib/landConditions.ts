@@ -116,3 +116,38 @@ export function levelSegments(d: LandDistrictView): { level: LandRiskLevel; shar
   const normal = Math.max(0, 1 - segs.reduce((s, x) => s + x.share, 0))
   return [...segs, { level: 'normal' as LandRiskLevel, share: normal }].filter((s) => s.share > 0)
 }
+
+const LEVEL_RANK: Record<string, number> = { normal: 0, watch: 1, warning: 2, severe: 3 }
+
+/** Grid position from a cell id "x,y" (x grows east, y grows north). */
+function gridXY(cellId: string): [number, number] | null {
+  const [x, y] = cellId.split(',').map(Number)
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null
+}
+
+/**
+ * The outline of the risky land: edges of squares at `minLevel` or worse that
+ * border a square below it (or no farmland). Returned as line segments
+ * [[lat, lon], [lat, lon]] ready for one Leaflet polyline. Squares sit on a
+ * 1 km grid, so neighbours are found from the cell id, not by distance.
+ */
+export function riskOutline(squares: MapSquare[], minLevel: Exclude<LandRiskLevel, 'normal'> = 'watch'): [number, number][][] {
+  const min = LEVEL_RANK[minLevel]
+  const risky = new Set<string>()
+  for (const q of squares) {
+    if ((LEVEL_RANK[q.risk_level] ?? 0) >= min && gridXY(q.cell_id)) risky.add(q.cell_id)
+  }
+  const out: [number, number][][] = []
+  for (const q of squares) {
+    if (!risky.has(q.cell_id)) continue
+    const [x, y] = gridXY(q.cell_id) as [number, number]
+    const dLat = 0.5 / 111.32
+    const dLon = 0.5 / (111.32 * Math.cos((q.lat * Math.PI) / 180))
+    const n = q.lat + dLat, s = q.lat - dLat, e = q.lon + dLon, w = q.lon - dLon
+    if (!risky.has(`${x},${y + 1}`)) out.push([[n, w], [n, e]])
+    if (!risky.has(`${x},${y - 1}`)) out.push([[s, w], [s, e]])
+    if (!risky.has(`${x + 1},${y}`)) out.push([[s, e], [n, e]])
+    if (!risky.has(`${x - 1},${y}`)) out.push([[s, w], [n, w]])
+  }
+  return out
+}

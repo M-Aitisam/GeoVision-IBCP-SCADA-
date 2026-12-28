@@ -10,7 +10,8 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, PathOptions, LeafletMouseEvent } from 'leaflet'
 import { useEffect, useMemo, useRef } from 'react'
-import { GeoJSON, MapContainer, Pane, useMap } from 'react-leaflet'
+import { GeoJSON, Pane, useMap } from 'react-leaflet'
+import SafeMapContainer from '@/components/map/SafeMapContainer'
 
 import Basemap from '@/components/map/Basemap'
 
@@ -295,7 +296,7 @@ export default function GisMap({
   const layerKey = `${mapLayer}:${colourMode}:${selectedRegionId ?? ''}:${province ?? ''}:${district ?? ''}:${regions.length}:${safeGeojson.features.length}`
 
   return (
-    <MapContainer
+    <SafeMapContainer
       center={PAKISTAN_CENTER}
       zoom={PAKISTAN_ZOOM}
       scrollWheelZoom
@@ -327,6 +328,6 @@ export default function GisMap({
         </Pane>
       )}
       <SelectionFocus geojson={safeGeojson} selectedRegionId={selectedRegionId} />
-    </MapContainer>
+    </SafeMapContainer>
   )
 }

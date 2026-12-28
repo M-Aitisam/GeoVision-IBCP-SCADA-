@@ -249,7 +249,10 @@ export default function TehsilMap({
   // district's interior label point.
   const districtShapes = useMemo(() => new Map(districtsFrom(geometry.data as unknown as FeatureCollection).map((d) => [d.id, d])), [geometry.data])
   const points = useMapPoints(districtShapes, province)
-  const [markers, setMarkers] = useState(true)
+  // Report and alert markers (numbered circles where several sit together)
+  // were removed from the map by request; the heatmap still shows where
+  // reports cluster when asked for.
+  const markers = false
   const [density, setDensity] = useState(false)
   const { me, locating, problem: locationProblem, locate, clear: clearLocation } = useMyLocation(districtShapes)
 
@@ -518,16 +521,6 @@ export default function TehsilMap({
               className={toggle(boundaries)}
             >
               Boundaries
-            </button>
-            <button
-              type="button"
-              aria-pressed={markers && points.length > 0}
-              disabled={points.length === 0}
-              onClick={() => setMarkers((v) => !v)}
-              title={points.length ? 'Active alerts and field reports' : 'No active alerts or field reports to show'}
-              className={cn(toggle(markers && points.length > 0), 'disabled:opacity-50')}
-            >
-              Markers <span className="gv-numeric">{points.length}</span>
             </button>
             <button
               type="button"

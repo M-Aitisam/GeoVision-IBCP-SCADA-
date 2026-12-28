@@ -18,7 +18,8 @@ import 'leaflet/dist/leaflet.css'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { Layer, LatLng, LeafletMouseEvent, PathOptions } from 'leaflet'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { CircleMarker, GeoJSON, MapContainer, Pane, Popup, Tooltip, useMap } from 'react-leaflet'
+import { CircleMarker, GeoJSON, Pane, Popup, Tooltip, useMap } from 'react-leaflet'
+import SafeMapContainer from '@/components/map/SafeMapContainer'
 
 import Basemap from '@/components/map/Basemap'
 import type { BasemapStyle } from '@/components/map/basemapUrls'
@@ -277,7 +278,7 @@ export default function ChoroplethMap({
 
   return (
     <div role="region" aria-label={ariaLabel} className="h-full w-full">
-      <MapContainer
+      <SafeMapContainer
         center={PAKISTAN_CENTER}
         zoom={PAKISTAN_ZOOM}
         scrollWheelZoom
@@ -354,7 +355,7 @@ export default function ChoroplethMap({
             {popup.content}
           </Popup>
         )}
-      </MapContainer>
+      </SafeMapContainer>
     </div>
   )
 }

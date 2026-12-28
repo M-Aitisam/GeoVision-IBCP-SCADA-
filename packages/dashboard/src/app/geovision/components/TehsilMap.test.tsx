@@ -122,6 +122,12 @@ function legend() {
   return within(screen.getByRole('group', { name: 'Map legend' }))
 }
 
+/** Secondary legend cards start folded (only the main layer's is open): open one by heading. */
+function openLegend(heading: string) {
+  const toggle = within(screen.getByLabelText(`Legend: ${heading}`)).getByRole('button')
+  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
+}
+
 describe('TehsilMap legend and 3D view', () => {
   beforeEach(() => {
     extentState.features = []
@@ -180,6 +186,7 @@ describe('TehsilMap legend and 3D view', () => {
     expect(map).toHaveAttribute('data-columns', 'true')
     expect(map).toHaveAttribute('data-terrain', 'false')
     expect(legend().getByText('3D view')).toBeInTheDocument()
+    openLegend('3D view')
     expect(legend().getByText('Height: taller = drier')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '3D relief' }))
@@ -311,21 +318,21 @@ describe('TehsilMap markers, heatmap and location', () => {
     drawn.me = null
   })
 
-  it('draws alerts and reports as markers, and their density on request', () => {
+  it('draws no report markers, and the density of alerts and reports on request', () => {
     drawn.points = [{ id: 'A', kind: 'alert' }, { id: 'R1', kind: 'report' }, { id: 'R2', kind: 'report' }]
     render(<TehsilMap />)
     const map = () => screen.getByTestId('map-2d').dataset
-    expect(map()).toMatchObject({ points: '3', heat: '0' })
-    expect(legend().getByText('1 active alert, 2 field reports')).toBeInTheDocument()
+    // Markers (numbered circles) were removed from the map by request.
+    expect(map()).toMatchObject({ points: '0', heat: '0' })
+    expect(screen.queryByRole('button', { name: /^Markers/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Heatmap' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Markers 3' }))
     expect(map()).toMatchObject({ points: '0', heat: '3' })
+    openLegend('Alerts and reports')
     expect(legend().getByText('Many')).toBeInTheDocument()
   })
 
-  it('offers neither when there is nothing to draw', () => {
+  it('offers no heatmap when there is nothing to draw', () => {
     render(<TehsilMap />)
-    expect(screen.getByRole('button', { name: 'Markers 0' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Heatmap' })).toBeDisabled()
   })
 

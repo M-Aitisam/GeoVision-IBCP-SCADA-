@@ -22,13 +22,16 @@ export function LegendCard({
   subtitle,
   children,
   testId,
+  defaultOpen = true,
 }: {
   heading: string
   subtitle?: string
   children: ReactNode
   testId?: string
+  /** Start folded: a stack of open cards covers the map. */
+  defaultOpen?: boolean
 }) {
-  const [open, setOpen] = useState(startsOpen)
+  const [open, setOpen] = useState(() => defaultOpen && startsOpen())
   return (
     <section
       aria-label={`Legend: ${heading}`}
@@ -140,12 +143,13 @@ export default function MapLegendStack({
       role="group"
       className={cn(
         // Above Leaflet's panes (≤ 700) and MapLibre's canvas; below drawers.
-        'pointer-events-none absolute right-2 top-2 z-[800] flex max-h-[calc(100%-1rem)] w-[min(19rem,calc(100%-4rem))] flex-col gap-1.5 overflow-y-auto',
+        'pointer-events-none absolute right-2 top-2 z-[800] flex max-h-[calc(100%-1rem)] w-[min(15rem,calc(100%-4rem))] flex-col gap-1.5 overflow-y-auto',
         className
       )}
     >
-      {legends.map((spec) => (
-        <LegendCard key={spec.id} heading={spec.heading} subtitle={spec.subtitle} testId={`legend-${spec.id}`}>
+      {legends.map((spec, i) => (
+        // Only the main layer's card starts open; the others fold to one line.
+        <LegendCard key={spec.id} heading={spec.heading} subtitle={spec.subtitle} testId={`legend-${spec.id}`} defaultOpen={i === 0}>
           <LegendBody spec={spec} />
         </LegendCard>
       ))}

@@ -15,7 +15,8 @@ import L from 'leaflet'
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { LeafletMouseEvent, PathOptions } from 'leaflet'
 import { useEffect, useMemo, useRef } from 'react'
-import { Circle, CircleMarker, GeoJSON, MapContainer, Marker, Pane, Polygon, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { Circle, CircleMarker, GeoJSON, Marker, Pane, Polygon, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import SafeMapContainer from '@/components/map/SafeMapContainer'
 
 import Basemap from '@/components/map/Basemap'
 import type { BasemapStyle } from '@/components/map/basemapUrls'
@@ -163,7 +164,7 @@ export default function FieldMap({
 
   return (
     <div role="region" aria-label={ariaLabel} className={className ?? 'h-full w-full'}>
-      <MapContainer center={PAKISTAN_CENTER} zoom={5} scrollWheelZoom zoomSnap={0.25}
+      <SafeMapContainer center={PAKISTAN_CENTER} zoom={5} scrollWheelZoom zoomSnap={0.25}
         style={{ height: '100%', width: '100%', background: 'transparent' }} className="z-0">
         <Basemap style={basemap} />
         {safeBoundaries && safeBoundaries.features.length > 0 && (
@@ -237,7 +238,7 @@ export default function FieldMap({
         <ClickCapture mode={mode} onMapClick={onMapClick} />
         <FitOnce geojson={safeBoundaries} />
         <FlyTo focus={focus} />
-      </MapContainer>
+      </SafeMapContainer>
     </div>
   )
 }

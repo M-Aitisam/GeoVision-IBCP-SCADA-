@@ -9,9 +9,10 @@ import 'leaflet/dist/leaflet.css'
 
 import type { LatLngBoundsExpression } from 'leaflet'
 import { useEffect, useMemo } from 'react'
-import { MapContainer, Rectangle, Tooltip, useMap } from 'react-leaflet'
+import { Rectangle, Tooltip, useMap } from 'react-leaflet'
 
 import Basemap from '@/components/map/Basemap'
+import SafeMapContainer from '@/components/map/SafeMapContainer'
 import { landLevelColour, landLevelLabel, pct, squareHalfSize } from '@/lib/landDrought'
 
 /** One square to draw: centre, level, probability and an optional reason. */
@@ -46,7 +47,7 @@ export default function LandSquaresMap({ squares }: { squares: MapSquare[] }) {
   }, [squares])
 
   return (
-    <MapContainer
+    <SafeMapContainer
       center={[30.4, 69.3]}
       zoom={6}
       preferCanvas
@@ -75,6 +76,6 @@ export default function LandSquaresMap({ squares }: { squares: MapSquare[] }) {
           </Rectangle>
         )
       })}
-    </MapContainer>
+    </SafeMapContainer>
   )
 }

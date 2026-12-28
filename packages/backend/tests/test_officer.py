@@ -192,6 +192,47 @@ def test_report_linked_to_an_alert_in_another_district_is_rejected(officer_clien
     assert response.status_code == 422
 
 
+def _where(monkeypatch, status, at_district=None):
+    async def settings_(_db):
+        return {"border_margin_m": 500}
+
+    async def containment(_db, _rid, _lat, _lon, _margin):
+        return {"status": status, "distance_m": None, "at_region": None, "at_district": at_district}
+
+    monkeypatch.setattr(officer.fieldops_repo, "get_settings", settings_)
+    monkeypatch.setattr(officer.fieldops_repo, "containment", containment)
+
+
+def test_report_with_gps_in_another_district_is_rejected(officer_client, monkeypatch):
+    # The map draws a report at its GPS point: an "Abbottabad" report taken in
+    # Islamabad would show in Islamabad.
+    _where(monkeypatch, "other_district", "Islamabad District")
+    response = officer_client.post("/api/v1/officer/reports", json=_report_body(latitude=33.713, longitude=73.023))
+    assert response.status_code == 422
+    assert "Islamabad District" in response.json()["detail"]
+    assert officer_client.session.added == []
+
+
+def test_report_with_gps_outside_every_district_is_rejected(officer_client, monkeypatch):
+    _where(monkeypatch, "outside")
+    response = officer_client.post("/api/v1/officer/reports", json=_report_body(latitude=25.0, longitude=60.0))
+    assert response.status_code == 422
+    assert officer_client.session.added == []
+
+
+@pytest.mark.parametrize("status", ["inside", "border_margin"])
+def test_report_with_gps_in_its_district_is_stored(officer_client, monkeypatch, status):
+    _where(monkeypatch, status)
+    response = officer_client.post("/api/v1/officer/reports", json=_report_body(latitude=29.6, longitude=73.0))
+    assert response.status_code == 201, response.text
+
+
+def test_report_with_only_one_coordinate_is_rejected(officer_client):
+    response = officer_client.post("/api/v1/officer/reports", json=_report_body(latitude=29.6))
+    assert response.status_code == 422
+    assert officer_client.session.added == []
+
+
 def test_marking_an_alert_read_outside_the_assignment_is_forbidden(officer_client):
     officer_client.session.scalars = [SimpleNamespace(region_id="PK-B")]
     assert officer_client.post("/api/v1/officer/alerts/AL-9/read").status_code == 403
