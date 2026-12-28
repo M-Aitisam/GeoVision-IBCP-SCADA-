@@ -18,7 +18,7 @@
 // layer on screen.
 import type { FeatureCollection } from 'geojson'
 import type { LatLng } from 'leaflet'
-import { ArrowLeft, Footprints, MapPin, Maximize, Minimize, RotateCcw, Search } from 'lucide-react'
+import { ArrowLeft, Footprints, LocateFixed, MapPin, Maximize, Minimize, RotateCcw, Search } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
@@ -33,7 +33,7 @@ import {
 } from '@/components/map/basemapUrls'
 import MapLegendStack from '@/components/map/MapLegend'
 import StreetViewPanel, { type StreetViewPoint } from '@/components/map/StreetViewPanel'
-import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
+import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States'
 import {
   useFloodExtent,
   useHazards,
@@ -54,6 +54,7 @@ import { TERRAIN_EXAGGERATION } from '@/lib/map3d'
 import {
   floodExtentLegend,
   legendForView,
+  pointsLegend,
   reliefLegend,
   type MapLegendSpec,
 } from '@/lib/mapLegends'
@@ -65,6 +66,7 @@ import { apiErrorMessage } from '@/utils/axios'
 import LayerSwitcher from './LayerSwitcher'
 import TehsilDetailsPanel from './TehsilDetailsPanel'
 import TehsilPopup, { type DistrictIdentity } from './TehsilPopup'
+import { useMapPoints, useMyLocation } from './useMapPoints'
 
 // Module 9.3 flood extent overlay. A strong blue, distinct from every severity
 // fill underneath, so new water reads as water and not as another tier.
@@ -246,6 +248,11 @@ export default function TehsilMap({
   // Street-level view: the point clicked on the 2D map, else the selected
   // district's interior label point.
   const districtShapes = useMemo(() => new Map(districtsFrom(geometry.data as unknown as FeatureCollection).map((d) => [d.id, d])), [geometry.data])
+  const points = useMapPoints(districtShapes, province)
+  const [markers, setMarkers] = useState(true)
+  const [density, setDensity] = useState(false)
+  const { me, locating, problem: locationProblem, locate, clear: clearLocation } = useMyLocation(districtShapes)
+
   // An incident's exact point wins until the user clicks somewhere else.
   const streetPoint: StreetViewPoint | null = useMemo(() => {
     if (clickedAt) return { lat: clickedAt.lat, lng: clickedAt.lng, label: selected ? `Clicked point in ${selected.name}` : 'Clicked point' }
@@ -307,6 +314,13 @@ export default function TehsilMap({
       })
     )
   }
+  const pointCard = pointsLegend({
+    alerts: points.filter((p) => p.kind === 'alert').length,
+    reports: points.filter((p) => p.kind === 'report').length,
+    markers,
+    heat: density,
+  })
+  if (pointCard) legends.push(pointCard)
   const columnHeights = dimension === '3d' && columns && view.available ? view.height : null
   if (dimension === '3d') {
     const relief = reliefLegend({
@@ -319,8 +333,8 @@ export default function TehsilMap({
   if (geometry.isLoading) {
     return (
       <div className="rounded border border-line bg-surface">
-        <p className="px-4 pt-4 text-sm text-content-muted">Loading district data…</p>
-        <PanelLoading rows={6} />
+        <p className="px-4 pt-4 text-sm text-content-muted" role="status">Loading district data…</p>
+        <div className="p-4"><Skeleton className="h-[60vh] w-full" /></div>
       </div>
     )
   }
@@ -368,6 +382,9 @@ export default function TehsilMap({
       selectAndOpen(hit.regionId)
     }
   }
+
+  // The heatmap's colours are lost over a strong fill, so the districts step back.
+  const districtOpacity = density && points.length > 0 ? 0.2 : fillOpacityFor(basemap)
 
   const toggle = (on: boolean) =>
     cn(
@@ -468,7 +485,7 @@ export default function TehsilMap({
                 // A district outside the chosen province is no longer on the map.
                 if (next && selected && selected.province !== next) select(null, null)
               }}
-              className="h-7 rounded border border-line-strong bg-surface px-2 text-caption text-content focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              className="gv-select h-7 rounded border border-line-strong bg-surface pl-2 pr-7 text-caption text-content focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
             >
               <option value="">All provinces</option>
               {provinces.map((p) => (
@@ -504,6 +521,36 @@ export default function TehsilMap({
             </button>
             <button
               type="button"
+              aria-pressed={markers && points.length > 0}
+              disabled={points.length === 0}
+              onClick={() => setMarkers((v) => !v)}
+              title={points.length ? 'Active alerts and field reports' : 'No active alerts or field reports to show'}
+              className={cn(toggle(markers && points.length > 0), 'disabled:opacity-50')}
+            >
+              Markers <span className="gv-numeric">{points.length}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={density && points.length > 0}
+              disabled={points.length === 0}
+              onClick={() => setDensity((v) => !v)}
+              title="Where alerts and field reports are densest"
+              className={cn(toggle(density && points.length > 0), 'disabled:opacity-50')}
+            >
+              Heatmap
+            </button>
+            <button
+              type="button"
+              onClick={locate}
+              disabled={locating}
+              title="Centre the map on where you are"
+              className={cn(toggle(me !== null), 'inline-flex items-center gap-1 disabled:opacity-50')}
+            >
+              <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
+              {locating ? 'Locating' : 'My location'}
+            </button>
+            <button
+              type="button"
               aria-pressed={streetView}
               onClick={() => {
                 setStreetView((v) => !v)
@@ -519,6 +566,7 @@ export default function TehsilMap({
               type="button"
               onClick={() => {
                 select(null, null)
+                clearLocation()
                 setResetCount((n) => n + 1)
               }}
               title="Clear the selection and fit the map to the districts shown"
@@ -579,18 +627,19 @@ export default function TehsilMap({
         </p>
         {/* When the extent is drawn, its legend card explains it; this line is
             for the cases with nothing to draw (none computed, or an error). */}
+        {locationProblem && <p role="status" className="text-caption font-medium text-sev-high">{locationProblem}</p>}
         {extentNote && !overlay && <p className="text-caption text-content-muted">{extentNote}</p>}
 
         <div
           ref={frame}
-          className="relative isolate h-[60vh] min-h-[22rem] overflow-hidden rounded border border-line bg-surface lg:h-[calc(100vh-28rem)]"
+          className="relative isolate h-[60vh] min-h-[22rem] overflow-hidden rounded border border-line bg-surface lg:h-[calc(100vh-20rem)]"
         >
           {dimension === '3d' ? (
             <DistrictMap3DLazy
               key={`3d:${province}:${resetCount}`}
               geojson={shownGeojson as FeatureCollection}
               basemap={basemap}
-              fillOpacity={fillOpacityFor(basemap)}
+              fillOpacity={districtOpacity}
               boundaries={boundaries}
               colourFor={view.colourFor}
               height={columnHeights}
@@ -604,13 +653,16 @@ export default function TehsilMap({
               // than leave an explanation where the map should be.
               onUnavailable={() => setDimension('2d')}
               overlay={overlay}
+              points={markers ? points : undefined}
+              heat={density ? points : undefined}
+              focusPoint={me}
             />
           ) : (
             <ChoroplethMapLazy
               key={`2d:${province}:${resetCount}`}
               geojson={shownGeojson as FeatureCollection}
               basemap={basemap}
-              fillOpacity={fillOpacityFor(basemap)}
+              fillOpacity={districtOpacity}
               boundaries={boundaries}
               colourFor={view.colourFor}
               labelFor={(p) => `${p.name ?? p.region_id}: ${view.valueText(p.region_id)}`}
@@ -618,7 +670,9 @@ export default function TehsilMap({
               onSelect={select}
               styleKey={`${layer}:${view.valueCount}:${layerLoading}`}
               ariaLabel={`District map, ${view.label} layer`}
-              focusPoint={incident && resetCount === 0 ? { lat: incident.lat, lng: incident.lng, label: incident.label } : null}
+              points={markers ? points : undefined}
+              heat={density ? points : undefined}
+              focusPoint={me ?? (incident && resetCount === 0 ? { lat: incident.lat, lng: incident.lng, label: incident.label } : null)}
               overlay={overlay}
               popup={
                 selected && popupAt
@@ -655,7 +709,7 @@ export default function TehsilMap({
             'rounded border border-line bg-surface',
             // Desktop: a column beside the map. Phones: a bottom sheet, shown
             // once the user asks for details from the popup.
-            'lg:static lg:block lg:h-[calc(100vh-26rem)] lg:w-[22rem] lg:shrink-0',
+            'lg:static lg:block lg:h-[calc(100vh-18rem)] lg:w-[22rem] lg:shrink-0',
             detailsOpen
               ? 'fixed inset-x-0 bottom-0 z-drawer block max-h-[75vh] rounded-b-none shadow-xl lg:max-h-none lg:rounded-b lg:shadow-none'
               : 'hidden'

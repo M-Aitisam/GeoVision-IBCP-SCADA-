@@ -1,24 +1,31 @@
 // packages/dashboard/src/components/shared/ThemeToggle.tsx
 'use client'
 
+import { Monitor, Moon, Sun } from 'lucide-react'
+
+import Button from '@/components/ui/Button'
+import { Menu, MenuRadioGroup } from '@/components/ui/Menu'
 import { useTheme } from '@/hooks/useTheme'
-import { Sun, Moon, Monitor } from 'lucide-react'
+
+export const THEME_OPTIONS = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'system', label: 'System', icon: Monitor },
+] as const
 
 export default function ThemeToggle() {
-  const { theme, resolvedTheme, toggleTheme } = useTheme()
-
-  const Icon = theme === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun
-  const label = theme === 'system' ? 'System' : resolvedTheme === 'dark' ? 'Dark' : 'Light'
-
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const Icon = resolvedTheme === 'dark' ? Moon : Sun
   return (
-    <button
-      onClick={toggleTheme}
-      className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-content-muted hover:bg-surface-sunken rounded-lg transition-colors"
-      title={`Theme: ${label} (click to change)`}
-      aria-label="Toggle theme"
+    <Menu
+      label="Theme"
+      trigger={
+        <Button variant="ghost" size="icon" aria-label={`Theme: ${theme}`} title="Theme">
+          <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+        </Button>
+      }
     >
-      <Icon className="w-4 h-4" />
-      <span className="hidden sm:inline">{label}</span>
-    </button>
+      <MenuRadioGroup value={theme} onChange={setTheme} options={[...THEME_OPTIONS]} />
+    </Menu>
   )
 }

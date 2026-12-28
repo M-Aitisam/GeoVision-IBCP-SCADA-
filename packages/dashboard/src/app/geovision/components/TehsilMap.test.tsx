@@ -74,6 +74,12 @@ vi.mock('@/hooks/useOperations', () => ({
   useDistrictObservations: () => ok(undefined),
 }))
 
+const drawn = vi.hoisted(() => ({ points: [] as { id: string; kind: string }[], me: null as { lat: number; lng: number; label: string } | null, locate: vi.fn() }))
+vi.mock('./useMapPoints', () => ({
+  useMapPoints: () => drawn.points,
+  useMyLocation: () => ({ me: drawn.me, locating: false, problem: null, locate: drawn.locate, clear: vi.fn() }),
+}))
+
 // The map engines need a canvas/WebGL; the legend and controls do not.
 vi.mock('@/components/map/ChoroplethMapLazy', () => ({
   default: (props: {
@@ -84,11 +90,15 @@ vi.mock('@/components/map/ChoroplethMapLazy', () => ({
     fillOpacity?: number
     geojson: { features: unknown[] }
     focusPoint?: { lat: number; lng: number; label: string } | null
+    points?: unknown[]
+    heat?: unknown[]
   }) => (
     <div
       data-testid="map-2d"
       data-focus={props.focusPoint ? `${props.focusPoint.lat},${props.focusPoint.lng}` : ''}
       aria-label={props.ariaLabel}
+      data-points={props.points?.length ?? 0}
+      data-heat={props.heat?.length ?? 0}
       data-basemap={props.basemap}
       data-boundaries={String(props.boundaries)}
       data-opacity={String(props.fillOpacity)}
@@ -292,5 +302,39 @@ describe('TehsilMap incident analysis', () => {
   it('has no focus point without an incident', () => {
     render(<TehsilMap initialDimension="2d" />)
     expect(screen.getByTestId('map-2d')).toHaveAttribute('data-focus', '')
+  })
+})
+
+describe('TehsilMap markers, heatmap and location', () => {
+  beforeEach(() => {
+    drawn.points = []
+    drawn.me = null
+  })
+
+  it('draws alerts and reports as markers, and their density on request', () => {
+    drawn.points = [{ id: 'A', kind: 'alert' }, { id: 'R1', kind: 'report' }, { id: 'R2', kind: 'report' }]
+    render(<TehsilMap />)
+    const map = () => screen.getByTestId('map-2d').dataset
+    expect(map()).toMatchObject({ points: '3', heat: '0' })
+    expect(legend().getByText('1 active alert, 2 field reports')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Heatmap' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Markers 3' }))
+    expect(map()).toMatchObject({ points: '0', heat: '3' })
+    expect(legend().getByText('Many')).toBeInTheDocument()
+  })
+
+  it('offers neither when there is nothing to draw', () => {
+    render(<TehsilMap />)
+    expect(screen.getByRole('button', { name: 'Markers 0' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Heatmap' })).toBeDisabled()
+  })
+
+  it('goes to the reader only when asked', () => {
+    drawn.me = { lat: 31.5, lng: 74.3, label: 'You' }
+    render(<TehsilMap />)
+    expect(screen.getByTestId('map-2d').dataset.focus).toBe('31.5,74.3')
+    expect(drawn.locate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'My location' }))
+    expect(drawn.locate).toHaveBeenCalledOnce()
   })
 })

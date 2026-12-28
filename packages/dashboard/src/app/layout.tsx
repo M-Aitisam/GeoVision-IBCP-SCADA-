@@ -5,10 +5,13 @@ import '../styles/tokens.css'
 import './globals.css'
 import '../styles/theme.css'
 import '../styles/motion.css'
+import '../styles/design-system.css'
 import SmoothScroll from '@/components/SmoothScroll'
+import MotionProvider from '@/components/motion/MotionProvider'
 import RouteProgress from '@/components/motion/RouteProgress'
 import { AuthProvider } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
+import { THEME_SCRIPT } from '@/lib/themeScript'
 import QueryProvider from '@/components/providers/QueryProvider'
 import { ToastProvider } from '@/components/ui/Toast'
 import PasswordChangeGate from '@/components/shared/PasswordChangeGate'
@@ -41,8 +44,13 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Before first paint, or a dark-theme user sees a white flash on every load. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className={`${jakarta.variable} ${jakarta.className}`}>
         <SmoothScroll>
+        <MotionProvider>
         <ThemeProvider>
           <QueryProvider>
             <AuthProvider>
@@ -57,6 +65,7 @@ export default function RootLayout({
             </AuthProvider>
           </QueryProvider>
         </ThemeProvider>
+        </MotionProvider>
         </SmoothScroll>
       </body>
     </html>
