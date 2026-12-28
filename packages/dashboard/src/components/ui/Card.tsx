@@ -63,5 +63,5 @@ export function PanelHeader({
 }
 
 export function PanelBody({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('p-4', className)} {...props} />
+  return <div className={cn('px-5 py-4', className)} {...props} />
 }

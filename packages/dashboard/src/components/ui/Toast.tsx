@@ -5,6 +5,7 @@
 //
 // Toasts confirm what the SERVER did. Callers raise a success toast only after
 // a successful response. Nothing in this module is optimistic.
+import { AnimatePresence, m } from 'framer-motion'
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react'
 import {
   createContext,
@@ -80,14 +81,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         aria-live="polite"
         className="pointer-events-none fixed bottom-4 right-4 z-toast flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       >
+        <AnimatePresence initial={false} mode="popLayout">
         {items.map((t) => {
           const Icon = t.kind === 'success' ? CheckCircle2 : t.kind === 'error' ? XCircle : Info
           return (
-            <div
+            <m.div
               key={t.id}
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 24 }}
               role={t.kind === 'error' ? 'alert' : 'status'}
               className={cn(
-                'gv-toast pointer-events-auto flex items-start gap-2.5 rounded border bg-surface-raised p-3 shadow-lg',
+                'pointer-events-auto flex items-start gap-2.5 rounded-lg border bg-surface-raised p-3 shadow-lg',
                 t.kind === 'error' ? 'border-sev-critical/40' : 'border-line'
               )}
             >
@@ -116,9 +121,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
-            </div>
+            </m.div>
           )
         })}
+        </AnimatePresence>
       </div>
     </ToastContext.Provider>
   )

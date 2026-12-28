@@ -27,7 +27,7 @@ const button = cva(
           'border border-line-strong text-content hover:bg-surface-sunken',
         // Destructive uses the critical severity hue on purpose: the same red
         // that means "critical" on the map means "irreversible" on a control.
-        danger: 'bg-sev-critical text-white hover:brightness-110',
+        danger: 'bg-sev-critical text-content-inverse hover:brightness-110',
       },
       size: {
         sm: 'h-7 rounded-sm px-2.5 text-caption',
