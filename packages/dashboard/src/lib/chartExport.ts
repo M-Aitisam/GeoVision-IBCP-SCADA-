@@ -12,6 +12,13 @@
 const SCALE = 2
 const HEADER_PX = 64
 const PADDING_PX = 16
+const LEGEND_ROW_PX = 20
+
+export interface LegendEntry {
+  /** Any CSS colour, including a var(). */
+  colour: string
+  label: string
+}
 
 /** Inline computed fill/stroke/colour so the standalone SVG keeps its colours. */
 function inlineStyles(source: SVGElement, target: SVGElement) {
@@ -43,11 +50,13 @@ export function buildFileName(title: string, subtitle: string): string {
  */
 export async function exportChartPng(
   container: HTMLElement,
-  { title, subtitle, background = '#ffffff', foreground = '#0f172a' }: {
+  { title, subtitle, background = '#ffffff', foreground = '#0f172a', legend = [] }: {
     title: string
     subtitle: string
     background?: string
     foreground?: string
+    /** Listed under the chart, for one whose key is page text rather than part of the svg. */
+    legend?: LegendEntry[]
   }
 ): Promise<void> {
   // Recharts nests the plot svg in .recharts-wrapper; legend icons are also
@@ -79,7 +88,7 @@ export async function exportChartPng(
 
     const canvas = document.createElement('canvas')
     canvas.width = Math.ceil((width + PADDING_PX * 2) * SCALE)
-    canvas.height = Math.ceil((height + HEADER_PX + PADDING_PX) * SCALE)
+    canvas.height = Math.ceil((height + HEADER_PX + PADDING_PX + (legend.length ? legend.length * LEGEND_ROW_PX + 12 : 0)) * SCALE)
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('This browser cannot export images.')
     ctx.scale(SCALE, SCALE)
@@ -94,6 +103,17 @@ export async function exportChartPng(
     ctx.fillText(subtitle, PADDING_PX, 48)
     ctx.globalAlpha = 1
     ctx.drawImage(image, PADDING_PX, HEADER_PX, width, height)
+    // A canvas does not know the page's variables, so an element resolves them.
+    const probe = container.appendChild(document.createElement('span'))
+    legend.forEach((entry, i) => {
+      const y = HEADER_PX + height + 12 + i * LEGEND_ROW_PX
+      probe.style.color = entry.colour
+      ctx.fillStyle = window.getComputedStyle(probe).color
+      ctx.fillRect(PADDING_PX, y, 10, 10)
+      ctx.fillStyle = foreground
+      ctx.fillText(entry.label, PADDING_PX + 18, y + 9)
+    })
+    probe.remove()
 
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('The image could not be encoded.')
