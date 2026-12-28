@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 
 import AppShell from '@/components/shell/AppShell'
 import PageBody from '@/components/shell/PageBody'
+import PageHeader from '@/components/shell/PageHeader'
 
 export default function AdminPage({
   title,
@@ -22,13 +23,7 @@ export default function AdminPage({
   return (
     <AppShell>
       <PageBody>
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-section text-content">{title}</h1>
-            {description && <p className="mt-0.5 text-sm text-content-muted">{description}</p>}
-          </div>
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-        </div>
+        <PageHeader title={title} description={description} actions={actions} />
         {children}
       </PageBody>
     </AppShell>

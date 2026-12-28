@@ -22,7 +22,7 @@ import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import { Modal } from '@/components/ui/Dialog'
 import { Field, Input, Select } from '@/components/ui/Field'
 import SeverityBadge from '@/components/ui/SeverityBadge'
-import SortableTable, { type Column } from '@/components/ui/SortableTable'
+import SortableTable, { TableSkeleton, type Column } from '@/components/ui/SortableTable'
 import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
@@ -35,7 +35,6 @@ import { apiErrorMessage } from '@/utils/axios'
 import AdminPage from '../components/AdminPage'
 import RecentActivity from '../components/RecentActivity'
 
-const PAGE_SIZE = 5
 const DASH = '—'
 
 const placeOf = (a: AlertRecord) => a.region_name ?? a.district ?? a.region_id
@@ -66,7 +65,22 @@ function useMoveAlert() {
       toast.error('Status change failed', apiErrorMessage(error))
     }
   }
-  return { move, pending: transition.isPending ? transition.variables : null }
+  /** One request each: the server checks every alert's own state. */
+  const moveAll = async (alerts: AlertRecord[], to: string) => {
+    const failed: string[] = []
+    for (const alert of alerts) {
+      try {
+        await transition.mutateAsync({ alertId: alert.alert_id, toStatus: to })
+      } catch (error) {
+        failed.push(`${placeOf(alert)}: ${apiErrorMessage(error)}`)
+      }
+    }
+    const n = alerts.length - failed.length
+    const done = `${n} alert${n === 1 ? '' : 's'} ${severityLabel(to).toLowerCase()}`
+    if (failed.length) toast.error(`${done}, ${failed.length} not changed`, failed.slice(0, 3).join('; '))
+    else toast.success(done)
+  }
+  return { move, moveAll, pending: transition.isPending ? transition.variables : null }
 }
 
 function AlertPanel({ alert, operator, canResolve, onFull }: { alert: AlertRecord; operator: boolean; canResolve: boolean; onFull: () => void }) {
@@ -157,10 +171,12 @@ function Alerts() {
   const operator = canOperate(user?.role)
   const params = useSearchParams()
   const alerts = useAlertList(ALERT_FEED)
-  const { move, pending } = useMoveAlert()
+  const { move, moveAll, pending } = useMoveAlert()
   const [selectedId, setSelectedId] = useState(params.get('alert'))
   const [full, setFull] = useState<AlertRecord | null>(null)
   const [notify, setNotify] = useState(false)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const [bulk, setBulk] = useState(false)
   const [filters, setFilters] = useState({
     severity: (params.get('severity') ?? '').toUpperCase(),
     status: params.get('status') ?? '',
@@ -182,15 +198,26 @@ function Alerts() {
         (!needle || placeOf(a).toLowerCase().includes(needle))
     )
   }, [all, filters])
+  async function acknowledgeAll(chosen: AlertRecord[]) {
+    setBulk(true)
+    await moveAll(chosen, 'ACKNOWLEDGED')
+    setBulk(false)
+    setPicked(new Set())
+  }
   const selected = all.find((a) => a.alert_id === selectedId) ?? rows[0]
 
   const columns: Column<AlertRecord>[] = [
-    { key: 'id', header: 'Alert ID', render: (a) => <span className="gv-numeric text-caption text-content-muted">{a.alert_id}</span>, sortValue: (a) => a.alert_id },
-    { key: 'district', header: 'District', render: (a) => <span className="font-medium">{placeOf(a)}</span>, sortValue: placeOf },
-    { key: 'hazard', header: 'Hazard', render: (a) => hazardLabel(a.hazard), sortValue: (a) => a.hazard },
-    { key: 'severity', header: 'Severity', render: (a) => <SeverityBadge level={a.severity} />, sortValue: (a) => severityStep(a.severity) },
+    { key: 'district', header: 'District', sortValue: placeOf, render: (a) => (
+      <>
+        <button type="button" onClick={() => setSelectedId(a.alert_id)} className="text-left font-medium hover:text-brand hover:underline">{placeOf(a)}</button>
+        <span title={a.alert_id} className="block max-w-[11rem] truncate text-caption text-content-muted">{a.alert_id}</span>
+      </>
+    ) },
+    { key: 'id', header: 'Alert ID', csvOnly: true, render: () => null, sortValue: (a) => a.alert_id },
+    { key: 'hazard', header: 'Hazard', className: 'whitespace-nowrap', render: (a) => hazardLabel(a.hazard), sortValue: (a) => a.hazard },
+    { key: 'severity', header: 'Severity', render: (a) => <SeverityBadge level={a.severity} />, sortValue: (a) => severityStep(a.severity), csv: (a) => severityLabel(a.severity) },
     { key: 'status', header: 'Status', render: (a) => <StatusBadge alert={a} />, sortValue: statusOf },
-    { key: 'created', header: 'Created', render: (a) => (a.created_at ? formatDateTime(a.created_at) : DASH), sortValue: (a) => a.created_at },
+    { key: 'created', header: 'Created', className: 'whitespace-nowrap', render: (a) => (a.created_at ? formatDateTime(a.created_at) : DASH), sortValue: (a) => a.created_at },
     {
       key: 'actions',
       header: 'Actions',
@@ -206,16 +233,16 @@ function Alerts() {
   ]
 
   let body: ReactNode
-  if (alerts.isLoading) body = <Panel flush><PanelLoading rows={6} /></Panel>
+  if (alerts.isLoading) body = <Panel flush><TableSkeleton columns={6} /></Panel>
   else if (alerts.isError) {
     body = <Panel flush><ErrorState title="Unable to load alerts." message={apiErrorMessage(alerts.error)} onRetry={() => alerts.refetch()} /></Panel>
   } else if (all.length === 0) {
     body = <Panel flush><EmptyState title="No alerts yet" description="Alerts appear here when the system raises one." /></Panel>
   } else {
     body = (
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <Panel flush>
-          <div className="grid gap-3 border-b border-line-subtle p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 border-b border-line-subtle px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Severity">
               {({ id }) => (
                 <Select id={id} value={filters.severity} onChange={(e) => set({ severity: e.target.value })}>
@@ -249,9 +276,13 @@ function Alerts() {
             rows={rows}
             columns={columns}
             rowKey={(a) => a.alert_id}
-            pageSize={PAGE_SIZE}
             selectedKey={selected?.alert_id}
             onRowClick={(a) => setSelectedId(a.alert_id)}
+            csvName="alerts"
+            selection={operator ? { selected: picked, onChange: setPicked, labelFor: (a) => `alert ${a.alert_id}`, canSelect: (a) => canMove(a, 'ACKNOWLEDGED') } : undefined}
+            bulkActions={(chosen) => (
+              <Button size="sm" loading={bulk} onClick={() => void acknowledgeAll(chosen)}>Acknowledge {chosen.length}</Button>
+            )}
             caption="Alerts"
             empty={<EmptyState title="No alert matches" description="Change or clear the filters above." />}
           />

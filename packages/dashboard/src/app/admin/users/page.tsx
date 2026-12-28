@@ -14,7 +14,8 @@
 //
 // Filters live in the query string (?q=&role=&status=), so a link to
 // "every disabled account" is shareable.
-import { useMemo, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import Button from '@/components/ui/Button'
@@ -45,6 +46,15 @@ function Users() {
   const [filters, setFilters] = useUrlState(DEFAULT_FILTERS)
   const search = useDebounce(filters.q)
   const [creating, setCreating] = useState(false)
+  // The command palette's "Create a user" opens the form (?new=1), once.
+  const create = useSearchParams().get('new')
+  useEffect(() => {
+    if (create !== '1') return
+    setCreating(true)
+    const params = new URLSearchParams(window.location.search)
+    params.delete('new')
+    window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`)
+  }, [create])
   // Two distinct result sets, not a filter over one: the server only returns
   // deleted accounts when asked, so this drives the request.
   const [view, setView] = useState<'live' | 'deleted'>('live')
@@ -204,7 +214,10 @@ function Users() {
 export default function UsersPage() {
   return (
     <ProtectedRoute roles={['admin']}>
-      <Users />
+      {/* useSearchParams needs a Suspense boundary in a static export. */}
+      <Suspense fallback={null}>
+        <Users />
+      </Suspense>
     </ProtectedRoute>
   )
 }

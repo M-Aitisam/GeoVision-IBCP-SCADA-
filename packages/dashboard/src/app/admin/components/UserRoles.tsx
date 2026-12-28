@@ -8,20 +8,22 @@
 // `rows` lets the caller supply an already-filtered list (the /admin/users page
 // does the searching and filtering). Omitted, the component shows every account
 // it loaded, so it still works standalone.
+import { KeyRound, Pencil, Trash2, UserCheck, UserX, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Card'
 import { ConfirmDialog } from '@/components/ui/Dialog'
-import SortableTable from '@/components/ui/SortableTable'
-import { ErrorState, PanelLoading } from '@/components/ui/States'
+import SortableTable, { TableSkeleton } from '@/components/ui/SortableTable'
+import { ErrorState } from '@/components/ui/States'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import { useAdminUsers, useRestoreUser, useSetUserStatus } from '@/hooks/useOperations'
 import { formatDateTime } from '@/lib/dateRange'
 import { districtName } from '@/lib/officer'
 import { canManageRoleOf, roleLabel } from '@/lib/roles'
+import BulkUserStatus from './BulkUserStatus'
 import AssignDistrictsDialog from './AssignDistrictsDialog'
 import DeleteUserDialog from './DeleteUserDialog'
 import EditUserDialog from './EditUserDialog'
@@ -29,6 +31,26 @@ import ResetPasswordDialog from './ResetPasswordDialog'
 import UserDetailDialog from './UserDetailDialog'
 import type { AdminUser } from '@/services/api/operationsApi'
 import { apiErrorMessage } from '@/utils/axios'
+
+/** One action on a row. Named for screen readers and on hover, since four labelled buttons do not fit a row. */
+function RowAction({ icon: Icon, label, reason, disabled, danger, onClick }: {
+  icon: LucideIcon
+  label: string
+  /** Why it is unavailable. */
+  reason?: string
+  disabled?: boolean
+  danger?: boolean
+  onClick: () => void
+}) {
+  return (
+    // The title sits on a wrapper: a disabled button receives no pointer events.
+    <span title={reason ?? label}>
+      <Button size="icon" variant="ghost" aria-label={label} disabled={disabled} onClick={onClick} className={danger ? 'h-8 w-8 hover:text-sev-critical' : 'h-8 w-8'}>
+        <Icon className="h-4 w-4" aria-hidden="true" />
+      </Button>
+    </span>
+  )
+}
 
 export default function UserRoles({
   rows,
@@ -50,6 +72,7 @@ export default function UserRoles({
   const [removing, setRemoving] = useState<AdminUser | null>(null)
   const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [restoring, setRestoring] = useState<AdminUser | null>(null)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
 
   async function confirmRestore() {
     if (!restoring) return
@@ -96,7 +119,7 @@ export default function UserRoles({
   return (
     <Panel flush>
       {users.isLoading ? (
-        <PanelLoading rows={4} />
+        <TableSkeleton columns={6} />
       ) : users.isError ? (
         <ErrorState title="Unable to load users." message={apiErrorMessage(users.error)} onRetry={() => users.refetch()} />
       ) : (
@@ -110,6 +133,12 @@ export default function UserRoles({
           rowKey={(u) => u.id}
           caption="User accounts"
           onRowClick={setViewing}
+          selection={
+            deleted
+              ? undefined
+              : { selected: picked, onChange: setPicked, labelFor: (u) => u.username, canSelect: (u) => u.id !== me?.id && manageable(u) }
+          }
+          bulkActions={(chosen) => <BulkUserStatus users={chosen} onDone={() => setPicked(new Set())} />}
           columns={[
             {
               key: 'username',
@@ -132,8 +161,9 @@ export default function UserRoles({
                 const text = names.length ? `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}` : 'Assign'
                 if (deleted) return names.length ? text : '—'
                 return (
-                  <button type="button" title={names.join(', ') || undefined} aria-label={`Change districts of ${u.username} (${text})`}
+                  <button type="button" title={names.join(', ') || undefined}
                     onClick={() => setAssigning(u)} className="text-left underline decoration-dotted underline-offset-4 hover:text-brand">
+                    <span className="sr-only">Change districts of {u.username}: </span>
                     {text}
                   </button>
                 )
@@ -164,6 +194,7 @@ export default function UserRoles({
             {
               key: 'edit',
               header: 'Actions',
+              align: 'right',
               render: (u) =>
                 deleted ? (
                   <div className="flex justify-end gap-2">
@@ -192,57 +223,32 @@ export default function UserRoles({
                   // Every disabled state here mirrors a guard the server
                   // enforces anyway; the point is to explain the refusal
                   // before the round trip rather than after it.
-                  <div className="flex gap-1.5 whitespace-nowrap">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!manageable(u)}
-                      title={cannotManage(u)}
-                      onClick={() => setEditing(u)}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
+                  <div className="flex justify-end gap-0.5">
+                    <RowAction icon={Pencil} label="Edit" disabled={!manageable(u)} reason={cannotManage(u)} onClick={() => setEditing(u)} />
+                    <RowAction
+                      icon={KeyRound}
+                      label="Reset password"
                       // A Google account has no password to reset, and giving
                       // it one would convert it into a password account.
                       disabled={!manageable(u) || u.auth_method === 'google'}
-                      title={
-                        u.auth_method === 'google'
-                          ? 'This account signs in with Google and has no password'
-                          : cannotManage(u)
-                      }
+                      reason={u.auth_method === 'google' ? 'This account signs in with Google and has no password' : cannotManage(u)}
                       onClick={() => setResetting(u)}
-                    >
-                      Reset password
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
+                    />
+                    <RowAction
+                      icon={u.is_active ? UserX : UserCheck}
+                      label={u.is_active ? 'Disable' : 'Enable'}
                       disabled={(u.id === me?.id && u.is_active) || !manageable(u)}
-                      title={
-                        u.id === me?.id && u.is_active
-                          ? 'You cannot disable your own account'
-                          : cannotManage(u)
-                      }
+                      reason={u.id === me?.id && u.is_active ? 'You cannot disable your own account' : cannotManage(u)}
                       onClick={() => setToggling(u)}
-                    >
-                      {u.is_active ? 'Disable' : 'Enable'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
+                    />
+                    <RowAction
+                      icon={Trash2}
+                      danger
+                      label="Delete"
                       disabled={u.id === me?.id || !manageable(u)}
-                      title={
-                        u.id === me?.id
-                          ? 'You cannot delete your own account'
-                          : cannotManage(u)
-                      }
+                      reason={u.id === me?.id ? 'You cannot delete your own account' : cannotManage(u)}
                       onClick={() => setRemoving(u)}
-                    >
-                      Delete
-                    </Button>
+                    />
                   </div>
                 ),
             },

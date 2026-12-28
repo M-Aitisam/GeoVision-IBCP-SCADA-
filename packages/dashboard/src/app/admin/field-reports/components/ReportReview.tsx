@@ -42,6 +42,9 @@ const ACTION_DONE: Record<string, string> = {
   return: 'Returned to the operators',
 }
 
+/** These panels are padded already, so their headers add none of their own. */
+const HEADER = 'mb-4 px-0 pb-3 pt-0'
+
 const CLOSED = new Set(['confirmed', 'rejected', 'resolved'])
 
 function Decision({ reportId, status, actions }: { reportId: string; status: string; actions: ReportActionOption[] }) {
@@ -166,6 +169,7 @@ export default function ReportReview({ reportId }: { reportId: string | null }) 
       <div className="space-y-4">
         <Panel>
           <PanelHeader
+            className={HEADER}
             title={<span className="whitespace-normal">{r.title || `${CATEGORY_LABEL[r.category ?? ''] ?? r.hazard_type ?? 'Field'} report`}</span>}
             subtitle={<span className="whitespace-normal">{r.report_id} · {formatDate(r.reported_at, true)}</span>}
             actions={
@@ -228,7 +232,7 @@ export default function ReportReview({ reportId }: { reportId: string | null }) 
         </Panel>
 
         <Panel>
-          <PanelHeader title={<span className="inline-flex items-center gap-2"><History className="h-4 w-4" /> Audit trail</span>} />
+          <PanelHeader className={HEADER} title={<span className="inline-flex items-center gap-2"><History className="h-4 w-4" /> Audit trail</span>} />
           {history.length === 0 ? (
             <p className="text-caption text-content-subtle">No action has been recorded on this report yet.</p>
           ) : (
@@ -251,7 +255,7 @@ export default function ReportReview({ reportId }: { reportId: string | null }) 
 
       <div className="space-y-4">
         <Panel>
-          <PanelHeader title="Analyse" subtitle={point ? (point.exact ? 'At the reported GPS point' : 'No GPS fix: the district centre is used') : undefined} />
+          <PanelHeader className={HEADER} title="Analyse" subtitle={point ? (point.exact ? 'At the reported GPS point' : 'No GPS fix: the district centre is used') : undefined} />
           {point ? (
             <div className="space-y-2">
               <Button className="w-full" onClick={analyze}>
@@ -273,11 +277,11 @@ export default function ReportReview({ reportId }: { reportId: string | null }) 
           )}
         </Panel>
         <Panel>
-          <PanelHeader title="Assigned to" />
+          <PanelHeader className={HEADER} title="Assigned to" />
           <AssignReport report={r} />
         </Panel>
         <Panel>
-          <PanelHeader title="Decision" subtitle={reportStateLabel(r.verification_status)} />
+          <PanelHeader className={HEADER} title="Decision" subtitle={reportStateLabel(r.verification_status)} />
           <Decision reportId={r.report_id} status={r.verification_status} actions={actions} />
         </Panel>
       </div>

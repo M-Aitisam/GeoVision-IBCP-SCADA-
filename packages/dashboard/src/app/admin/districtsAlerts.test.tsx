@@ -1,7 +1,7 @@
 // packages/dashboard/src/app/admin/districtsAlerts.test.tsx
 //
-// The Districts and Alerts tables: five rows a page, one detail panel beside
-// them, dashes for missing values, and only legal moves offered on an alert.
+// The Districts and Alerts tables: paging, one detail panel beside them,
+// dashes for missing values, and only legal moves offered on an alert.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -93,11 +93,24 @@ describe('districts', () => {
 })
 
 describe('alerts', () => {
+  it('acknowledges the ticked alerts together, and offers no box for a closed one', async () => {
+    const move = vi.spyOn(alertOpsApi, 'transition').mockResolvedValue({} as never)
+    wrap(<AlertsPage />)
+    await screen.findByRole('checkbox', { name: 'Select alert AL-1' })
+    expect(screen.queryByRole('checkbox', { name: 'Select alert AL-7' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select every row on this page' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select alert AL-2' }))
+    await userEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Acknowledge 5' }))
+    await waitFor(() => expect(move).toHaveBeenCalledTimes(5))
+    expect(move.mock.calls.map((c) => c[0])).toEqual(['AL-1', 'AL-3', 'AL-4', 'AL-5', 'AL-6'])
+    expect(await screen.findByText('5 alerts acknowledged')).toBeInTheDocument()
+  })
+
   it('pages, filters, and acknowledges through the API', async () => {
     auth.user = { role: 'super_admin', username: 'root', id: 'u0', districts: [] }
     const move = vi.spyOn(alertOpsApi, 'transition').mockResolvedValue({} as never)
     wrap(<AlertsPage />)
-    expect(await screen.findByText('1–5 of 7')).toBeInTheDocument()
+    expect(await screen.findByText('1–7 of 7')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Resolve' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Escalate' }))
     await waitFor(() => expect(move).toHaveBeenCalledWith('AL-1', 'INVESTIGATING', undefined))
@@ -114,7 +127,7 @@ describe('alerts', () => {
 
   it('offers no move on an expired alert', async () => {
     wrap(<AlertsPage />)
-    await screen.findByText('1–5 of 7')
+    await screen.findByText('1–7 of 7')
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'expired')
     for (const name of ['Acknowledge', 'Escalate']) expect(screen.getByRole('button', { name })).toBeDisabled()
   })

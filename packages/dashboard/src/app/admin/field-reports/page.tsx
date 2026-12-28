@@ -9,7 +9,6 @@
 // the report, with the decisions the server allows (services/report_workflow.py).
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useQuery } from '@tanstack/react-query'
 import { Camera, Download, FileText } from 'lucide-react'
 
 import AdminPage from '@/app/admin/components/AdminPage'
@@ -22,47 +21,33 @@ import { Panel } from '@/components/ui/Card'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Dialog'
 import FilterBar from '@/components/ui/FilterBar'
-import SortableTable, { type Column } from '@/components/ui/SortableTable'
-import { EmptyState, ErrorState, PanelLoading } from '@/components/ui/States'
+import SortableTable, { TableSkeleton, type Column } from '@/components/ui/SortableTable'
+import { EmptyState, ErrorState } from '@/components/ui/States'
 import { useAuth } from '@/context/AuthContext'
+import { REPORT_LIMIT, useFieldReportList } from '@/hooks/useDashboardLists'
 import { useDebounce } from '@/hooks/useDebounce'
 import { formatDate, levelTone } from '@/lib/officer'
 import { downloadReportsCsv } from '@/lib/reportExport'
 import { ALL_REPORTS, canDecide, filterReports, NEEDS_TRIAGE, REPORT_STATES, reportStateLabel, UNASSIGNED } from '@/lib/reportWorkflow'
 import { isAdmin } from '@/lib/roles'
 import { useUrlState } from '@/lib/urlState'
-import { fieldApi } from '@/services/api/geovisionApi'
 import { CATEGORY_LABEL, type OfficerReport } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
 import BulkDecision, { BULK_LIMIT } from './components/BulkDecision'
 import ReportReview from './components/ReportReview'
 
-const LIMIT = 500
 const NO_FILTERS = { q: '', status: '', severity: '', category: '', district: '', assigned: '' }
 const SEVERITIES = ['critical', 'high', 'moderate', 'low']
 
 const districtOf = (r: OfficerReport) => r.district ?? r.region_id
 
-const columnsFor = (
-  open: (reportId: string) => void,
-  picked: ReadonlySet<string>,
-  toggle: (reportId: string) => void,
-  admin: boolean
-): Column<OfficerReport>[] => [
-  {
-    key: 'pick',
-    header: '',
-    className: 'w-10',
-    render: (r) =>
-      canDecide(r, admin) && (
-        <input type="checkbox" className="h-4 w-4 accent-brand" aria-label={`Select ${r.report_id}`} checked={picked.has(r.report_id)} onChange={() => toggle(r.report_id)} />
-      ),
-  },
-  { key: 'id', header: 'Report ID', render: (r) => <span className="gv-numeric whitespace-nowrap text-caption text-content-muted">{r.report_id}</span>, sortValue: (r) => r.report_id },
+const columnsFor = (open: (reportId: string) => void): Column<OfficerReport>[] => [
+  { key: 'id', header: 'Report ID', csvOnly: true, render: () => null, sortValue: (r) => r.report_id },
   {
     key: 'title',
     header: 'Title',
     render: (r) => (
+      <>
       <button type="button" onClick={() => open(r.report_id)} className="text-left font-medium text-brand hover:underline">
         {r.title || r.observation.slice(0, 60)}
         {(r.photo_count ?? 0) > 0 && (
@@ -76,6 +61,8 @@ const columnsFor = (
           </span>
         )}
       </button>
+      <span className="block whitespace-nowrap text-caption text-content-muted">{r.report_id}</span>
+      </>
     ),
     sortValue: (r) => r.title || r.observation,
   },
@@ -87,10 +74,10 @@ const columnsFor = (
     render: (r) => (r.severity ? <Badge tone={levelTone(r.severity)}>{r.severity}</Badge> : '—'),
     sortValue: (r) => (r.severity ? SEVERITIES.length - SEVERITIES.indexOf(r.severity) : null),
   },
-  { key: 'status', header: 'Status', render: (r) => <ReportStatus status={r.verification_status} />, sortValue: (r) => reportStateLabel(r.verification_status) },
+  { key: 'status', header: 'Status', className: 'whitespace-nowrap', render: (r) => <ReportStatus status={r.verification_status} />, sortValue: (r) => reportStateLabel(r.verification_status) },
   { key: 'assigned', header: 'Assigned to', render: (r) => r.assigned_to ?? '—', sortValue: (r) => r.assigned_to ?? null },
   { key: 'by', header: 'Submitted by', render: (r) => r.reported_by, sortValue: (r) => r.reported_by },
-  { key: 'at', header: 'Date', render: (r) => formatDate(r.reported_at, true), sortValue: (r) => r.reported_at },
+  { key: 'at', header: 'Date', className: 'whitespace-nowrap', render: (r) => formatDate(r.reported_at, true), sortValue: (r) => r.reported_at },
 ]
 
 function FieldReports() {
@@ -102,12 +89,7 @@ function FieldReports() {
   const search = useDebounce(filters.q)
   const status = filters.status || (admin ? ALL_REPORTS : NEEDS_TRIAGE)
 
-  const list = useQuery({
-    queryKey: ['admin', 'field-reports', 'all'],
-    queryFn: () => fieldApi.list({ limit: LIMIT }),
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-  })
+  const list = useFieldReportList()
   const all = useMemo(() => (list.data?.reports ?? []) as OfficerReport[], [list.data])
   const rows = useMemo(
     () => filterReports(all, { search, status, severity: filters.severity, category: filters.category, district: filters.district, assigned: filters.assigned }),
@@ -116,21 +98,7 @@ function FieldReports() {
   // Only what is on screen can be decided: a report filtered away drops out.
   const decidable = useMemo(() => rows.filter((r) => canDecide(r, admin)).map((r) => r.report_id), [rows, admin])
   const chosen = decidable.filter((id) => picked.has(id)).slice(0, BULK_LIMIT)
-  const columns = useMemo(
-    () =>
-      columnsFor(
-        setOpenId,
-        picked,
-        (id) =>
-          setPicked((old) => {
-            const next = new Set(old)
-            if (!next.delete(id)) next.add(id)
-            return next
-          }),
-        admin
-      ),
-    [picked, admin]
-  )
+  const columns = useMemo(() => columnsFor(setOpenId), [])
   const districts = useMemo(() => {
     const names = new Map(all.map((r) => [r.region_id, districtOf(r)]))
     return Array.from(names).sort((a, b) => a[1].localeCompare(b[1]))
@@ -159,12 +127,12 @@ function FieldReports() {
         }
         summary={
           list.data
-            ? `${rows.length} of ${all.length} reports shown${all.length === LIMIT ? ` (the newest ${LIMIT})` : ''}`
+            ? `${rows.length} of ${all.length} reports shown${all.length === REPORT_LIMIT ? ` (the newest ${REPORT_LIMIT})` : ''}`
             : undefined
         }
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <Field label="Search">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+          <Field label="Search" className="col-span-2 lg:col-span-1">
             {({ id }) => <Input id={id} type="search" value={filters.q} placeholder="Title, ID or officer" onChange={(e) => setFilters({ q: e.target.value })} />}
           </Field>
           <Field label="Status">
@@ -222,7 +190,7 @@ function FieldReports() {
           onClear={() => setPicked(new Set())}
         />
         {list.isLoading ? (
-          <PanelLoading rows={6} />
+          <TableSkeleton columns={6} />
         ) : list.isError ? (
           <ErrorState message={apiErrorMessage(list.error)} onRetry={() => list.refetch()} />
         ) : (
@@ -230,6 +198,7 @@ function FieldReports() {
             rows={rows}
             columns={columns}
             onRowClick={(r) => setOpenId(r.report_id)}
+            selection={{ selected: picked, onChange: setPicked, labelFor: (r) => r.report_id, canSelect: (r) => canDecide(r, admin) }}
             rowKey={(r) => r.report_id}
             initialSort={{ key: 'at', direction: 'desc' }}
             caption="Field reports"

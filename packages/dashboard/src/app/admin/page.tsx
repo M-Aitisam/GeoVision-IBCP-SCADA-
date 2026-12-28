@@ -4,17 +4,23 @@
 // The admin dashboard: four figures, the charts, what needs attention, what
 // just happened and how old the data is. Everything comes from GET
 // /admin/overview, counted from stored rows. An operator, for whom the
-// server leaves the accounts out, gets OperatorDashboard instead.
+// server leaves the accounts out, gets OperatorDashboard instead. What changed
+// when is counted from the report, alert and account lists.
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Bell, ClipboardCheck, MapPinned, Users } from 'lucide-react'
 
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
+import DashboardSkeleton from '@/components/ui/DashboardSkeleton'
 import SeverityBadge from '@/components/ui/SeverityBadge'
 import StatCard from '@/components/ui/StatCard'
-import { ErrorState, PanelLoading } from '@/components/ui/States'
+import { ErrorState } from '@/components/ui/States'
+import { useAlertHistoryList, useReportHistory } from '@/hooks/useDashboardLists'
+import { useAdminUsers } from '@/hooks/useOperations'
+import { countByDay, rangeWindow, weekTrend } from '@/lib/chartRange'
 import { formatDay } from '@/lib/dateRange'
 import { roleLabel } from '@/lib/roles'
 import { reportStateLabel, REPORT_STATES } from '@/lib/reportWorkflow'
@@ -26,9 +32,7 @@ import ActivityTable from './components/ActivityTable'
 import AdminPage from './components/AdminPage'
 import OperatorDashboard from './components/OperatorDashboard'
 import OperatorPerformance from './components/OperatorPerformance'
-import { AlertsTrendChart, ReportsByStatusChart, UsersByRoleChart } from './components/OverviewCharts'
-
-const count = (value: number) => value.toLocaleString('en-US')
+import { AlertsRaisedCard, ReportsByStatusCard, UsersByRoleCard } from './components/OverviewCharts'
 
 function ViewAll({ href }: { href: string }) {
   return <Link href={href} className="text-label font-medium text-brand hover:underline">View all</Link>
@@ -71,9 +75,21 @@ function DataFreshness({ freshness }: { freshness: AdminOverview['freshness'] })
   )
 }
 
+/** Trends wait for their list: counting an empty one would say nothing happened. */
+const ready = (list: { loading: boolean; error: string | null }) => !list.loading && !list.error
+
 function AdminDashboard({ data, users }: { data: AdminOverview; users: NonNullable<AdminOverview['users']> }) {
   const { reports, alerts, activity } = data
   const by = reports.by_status
+  const router = useRouter()
+  const reportList = useReportHistory()
+  const alertList = useAlertHistoryList()
+  const userList = useAdminUsers(true)
+  const accounts = userList.data?.users
+  const month = rangeWindow({ kind: '30d' })
+  const reported = reportList.rows.map((r) => r.reported_at)
+  const raised = alertList.rows.map((a) => a.first_detected)
+  const joined = accounts?.map((u) => u.created_at)
   const roles = Object.entries(users.by_role).sort((a, b) => b[1] - a[1]).map(([role, n]) => `${n} ${roleLabel(role).toLowerCase()}`)
   const states = REPORT_STATES.filter((s) => by[s]).map((s) => `${by[s]} ${reportStateLabel(s).toLowerCase()}`)
   const severities = ALERT_SEVERITIES.filter((s) => alerts.by_severity[s]).map((s) => `${alerts.by_severity[s]} ${severityLabel(s).toLowerCase()}`)
@@ -81,31 +97,27 @@ function AdminDashboard({ data, users }: { data: AdminOverview; users: NonNullab
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Users} tone="brand" value={count(users.total)} label="Users by role" href="/admin/users" hint={roles.join(' · ')} />
-        <StatCard icon={ClipboardCheck} tone="watch" value={count(reports.total)} label="Reports by status" href="/admin/field-reports" hint={states.join(' · ') || '—'} />
-        <StatCard icon={Bell} tone={alerts.active > 0 ? 'critical' : 'ok'} value={count(alerts.active)} label="Alerts by severity" href="/admin/alerts"
-          hint={severities.length ? severities.join(' · ') : `None active, ${count(alerts.past)} past`} />
-        <StatCard icon={MapPinned} tone="ok" value={count(data.districts)} label="Districts" href="/admin/districts" />
+        <StatCard icon={Users} tone="brand" value={users.total} label="Users" href="/admin/users" hint={roles.join(' · ')}
+          trend={joined && weekTrend(joined)} series={joined && countByDay(joined, month)} loading={userList.isLoading} />
+        <StatCard icon={ClipboardCheck} tone="watch" value={reports.total} label="Field reports" href="/admin/field-reports" hint={states.join(' · ') || '—'}
+          trend={ready(reportList) ? weekTrend(reported, { knownFrom: reportList.knownFrom }) : null}
+          series={ready(reportList) ? countByDay(reported, month, reportList.knownFrom) : undefined} loading={reportList.loading} />
+        <StatCard icon={Bell} tone={alerts.active > 0 ? 'critical' : 'ok'} value={alerts.active} label="Active alerts" href="/admin/alerts"
+          hint={severities.length ? severities.join(' · ') : `None active, ${alerts.past} past`}
+          trend={ready(alertList) ? weekTrend(raised, { moreIs: 'bad', knownFrom: alertList.knownFrom }) : null}
+          series={ready(alertList) ? countByDay(raised, month, alertList.knownFrom) : undefined} loading={alertList.loading} />
+        <StatCard icon={MapPinned} tone="ok" value={data.districts} label="Districts" href="/admin/districts" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <Panel flush>
-          <PanelHeader title="Reports by status" />
-          <PanelBody><ReportsByStatusChart byStatus={by} /></PanelBody>
-        </Panel>
-        <Panel flush>
-          <PanelHeader title="Alerts raised, last 7 days" />
-          <PanelBody><AlertsTrendChart days={alerts.raised_by_day} /></PanelBody>
-        </Panel>
-        <Panel flush>
-          <PanelHeader title="Users by role" />
-          <PanelBody><UsersByRoleChart users={users} /></PanelBody>
-        </Panel>
+        <ReportsByStatusCard reports={reportList} onSelect={(state) => router.push(`/admin/field-reports/?status=${state}`)} />
+        <AlertsRaisedCard alerts={alertList} />
+        <UsersByRoleCard users={users} />
       </div>
 
       <div className="grid items-start gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-2"><ActivityTable entries={activity} viewAll /></div>
-        <div className="space-y-4">
+        <div className="min-w-0 xl:col-span-2"><ActivityTable entries={activity} viewAll /></div>
+        <div className="min-w-0 space-y-4">
           <DataFreshness freshness={data.freshness} />
           <Panel flush>
             <PanelHeader title="Needs attention" actions={<ViewAll href="/admin/alerts" />} />
@@ -138,7 +150,7 @@ function AdminHome() {
   const query = useQuery({ queryKey: ['admin', 'overview'], queryFn: adminOverviewApi.overview, staleTime: 30_000 })
 
   let body: ReactNode
-  if (query.isLoading) body = <Panel flush><PanelLoading rows={8} /></Panel>
+  if (query.isLoading) body = <DashboardSkeleton />
   else if (query.data) body = query.data.users ? <AdminDashboard data={query.data} users={query.data.users} /> : <OperatorDashboard data={query.data} />
   else {
     body = (

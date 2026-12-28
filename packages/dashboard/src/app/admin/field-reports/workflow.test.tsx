@@ -299,7 +299,7 @@ describe('report queue', () => {
     await screen.findByRole('button', { name: 'Canal overflow' })
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'all')
     // The confirmed report is on screen but there is nothing left to decide on it.
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    expect(screen.getAllByRole('checkbox', { name: /^Select FR-/ })).toHaveLength(1)
     await userEvent.click(screen.getByLabelText(`Select ${REPORT.report_id}`))
     await userEvent.click(screen.getByRole('button', { name: 'Approve and escalate' }))
     const dialog = await screen.findByRole('dialog')

@@ -11,8 +11,8 @@ export default function ActivityTable({ entries, viewAll = false }: { entries: A
   return (
     <Panel flush>
       <PanelHeader title="Recent activity" actions={viewAll && <Link href="/admin/audit-logs" className="text-label font-medium text-brand hover:underline">View all</Link>} />
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Recent activity table">
+        <table className="w-full min-w-[34rem] text-left text-sm">
           <caption className="sr-only">The last 10 recorded actions</caption>
           <thead className="border-b border-line text-caption text-content-subtle">
             <tr>
