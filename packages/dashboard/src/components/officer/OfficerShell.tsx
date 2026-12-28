@@ -3,31 +3,24 @@
 
 // The field officer's frame: its own sidebar, never the national one.
 //
-// Deliberately simpler than AppShell: a fixed labelled rail on desktop (an
-// icon strip saves space an officer on a laptop in the field does not need),
-// a drawer on phones and tablets, and the assigned district always in view.
+// The layout is the shared ShellFrame; the menu, the bell and the assigned
+// district are the officer's own.
 // Access is enforced by the API (field officers are confined to /officer);
 // ProtectedRoute here only keeps other roles off pages that would 403.
-import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { Suspense, useEffect, useState, type ReactNode } from 'react'
-import { Leaf, LogOut, MapPin, Menu, X } from 'lucide-react'
+import { MapPin } from 'lucide-react'
+import { Suspense, type ReactNode } from 'react'
+
 import { visibleSections } from '@/components/shell/navigation'
+import PageBody from '@/components/shell/PageBody'
+import PageHeader from '@/components/shell/PageHeader'
+import ShellFrame from '@/components/shell/ShellFrame'
 import ProtectedRoute from '@/components/shared/ProtectedRoute'
-import ThemeToggle from '@/components/shared/ThemeToggle'
-import Button from '@/components/ui/Button'
-import { useAuth } from '@/context/AuthContext'
 import { useOfficerAlerts, useOfficerProfile } from '@/hooks/useOfficer'
 import { useMyPages } from '@/hooks/usePagePermissions'
-import { cn } from '@/lib/cn'
 import { districtName, pickDistrict } from '@/lib/officer'
 import { FIELD_OFFICER } from '@/lib/roles'
 import OfficerBell from './OfficerBell'
-
-function normalise(path: string | null): string {
-  if (!path) return ''
-  return path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path
-}
 
 /** The district this page shows, from ?region= when it is one of the officer's. */
 export function useSelectedDistrict() {
@@ -63,7 +56,7 @@ function DistrictSwitcher() {
       <select
         value={regionId ?? ''}
         onChange={(e) => select(e.target.value)}
-        className="gv-select h-8 rounded border border-line bg-surface-raised px-2 pr-7 text-caption text-content"
+        className="gv-select h-9 rounded border border-line bg-surface px-3 pr-8 text-sm text-content"
         aria-label="Choose district"
       >
         {districts.map((d) => (
@@ -76,175 +69,47 @@ function DistrictSwitcher() {
   )
 }
 
-function Rail({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = normalise(usePathname())
-  const search = useSearchParams()
-  const { logout } = useAuth()
-  const { keys: allowedPages } = useMyPages()
-  const alerts = useOfficerAlerts('open')
-  const unread = alerts.data?.unread ?? 0
-  const region = search.get('region')
-
-  return (
-    <nav aria-label="Field officer" className="flex h-full flex-col">
-      <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
-        {visibleSections(FIELD_OFFICER, allowedPages).flatMap((section) => section.items).map((item) => {
-          const active = pathname === item.href
-          // Keep the chosen district when moving between pages.
-          const href = region && item.href !== '/officer/profile' ? `${item.href}?region=${encodeURIComponent(region)}` : item.href
-          return (
-            <li key={item.href}>
-              <Link
-                href={href}
-                title={item.description}
-                onClick={onNavigate}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'relative flex items-center gap-3 rounded px-3 py-2 text-label transition-colors duration-gv ease-gv',
-                  active
-                    ? 'bg-brand/10 font-medium text-brand'
-                    : 'text-content-muted hover:bg-surface-sunken hover:text-content'
-                )}
-              >
-                {active && (
-                  <span aria-hidden="true" className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-brand" />
-                )}
-                <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="flex-1 truncate">{item.name}</span>
-                {item.href === '/officer/alerts' && unread > 0 && (
-                  <span className="gv-numeric rounded-full bg-sev-high px-1.5 text-micro font-semibold text-white">
-                    {unread}
-                    <span className="sr-only"> unread</span>
-                  </span>
-                )}
-              </Link>
-            </li>
-          )
-        })}
-      </ul>
-      <div className="border-t border-line p-2">
-        <button
-          type="button"
-          onClick={logout}
-          className="flex w-full items-center gap-3 rounded px-3 py-2 text-label text-content-muted transition-colors duration-gv hover:bg-surface-sunken hover:text-content"
-        >
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          Logout
-        </button>
-      </div>
-    </nav>
-  )
-}
-
-function Brand() {
+function AssignedDistricts() {
   const profile = useOfficerProfile()
-  const districts = profile.data?.districts ?? []
+  const names = (profile.data?.districts ?? []).map(districtName).join(', ')
   return (
-    <div className="border-b border-line px-4 py-3">
-      <Link href="/officer" className="flex items-center gap-2.5">
-        <span
-          aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-gradient-to-br from-brand to-accent ring-1 ring-inset ring-white/15"
-        >
-          <Leaf className="h-4 w-4 text-white" />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold leading-tight">GeoVision AI</span>
-          <span className="block text-micro uppercase tracking-wider text-content-subtle">Field officer</span>
-        </span>
-      </Link>
-      <p className="mt-3 truncate text-caption text-content-muted" title={districts.map(districtName).join(', ')}>
-        <MapPin className="mr-1 inline h-3 w-3 text-brand" aria-hidden="true" />
-        {profile.isLoading
-          ? 'Loading assignment…'
-          : districts.length
-            ? districts.map(districtName).join(', ')
-            : 'No district assigned'}
-      </p>
-    </div>
+    <p className="flex items-center gap-2 border-t border-line px-[19px] py-3 text-caption text-content-muted" title={names || undefined}>
+      <MapPin className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+      <span className="truncate">{profile.isLoading ? 'Loading your district' : names || 'No district assigned'}</span>
+    </p>
   )
 }
 
 function Frame({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
-  const { user } = useAuth()
-  const pathname = usePathname()
-  const [open, setOpen] = useState(false)
-
-  useEffect(() => setOpen(false), [pathname])
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  const search = useSearchParams()
+  const { keys: allowedPages } = useMyPages()
+  const unread = useOfficerAlerts('open').data?.unread ?? 0
+  const region = search.get('region')
 
   return (
-    <div className="flex min-h-screen bg-canvas text-content">
-      <a
-        href="#officer-main"
-        className="absolute left-3 top-3 z-modal -translate-y-16 rounded bg-brand px-3 py-2 text-label font-medium text-brand-fg focus-visible:translate-y-0"
-      >
-        Skip to content
-      </a>
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-surface lg:flex">
-        <Brand />
-        <div className="min-h-0 flex-1">
-          <Rail />
-        </div>
-      </aside>
-
-      {open && (
-        <div className="fixed inset-0 z-drawer lg:hidden">
-          <button
-            aria-label="Close navigation"
-            onClick={() => setOpen(false)}
-            data-state="open"
-            className="gv-overlay absolute inset-0 bg-black/60"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation"
-            className="gv-drawer-left absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-line bg-surface shadow-lg"
-          >
-            <div className="flex items-start justify-between">
-              <div className="min-w-0 flex-1">
-                <Brand />
-              </div>
-              <Button variant="ghost" size="icon" className="m-2" onClick={() => setOpen(false)} aria-label="Close navigation">
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-            <div className="min-h-0 flex-1">
-              <Rail onNavigate={() => setOpen(false)} />
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-header flex h-header shrink-0 items-center gap-3 border-b border-line bg-surface px-3 sm:px-4">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Open navigation">
-            <Menu className="h-4 w-4" />
-          </Button>
-          <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
-          <div className="ml-auto flex items-center gap-2">
-            <DistrictSwitcher />
-            {actions}
-            <OfficerBell />
-            <ThemeToggle />
-            {user && (
-              <span className="hidden max-w-[10rem] truncate text-caption text-content-muted md:inline">
-                {user.full_name || user.username}
-              </span>
-            )}
-          </div>
-        </header>
-        <main id="officer-main" className="min-w-0 flex-1 p-3 sm:p-5">
-          {children}
-        </main>
-      </div>
-    </div>
+    <ShellFrame
+      navLabel="Field officer"
+      homeHref="/officer"
+      sections={visibleSections(FIELD_OFFICER, allowedPages)}
+      counts={{ '/officer/alerts': { count: unread, label: 'unread' } }}
+      // Keep the chosen district when moving between pages.
+      hrefFor={(item) => (region && item.href !== '/officer/profile' ? `${item.href}?region=${encodeURIComponent(region)}` : item.href)}
+      bell={<OfficerBell />}
+      sidebarFooter={<AssignedDistricts />}
+    >
+      <PageBody>
+        <PageHeader
+          title={title}
+          actions={
+            <>
+              <DistrictSwitcher />
+              {actions}
+            </>
+          }
+        />
+        {children}
+      </PageBody>
+    </ShellFrame>
   )
 }
 

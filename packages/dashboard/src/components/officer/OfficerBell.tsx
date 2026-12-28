@@ -51,9 +51,9 @@ export default function OfficerBell() {
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications, none unread'}
         className="relative flex h-9 w-9 items-center justify-center rounded text-content-muted hover:bg-surface-sunken hover:text-content"
       >
-        <Bell className="h-4 w-4" aria-hidden="true" />
+        <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
         {unread > 0 && (
-          <span aria-hidden="true" className="gv-numeric absolute right-0 top-0 min-w-[1rem] rounded-full bg-sev-critical px-1 text-center text-[0.625rem] font-semibold leading-4 text-white">
+          <span aria-hidden="true" className="gv-numeric absolute right-0 top-0 min-w-[1rem] rounded-full bg-sev-critical px-1 text-center text-[0.625rem] font-semibold leading-4 text-content-inverse">
             {unread > 9 ? '9+' : unread}
           </span>
         )}

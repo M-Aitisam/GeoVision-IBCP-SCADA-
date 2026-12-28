@@ -78,10 +78,10 @@ export function reportSteps(r: TimelineReport, fmt: (d: string) => string): Step
 }
 
 const DOT: Record<StepState, string> = {
-  done: 'bg-sev-ok text-white border-sev-ok',
+  done: 'bg-sev-ok text-content-inverse border-sev-ok',
   current: 'bg-sev-watch-soft text-sev-watch border-sev-watch animate-pulse',
   upcoming: 'bg-surface text-content-subtle border-line',
-  rejected: 'bg-sev-critical text-white border-sev-critical',
+  rejected: 'bg-sev-critical text-content-inverse border-sev-critical',
   skipped: 'bg-surface-sunken text-content-subtle border-line border-dashed',
 }
 

@@ -6,29 +6,34 @@
 // the top bar. Every figure is stored on the server; a missing one is a dash.
 import Link from 'next/link'
 import { Bell, ClipboardList, Compass, FilePlus2, MapPin, Wheat } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 
+import ChartCard from '@/components/charts/ChartCard'
 import { ChartEmpty, DayLine, Donut } from '@/components/charts/DashboardCharts'
 import ForecastDays from '@/components/officer/ForecastDays'
 import OfficerShell, { useSelectedDistrict } from '@/components/officer/OfficerShell'
 import { HAZARD_NAME } from '@/components/officer/insights'
 import { NotAssigned, ReportStatus } from '@/components/officer/parts'
-import { ReportsByStatusChart } from '@/app/admin/components/OverviewCharts'
+import { ReportsByStatusCard } from '@/app/admin/components/OverviewCharts'
 import Button from '@/components/ui/Button'
 import { Panel, PanelBody, PanelHeader } from '@/components/ui/Card'
 import SeverityBadge from '@/components/ui/SeverityBadge'
+import DashboardSkeleton from '@/components/ui/DashboardSkeleton'
+import { TableSkeleton } from '@/components/ui/SortableTable'
 import StatCard from '@/components/ui/StatCard'
-import { ErrorState, PanelLoading } from '@/components/ui/States'
+import { ErrorState } from '@/components/ui/States'
 import { useWheatDistricts } from '@/hooks/useLandDrought'
-import { useDistrictTimeseries, useMyReports, useOfficerOverview } from '@/hooks/useOfficer'
+import { useDistrictTimeseries, useMyReports, useOfficerAlerts, useOfficerOverview } from '@/hooks/useOfficer'
+import { average, completeFrom, countByDay, daysBetween, rangeWindow, weekTrend, type ChartRange } from '@/lib/chartRange'
 import { atRiskShare, fromDrought } from '@/lib/landConditions'
 import { districtName, formatDate } from '@/lib/officer'
 import { normaliseState } from '@/lib/reportWorkflow'
-import { last30Days } from '@/lib/series'
 import { CATEGORY_LABEL, type HazardSummary } from '@/services/api/officerApi'
 import { apiErrorMessage } from '@/utils/axios'
 
 const DASH = '—'
+/** The most reports and alerts the server returns when no limit is given. */
+const LIST_LIMIT = 100
 /** Fixed colours per hazard (see DashboardCharts.Slice). */
 const HAZARDS = ['flood', 'heat_stress', 'crop_stress', 'drought']
 const km2 = (v: number) => Math.round(v).toLocaleString('en-US')
@@ -36,36 +41,67 @@ const km2 = (v: number) => Math.round(v).toLocaleString('en-US')
 /**
  * Daily rainfall, the one input to the drought score measured every day. The
  * score itself is stored once per forecast run, too seldom to draw as a trend.
+ * Ranges end on the newest measured day: satellite rainfall arrives late, and
+ * counting back from today would show an empty chart.
  */
-function DroughtTrend({ regionId }: { regionId: string }) {
+function DroughtTrend({ regionId, name }: { regionId: string; name: string }) {
   const q = useDistrictTimeseries(regionId, 'rainfall_mm')
-  const days = useMemo(
-    () => last30Days((q.data?.series ?? []).map((p) => ({ date: p.observation_date, value: p.value === null ? null : Math.round(p.value * 10) / 10 }))),
+  const [range, setRange] = useState<ChartRange>({ kind: '30d' })
+  const measured = useMemo(
+    () => new Map((q.data?.series ?? []).flatMap((p) => (p.value === null ? [] : [[p.observation_date.slice(0, 10), Math.round(p.value * 10) / 10] as const]))),
     [q.data]
   )
-  if (q.isLoading) return <div className="h-64"><PanelLoading rows={4} /></div>
-  if (q.isError) return <div className="h-64"><ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} /></div>
-  if (days.length === 0) return <ChartEmpty>No rainfall is stored for this district yet.</ChartEmpty>
-  const total = days.reduce((sum, d) => sum + (d.value ?? 0), 0)
+  const newest = useMemo(() => Array.from(measured.keys()).sort().pop(), [measured])
+  const window = newest ? rangeWindow(range, newest) : null
+  // A day that was not measured stays empty rather than becoming 0 mm.
+  const days = window ? countByDay([], window).map(({ date }) => ({ date, value: measured.get(date) ?? null })) : []
+  const known = days.filter((d) => d.value !== null)
+  const total = known.reduce((sum, d) => sum + d.value!, 0)
+  const mean = average(days)
   return (
-    <>
-      <DayLine title="Rainfall per day" unit="Rainfall, mm" days={days} />
-      <p className="mt-2 text-caption text-content-subtle">
-        Rainfall in mm a day. {Math.round(total)} mm in the 30 days to {formatDate(days[days.length - 1].date)}.
-      </p>
-    </>
+    <ChartCard
+      title="Drought trend"
+      subtitle={`Rainfall, ${name}`}
+      range={newest ? range : undefined}
+      onRange={setRange}
+      loading={q.isLoading}
+      error={q.isError ? apiErrorMessage(q.error) : null}
+      onRetry={() => void q.refetch()}
+      data={known.length ? { headers: ['Date', 'Rainfall, mm'], rows: days.map((d) => [d.date, d.value]) } : null}
+      footnote={known.length > 0 && window && `${Math.round(total)} mm in the ${daysBetween(window.from, window.to) + 1} days to ${formatDate(window.to)}.`}
+    >
+      {!newest ? (
+        <ChartEmpty>No rainfall is stored for this district yet.</ChartEmpty>
+      ) : known.length === 0 ? (
+        <ChartEmpty>No rainfall was measured in this period.</ChartEmpty>
+      ) : (
+        <DayLine title="Rainfall per day" unit="Rainfall, mm" days={days} thresholds={mean ? [{ value: mean, label: `Average ${mean.toFixed(1)} mm a day` }] : []} />
+      )}
+    </ChartCard>
   )
 }
 
-function HazardBreakdown({ hazards }: { hazards: HazardSummary }) {
+function HazardBreakdown({ hazards, name }: { hazards: HazardSummary; name: string }) {
   const slices = HAZARDS.map((h, i) => ({ key: h, label: HAZARD_NAME[h], value: hazards.breakdown?.[h] ?? 0, colour: i + 1 })).filter((s) => s.value > 0)
   const score = hazards.by_hazard.multi_hazard?.score
-  if (slices.length === 0 || score == null) return <ChartEmpty>No combined risk score is stored for this district yet.</ChartEmpty>
+  const known = slices.length > 0 && score != null
   return (
-    <>
-      <Donut title="Points each hazard adds to the combined risk" total={String(Math.round(score))} caption="of 100" slices={slices} />
-      <p className="mt-2 text-caption text-content-subtle">Points each hazard adds to the combined risk, {formatDate(hazards.reference_date)}.</p>
-    </>
+    <ChartCard
+      title="Hazard breakdown"
+      subtitle={name}
+      data={known ? {
+        headers: ['Hazard', 'Points of the combined risk'],
+        rows: slices.map((s) => [s.label, s.value]),
+        legend: slices.map((s) => ({ colour: `var(--gv-chart-${s.colour})`, label: `${s.label}: ${s.value}` })),
+      } : null}
+      footnote={known && `Points each hazard adds to the combined risk, ${formatDate(hazards.reference_date)}.`}
+    >
+      {known ? (
+        <Donut title="Points each hazard adds to the combined risk" total={String(Math.round(score))} caption="of 100" slices={slices} />
+      ) : (
+        <ChartEmpty>No combined risk score is stored for this district yet.</ChartEmpty>
+      )}
+    </ChartCard>
   )
 }
 
@@ -73,9 +109,10 @@ function Overview() {
   const { regionId } = useSelectedDistrict()
   const overview = useOfficerOverview()
   const reports = useMyReports()
+  const alerts = useOfficerAlerts('all')
   const land = useWheatDistricts('officer')
 
-  if (overview.isLoading) return <Panel flush><PanelLoading rows={6} /></Panel>
+  if (overview.isLoading) return <DashboardSkeleton />
   if (overview.isError)
     return <ErrorState title="Could not load your district" message={apiErrorMessage(overview.error)} onRetry={() => overview.refetch()} />
   const data = overview.data!
@@ -91,6 +128,12 @@ function Overview() {
   const byStatus: Record<string, number> = {}
   for (const r of mine ?? []) byStatus[normaliseState(r.verification_status)] = (byStatus[normaliseState(r.verification_status)] ?? 0) + 1
 
+  const month = rangeWindow({ kind: '30d' })
+  const filed = mine?.map((r) => r.reported_at)
+  const filedFrom = completeFrom(filed ?? [], LIST_LIMIT)
+  const raised = alerts.data?.alerts.map((a) => a.first_detected)
+  const raisedFrom = completeFrom(raised ?? [], LIST_LIMIT)
+
   const measured = (land.data?.items ?? []).map(fromDrought).filter((d) => d.squares)
   const farmland = measured.reduce((n, d) => n + d.squares!, 0)
   const atRisk = measured.reduce((n, d) => n + atRiskShare(d) * d.squares!, 0)
@@ -99,7 +142,7 @@ function Overview() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-section text-content">{name}</h2>
+          <h2 className="text-h3 text-content">{name}</h2>
           <Link href={`/officer/district${q}`} className="text-label font-medium text-brand hover:underline">District details</Link>
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Quick actions">
@@ -110,31 +153,23 @@ function Overview() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={MapPin} tone="brand" value={String(data.districts.length)} label="My districts" href={`/officer/district${q}`} hint={data.districts.map(districtName).join(', ')} />
-        <StatCard icon={Bell} tone={openAlerts ? 'critical' : 'ok'} value={String(openAlerts)} label="Active alerts" href="/officer/alerts" hint={`${unread} unread`} />
-        <StatCard icon={ClipboardList} tone="watch" value={mine ? String(mine.length) : DASH} label="My reports" href="/officer/reports" hint={mine ? `${byStatus.pending_operator ?? 0} awaiting an operator` : undefined} />
+        <StatCard icon={MapPin} tone="brand" value={data.districts.length} label="My districts" href={`/officer/district${q}`} hint={data.districts.map(districtName).join(', ')} />
+        <StatCard icon={Bell} tone={openAlerts ? 'critical' : 'ok'} value={openAlerts} label="Active alerts" href="/officer/alerts" hint={`${unread} unread`}
+          trend={raised && weekTrend(raised, { moreIs: 'bad', knownFrom: raisedFrom })} series={raised && countByDay(raised, month, raisedFrom)} loading={alerts.isLoading} />
+        <StatCard icon={ClipboardList} tone="watch" value={mine ? mine.length : DASH} label="My reports" href="/officer/reports" hint={mine ? `${byStatus.pending_operator ?? 0} awaiting an operator` : undefined}
+          trend={filed && weekTrend(filed, { knownFrom: filedFrom })} series={filed && countByDay(filed, month, filedFrom)} loading={reports.isLoading} />
         <StatCard icon={Wheat} tone={atRisk ? 'watch' : 'ok'} value={farmland ? `${km2(atRisk)} km²` : DASH} label="Farmland at risk" href={`/officer/drought${q}`}
           hint={farmland ? `of ${km2(farmland)} km², wheat drought ${land.data?.harvest_year ?? ''}`.trim() : land.isLoading ? 'Loading' : 'No land result stored'} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <Panel flush>
-          <PanelHeader title="My reports by status" />
-          <PanelBody>
-            {reports.isLoading ? <div className="h-64"><PanelLoading rows={4} /></div>
-              : reports.isError ? <div className="h-64"><ErrorState message={apiErrorMessage(reports.error)} onRetry={() => reports.refetch()} /></div>
-              : mine!.length === 0 ? <ChartEmpty>You have not filed a report yet.</ChartEmpty>
-              : <ReportsByStatusChart byStatus={byStatus} />}
-          </PanelBody>
-        </Panel>
-        <Panel flush>
-          <PanelHeader title="Drought trend, 30 days" subtitle={`Rainfall, ${name}`} />
-          <PanelBody><DroughtTrend regionId={card.region_id} /></PanelBody>
-        </Panel>
-        <Panel flush>
-          <PanelHeader title="Hazard breakdown" subtitle={name} />
-          <PanelBody><HazardBreakdown hazards={card.hazards} /></PanelBody>
-        </Panel>
+        <ReportsByStatusCard
+          title="My reports by status"
+          noneYet="You have not filed a report yet."
+          reports={{ rows: mine ?? [], loading: reports.isLoading, error: reports.isError ? apiErrorMessage(reports.error) : null, retry: () => void reports.refetch(), knownFrom: filedFrom }}
+        />
+        <DroughtTrend key={card.region_id} regionId={card.region_id} name={name} />
+        <HazardBreakdown hazards={card.hazards} name={name} />
       </div>
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -153,7 +188,7 @@ function Overview() {
         <Panel flush>
           <PanelHeader title="Recent reports" actions={<Link href="/officer/reports" className="text-label font-medium text-brand hover:underline">View all</Link>} />
           {!mine ? (
-            reports.isLoading ? <PanelLoading rows={4} /> : <p className="px-5 py-4 text-sm text-content-muted">{DASH}</p>
+            reports.isLoading ? <TableSkeleton columns={4} rows={4} /> : <p className="px-5 py-4 text-sm text-content-muted">{DASH}</p>
           ) : mine.length === 0 ? (
             <p className="px-5 py-4 text-sm text-content-muted">You have not filed a report yet.</p>
           ) : (
